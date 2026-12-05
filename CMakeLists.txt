@@ -33,10 +33,32 @@ set(HCR_SOURCES
     src/audio/AudioEngine.cpp
 )
 
+if(WIN32)
+    add_compile_definitions(SDL_MAIN_HANDLED NOMINMAX _CRT_SECURE_NO_WARNINGS)
+endif()
+
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
-include_directories(${SDL2_INCLUDE_DIRS} ${OPENGL_INCLUDE_DIR})
+if(TARGET SDL2::SDL2)
+    set(HCR_SDL2_TARGET SDL2::SDL2)
+    get_target_property(HCR_SDL2_INC SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
+    if(HCR_SDL2_INC)
+        include_directories(${HCR_SDL2_INC})
+    endif()
+else()
+    set(HCR_SDL2_TARGET ${SDL2_LIBRARIES})
+    include_directories(${SDL2_INCLUDE_DIRS})
+endif()
+
+if(OPENGL_INCLUDE_DIR)
+    include_directories(${OPENGL_INCLUDE_DIR})
+endif()
+
+set(HCR_SYS_LIBS "")
+if(UNIX)
+    list(APPEND HCR_SYS_LIBS m pthread)
+endif()
 
 add_executable(hcr_pc ${HCR_SOURCES})
 execute_process(COMMAND git rev-parse HEAD
@@ -45,7 +67,7 @@ execute_process(COMMAND git rev-parse HEAD
 if(NOT GIT_SHA)
     set(GIT_SHA "unknown")
 endif()
-target_link_libraries(hcr_pc box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(hcr_pc box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 target_compile_definitions(hcr_pc PRIVATE NDEBUG GIT_SHA="${GIT_SHA}")
 
 add_executable(test_aircontrol
@@ -60,7 +82,7 @@ add_executable(test_aircontrol
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_aircontrol box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_aircontrol box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_coasting
     tools/test_coasting.cpp
@@ -74,7 +96,7 @@ add_executable(test_coasting
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_coasting box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_coasting box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_air_sensors
     tools/test_air_sensors.cpp
@@ -88,7 +110,7 @@ add_executable(test_air_sensors
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_air_sensors box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_air_sensors box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_suspension
     tools/test_suspension.cpp
@@ -102,7 +124,7 @@ add_executable(test_suspension
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_suspension box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_suspension box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_items
     tools/test_items.cpp
@@ -116,7 +138,7 @@ add_executable(test_items
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_items box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_items box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_terrain
     tools/test_terrain.cpp
@@ -130,7 +152,7 @@ add_executable(test_terrain
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_terrain box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_terrain box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_config
     tools/test_config.cpp
@@ -144,7 +166,7 @@ add_executable(test_config
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_config box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_config box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_timestep
     tools/test_timestep.cpp
@@ -158,19 +180,19 @@ add_executable(test_timestep
     src/core/System.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_timestep box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_timestep box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_texture
     tools/test_texture.cpp
     src/graphics/Texture.cpp
 )
-target_link_libraries(test_texture ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_texture ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_save
     tools/test_save.cpp
     src/core/PlayerInfo.cpp
 )
-target_link_libraries(test_save m pthread)
+target_link_libraries(test_save ${HCR_SYS_LIBS})
 
 add_executable(test_garage
     tools/test_garage.cpp
@@ -185,7 +207,7 @@ add_executable(test_garage
     src/graphics/Renderer2D.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_garage box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_garage box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_vehicles
     tools/test_vehicles.cpp
@@ -200,7 +222,7 @@ add_executable(test_vehicles
     src/graphics/Renderer2D.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_vehicles box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_vehicles box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_tricks_and_driver
     tools/test_tricks_and_driver.cpp
@@ -215,7 +237,7 @@ add_executable(test_tricks_and_driver
     src/graphics/Renderer2D.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_tricks_and_driver box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_tricks_and_driver box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_audio_and_batch
     tools/test_audio_and_batch.cpp
@@ -229,7 +251,7 @@ add_executable(test_audio_and_batch
     src/graphics/Renderer2D.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_audio_and_batch box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_audio_and_batch box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_stages_and_bridges
     tools/test_stages_and_bridges.cpp
@@ -244,7 +266,7 @@ add_executable(test_stages_and_bridges
     src/graphics/Renderer2D.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_stages_and_bridges box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_stages_and_bridges box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_particles_and_game_stages
     tools/test_particles_and_game_stages.cpp
@@ -260,7 +282,7 @@ add_executable(test_particles_and_game_stages
     src/graphics/ParticleSystem.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_particles_and_game_stages box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_particles_and_game_stages box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_full_parity_1300
     tools/test_full_parity_1300.cpp
@@ -276,7 +298,7 @@ add_executable(test_full_parity_1300
     src/graphics/ParticleSystem.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_full_parity_1300 box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_full_parity_1300 box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_audio_pause_bonus
     tools/test_audio_pause_bonus.cpp
@@ -295,7 +317,7 @@ add_executable(test_audio_pause_bonus
     src/graphics/ParticleSystem.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_audio_pause_bonus box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_audio_pause_bonus box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_assets_music_ring
     tools/test_assets_music_ring.cpp
@@ -311,7 +333,7 @@ add_executable(test_assets_music_ring
     src/graphics/ParticleSystem.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_assets_music_ring box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_assets_music_ring box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_spawn_clearance
     tools/test_spawn_clearance.cpp
@@ -330,7 +352,7 @@ add_executable(test_spawn_clearance
     src/graphics/ParticleSystem.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_spawn_clearance box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_spawn_clearance box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_visual_geometry
     tools/test_visual_geometry.cpp
@@ -348,7 +370,7 @@ add_executable(test_visual_geometry
     src/graphics/StageParallax.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_visual_geometry box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_visual_geometry box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(test_psp_budgets
     tools/test_psp_budgets.cpp
@@ -367,7 +389,7 @@ add_executable(test_psp_budgets
     src/graphics/StageParallax.cpp
     src/audio/AudioEngine.cpp
 )
-target_link_libraries(test_psp_budgets box2d ${SDL2_LIBRARIES} ${OPENGL_LIBRARIES} m pthread)
+target_link_libraries(test_psp_budgets box2d ${HCR_SDL2_TARGET} ${OPENGL_LIBRARIES} ${HCR_SYS_LIBS})
 
 add_executable(render_snapshots
     tools/render_snapshots.cpp
@@ -382,7 +404,7 @@ add_executable(render_snapshots
     src/graphics/StageParallax.cpp
 )
 target_compile_definitions(render_snapshots PRIVATE HCR_HEADLESS_SNAPSHOT)
-target_link_libraries(render_snapshots box2d m pthread)
+target_link_libraries(render_snapshots box2d ${HCR_SYS_LIBS})
 
 enable_testing()
 foreach(t

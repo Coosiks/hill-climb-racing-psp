@@ -84,8 +84,54 @@ jobs:
       - name: Upload PC Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: hcr-pc-binary
+          name: hcr-pc-linux
           if-no-files-found: error
           path: |
             build-pc/hcr_pc
             build_pc.log
+
+  pc-windows-build:
+    name: PC Target Build (Windows / MSVC / SDL2)
+    runs-on: windows-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Download SDL2 VC Devel Package
+        shell: pwsh
+        run: |
+          $sdlVer = "2.30.11"
+          $url = "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-devel-$sdlVer-VC.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\sdl2.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\sdl2.zip" -DestinationPath "$env:RUNNER_TEMP\sdl2" -Force
+          $sdlRoot = "$env:RUNNER_TEMP\sdl2\SDL2-$sdlVer"
+          # Ensure #include <SDL2/SDL.h> resolves cleanly against SDL2-devel-VC layout
+          $sdlSub = "$sdlRoot\include\SDL2"
+          New-Item -ItemType Directory -Force -Path $sdlSub | Out-Null
+          Copy-Item "$sdlRoot\include\*.h" $sdlSub -Force
+          "SDL2_ROOT=$sdlRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure and Compile Windows PC Binary
+        shell: pwsh
+        run: |
+          cmake -B build-pc-win -S . -A x64 -DCMAKE_PREFIX_PATH="$env:SDL2_ROOT"
+          cmake --build build-pc-win --config Release -j 2
+          Copy-Item "$env:SDL2_ROOT\lib\x64\SDL2.dll" "build-pc-win\Release\SDL2.dll" -Force
+
+      - name: Run Asset-Free CTest Suite on Windows (20/20)
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\build-pc-win\Release;$env:PATH"
+          ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: hcr-pc-windows
+          if-no-files-found: error
+          path: |
+            build-pc-win/Release/hcr_pc.exe
+            build-pc-win/Release/SDL2.dll

@@ -1,6 +1,10 @@
 #include "Texture.h"
 #include <malloc.h>
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#else
 #include <strings.h>
+#endif
 
 #if !defined(__PSP__)
 #define STB_IMAGE_IMPLEMENTATION

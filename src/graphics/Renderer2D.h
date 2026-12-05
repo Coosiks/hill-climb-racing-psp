@@ -32,7 +32,7 @@ struct Vertex2D {
     float x, y, z;
 };
 #else
-#include <GL/gl.h>
+#include <SDL2/SDL_opengl.h>
 struct Vertex2D {
     float u, v;
     unsigned int color;

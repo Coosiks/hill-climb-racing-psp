@@ -11,6 +11,7 @@ PSP_HEAP_SIZE_KB(-1024); // Allocate all available user partition memory minus 1
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "core/System.h"
 #include "core/Game.h"
 #include "core/Config.h"
@@ -70,6 +71,17 @@ int main(int argc, char* argv[]) {
         printf("Please run:\n");
         printf("  python3 tools/convert_assets.py --apk <path/to/hcr.apk>\n");
         printf("and place assets in the 'assets/' folder.\n\n");
+        const char* videoDriver = getenv("SDL_VIDEODRIVER");
+        if (!videoDriver || strcmp(videoDriver, "dummy") != 0) {
+            SDL_ShowSimpleMessageBox(
+                SDL_MESSAGEBOX_INFORMATION,
+                "Hill Climb Racing - Assets Required",
+                "Game assets were not found in 'assets/'.\n\n"
+                "This clean-room build contains zero copyrighted assets.\n"
+                "Extract them from your own HCR v1.30.0 Android APK:\n"
+                "  python3 tools/convert_assets.py --apk <path/to/hcr.apk> --out assets",
+                NULL);
+        }
 #endif
         return -1;
     }

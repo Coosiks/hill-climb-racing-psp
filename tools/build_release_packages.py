@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+import argparse
+import hashlib
+import io
 import os
 import sys
-import zipfile
 import tarfile
-import hashlib
-import argparse
+import zipfile
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RELEASE_DIR = os.path.join(ROOT_DIR, "release")
@@ -12,7 +13,7 @@ RELEASE_DIR = os.path.join(ROOT_DIR, "release")
 os.makedirs(RELEASE_DIR, exist_ok=True)
 
 README_CONTENT_TEMPLATE = """===================================================================
-Hill Climb Racing - PSP Fan Port ({version})
+Hill Climb Racing - PSP & PC Fan Port ({version})
 ===================================================================
 
 IMPORTANT LEGAL DISCLAIMER:
@@ -58,7 +59,16 @@ explaining that asset conversion is required.
 - Exit / Back:                                  Circle (O)
 
 ===================================================================
-3. PC (LINUX) INSTALLATION
+3. PC (WINDOWS) INSTALLATION
+===================================================================
+1. Extract hcr-pc-{version}-windows.zip to a folder (keep SDL2.dll next to hcr_pc.exe).
+2. Convert assets from your legally owned HCR v1.30.0 Android APK:
+     python tools/convert_assets.py --apk path\\to\\hcr_1.30.0.apk --out assets
+3. Place the 'assets/' folder next to 'hcr_pc.exe' (alongside 'config/').
+4. Double-click 'hcr_pc.exe' (or run it from terminal).
+
+===================================================================
+4. PC (LINUX) INSTALLATION
 ===================================================================
 1. Extract the tar.gz archive to a directory.
 2. Ensure SDL2 and OpenGL are installed:
@@ -67,7 +77,7 @@ explaining that asset conversion is required.
 4. Run:
    ./hcr_pc
 
-Controls (PC):
+Controls (PC - Windows & Linux):
 - Gas:               D / Right Arrow / E / PageDown / Space / Enter
 - Brake:             A / Left Arrow / Q / PageUp
 - Select / Confirm:  Space / Enter
@@ -77,80 +87,132 @@ Controls (PC):
 - Upgrades (1-4):    1 (I), 2 (J), 3 (K), 4 (L)
 
 ===================================================================
-4. PROJECT REPOSITORY & BUG REPORTS
+5. PROJECT REPOSITORY & BUG REPORTS
 ===================================================================
 GitHub:   https://github.com/Coosiks/hill-climb-racing-psp
 Roadmap:  docs/ROADMAP_10x10.md
 ===================================================================
 """
 
+
 def get_sha256(filepath):
     h = hashlib.sha256()
     with open(filepath, "rb") as f:
-        while chunk := f.read(65536):
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
             h.update(chunk)
     return h.hexdigest()
 
+
+def find_first_existing(candidates):
+    for cand in candidates:
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Package PSP and PC release distributions.")
+    parser = argparse.ArgumentParser(description="Package PSP, Linux PC, and Windows PC release distributions.")
     parser.add_argument("--version", default="v1.0.0", help="Release version tag (e.g. v1.0.0)")
+    parser.add_argument(
+        "--targets",
+        default="",
+        help="Comma-separated targets to package (psp,linux,windows). Default: psp,linux plus windows if present.",
+    )
+    parser.add_argument("--windows-exe", default="", help="Optional explicit path to hcr_pc.exe")
+    parser.add_argument("--sdl2-dll", default="", help="Optional explicit path to SDL2.dll")
     args = parser.parse_args()
 
     ver = args.version
     readme_content = README_CONTENT_TEMPLATE.format(version=ver)
+    config_dir = os.path.join(ROOT_DIR, "config")
+    cfg_files = ["physics.cfg", "vehicles.cfg", "stages.cfg"]
 
-    # Locate EBOOT.PBP
-    eboot_candidates = [
-        os.path.join(ROOT_DIR, "EBOOT.PBP"),
-        os.path.join(ROOT_DIR, "dist", "PSP", "GAME", "HCR", "EBOOT.PBP")
+    win_exe_candidates = [
+        args.windows_exe,
+        os.path.join(ROOT_DIR, "build-pc-win", "Release", "hcr_pc.exe"),
+        os.path.join(ROOT_DIR, "build-pc-win", "hcr_pc.exe"),
+        os.path.join(ROOT_DIR, "build-pc", "Release", "hcr_pc.exe"),
+        os.path.join(ROOT_DIR, "build-pc", "hcr_pc.exe"),
     ]
-    eboot_src = None
-    for cand in eboot_candidates:
-        if os.path.exists(cand):
-            eboot_src = cand
-            break
-    if not eboot_src:
-        sys.exit("Error: EBOOT.PBP not found in root or dist/")
+    win_exe_src = find_first_existing(win_exe_candidates)
 
-    # 1. Package PSP zip
-    psp_zip_filename = f"hcr-psp-{ver}.zip"
-    psp_zip_path = os.path.join(RELEASE_DIR, psp_zip_filename)
-    with zipfile.ZipFile(psp_zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-        zf.write(eboot_src, arcname="PSP/GAME/HCR/EBOOT.PBP")
-        config_dir = os.path.join(ROOT_DIR, "config")
-        for cfg in ["physics.cfg", "vehicles.cfg", "stages.cfg"]:
-            cfg_path = os.path.join(config_dir, cfg)
-            zf.write(cfg_path, arcname=f"PSP/GAME/HCR/config/{cfg}")
-        zf.writestr("PSP/GAME/HCR/README.txt", readme_content)
+    if args.targets:
+        targets = [t.strip().lower() for t in args.targets.split(",") if t.strip()]
+    else:
+        targets = ["psp", "linux"]
+        if win_exe_src:
+            targets.append("windows")
 
-    print(f"Created: {psp_zip_path} (size: {os.path.getsize(psp_zip_path)} bytes)")
+    packaged_files = []
 
-    # 2. Package PC tar.gz
-    hcr_pc_src = os.path.join(ROOT_DIR, "build-pc", "hcr_pc")
-    if not os.path.exists(hcr_pc_src):
-        sys.exit(f"Error: {hcr_pc_src} not found. Run CMake PC build first.")
+    if "psp" in targets:
+        eboot_src = find_first_existing([
+            os.path.join(ROOT_DIR, "EBOOT.PBP"),
+            os.path.join(ROOT_DIR, "dist", "PSP", "GAME", "HCR", "EBOOT.PBP"),
+        ])
+        if not eboot_src:
+            sys.exit("Error: EBOOT.PBP not found in root or dist/")
 
-    pc_tar_filename = f"hcr-pc-{ver}-linux.tar.gz"
-    pc_tar_path = os.path.join(RELEASE_DIR, pc_tar_filename)
-    with tarfile.open(pc_tar_path, "w:gz") as tar:
-        tar.add(hcr_pc_src, arcname=f"hcr-pc-{ver}/hcr_pc")
-        config_dir = os.path.join(ROOT_DIR, "config")
-        for cfg in ["physics.cfg", "vehicles.cfg", "stages.cfg"]:
-            cfg_path = os.path.join(config_dir, cfg)
-            tar.add(cfg_path, arcname=f"hcr-pc-{ver}/config/{cfg}")
-        
-        import io
-        readme_data = readme_content.encode("utf-8")
-        ti = tarfile.TarInfo(name=f"hcr-pc-{ver}/README.txt")
-        ti.size = len(readme_data)
-        tar.addfile(ti, io.BytesIO(readme_data))
+        psp_zip_filename = f"hcr-psp-{ver}.zip"
+        psp_zip_path = os.path.join(RELEASE_DIR, psp_zip_filename)
+        with zipfile.ZipFile(psp_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(eboot_src, arcname="PSP/GAME/HCR/EBOOT.PBP")
+            for cfg in cfg_files:
+                zf.write(os.path.join(config_dir, cfg), arcname=f"PSP/GAME/HCR/config/{cfg}")
+            zf.writestr("PSP/GAME/HCR/README.txt", readme_content)
+        print(f"Created: {psp_zip_path} (size: {os.path.getsize(psp_zip_path)} bytes)")
+        packaged_files.append(psp_zip_filename)
 
-    print(f"Created: {pc_tar_path} (size: {os.path.getsize(pc_tar_path)} bytes)")
+    if "linux" in targets:
+        hcr_pc_src = find_first_existing([os.path.join(ROOT_DIR, "build-pc", "hcr_pc")])
+        if not hcr_pc_src:
+            sys.exit("Error: build-pc/hcr_pc not found. Run CMake PC build first.")
 
-    # 3. Checksums
+        pc_tar_filename = f"hcr-pc-{ver}-linux.tar.gz"
+        pc_tar_path = os.path.join(RELEASE_DIR, pc_tar_filename)
+        with tarfile.open(pc_tar_path, "w:gz") as tar:
+            tar.add(hcr_pc_src, arcname=f"hcr-pc-{ver}/hcr_pc")
+            for cfg in cfg_files:
+                tar.add(os.path.join(config_dir, cfg), arcname=f"hcr-pc-{ver}/config/{cfg}")
+
+            readme_data = readme_content.encode("utf-8")
+            ti = tarfile.TarInfo(name=f"hcr-pc-{ver}/README.txt")
+            ti.size = len(readme_data)
+            ti.mode = 0o644
+            tar.addfile(ti, io.BytesIO(readme_data))
+        print(f"Created: {pc_tar_path} (size: {os.path.getsize(pc_tar_path)} bytes)")
+        packaged_files.append(pc_tar_filename)
+
+    if "windows" in targets:
+        if not win_exe_src:
+            sys.exit("Error: hcr_pc.exe not found. Run Windows CMake build first.")
+        win_dir = os.path.dirname(win_exe_src)
+        sdl2_dll_src = find_first_existing([
+            args.sdl2_dll,
+            os.path.join(win_dir, "SDL2.dll"),
+            os.path.join(ROOT_DIR, "build-pc-win", "SDL2.dll"),
+            os.path.join(ROOT_DIR, "build-pc", "SDL2.dll"),
+        ])
+        if not sdl2_dll_src:
+            sys.exit("Error: SDL2.dll not found next to hcr_pc.exe or via --sdl2-dll.")
+
+        win_zip_filename = f"hcr-pc-{ver}-windows.zip"
+        win_zip_path = os.path.join(RELEASE_DIR, win_zip_filename)
+        with zipfile.ZipFile(win_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(win_exe_src, arcname=f"hcr-pc-{ver}/hcr_pc.exe")
+            zf.write(sdl2_dll_src, arcname=f"hcr-pc-{ver}/SDL2.dll")
+            for cfg in cfg_files:
+                zf.write(os.path.join(config_dir, cfg), arcname=f"hcr-pc-{ver}/config/{cfg}")
+            zf.writestr(f"hcr-pc-{ver}/README.txt", readme_content)
+        print(f"Created: {win_zip_path} (size: {os.path.getsize(win_zip_path)} bytes)")
+        packaged_files.append(win_zip_filename)
+
     checksums_path = os.path.join(RELEASE_DIR, "checksums.txt")
     with open(checksums_path, "w", encoding="utf-8") as f:
-        for filename in [psp_zip_filename, pc_tar_filename]:
+        for filename in packaged_files:
             fpath = os.path.join(RELEASE_DIR, filename)
             sha = get_sha256(fpath)
             size = os.path.getsize(fpath)
@@ -158,6 +220,7 @@ def main():
 
     with open(checksums_path, "r", encoding="utf-8") as f:
         print("\nChecksums:\n" + f.read())
+
 
 if __name__ == "__main__":
     main()

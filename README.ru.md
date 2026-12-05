@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/Coosiks/hill-climb-racing-psp?label=release)](https://github.com/Coosiks/hill-climb-racing-psp/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Неофициальный открытый нативный **C++11** фанатский порт *Hill Climb Racing (v1.30.0)* для **Sony PlayStation Portable (PSP)** и **Linux PC (SDL2 / OpenGL)**.
+Неофициальный открытый нативный **C++11** фанатский порт *Hill Climb Racing (v1.30.0)* для **Sony PlayStation Portable (PSP)** и **PC (Windows и Linux / SDL2 / OpenGL)**.
 
 > [!IMPORTANT]
 > **Это нативный движок на C++11, а не `.so`-лоадер или эмулятор.** Физика работает на **Box2D 2.3.1** (с бэкпортом лимитов подвески `b2WheelJoint` из 2.4.1), а графика и звук на PSP используют аппаратные API **`sceGu` / `sceAudio`** напрямую на процессоре MIPS R4000 / Allegrex. Оригинальные ассеты в репозиторий не включены — см. [Подготовка ассетов (BYO-APK)](#5-подготовка-ассетов-byo-apk).
@@ -24,7 +24,7 @@
 
 | Направление | Характеристики и верифицированные гарантии |
 | :--- | :--- |
-| **Целевые платформы** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 МБ user RAM, 2 МБ VRAM) + Linux PC (SDL2 / OpenGL) |
+| **Целевые платформы** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 МБ user RAM, 2 МБ VRAM) + PC (Windows и Linux / SDL2 / OpenGL) |
 | **Производительность и память** | **60 FPS** на PSP-1000, **0 аллокаций в куче и 0 обращений к диску в игровом цикле** (`test_psp_budgets`), `<= 55` активных тел Box2D |
 | **Рендеринг и аудио** | Батчинг-рендерер `sceGu` 2D, свиззлированные POT-текстуры `.tex` (`RGBA8888` / `RGBA5551`), lock-free SPSC потоковый WAV-микшер (22050 Гц моно) |
 | **Сохранения и инструменты** | Атомарные бинарные сохранения (`HCRS` с CRC32), чанковый стриминг рельефа, headless PNG-генератор снимков (`render_snapshots`), **20 unit-тестов без ассетов в CI + 2 локальных интеграционных теста (всего 22)** |
@@ -97,7 +97,17 @@ ctest --test-dir build-pc --output-on-failure -j2
 ./build-pc/hcr_pc
 ```
 
-### 4.2 Сборка под PSP (PSPSDK)
+### 4.2 Сборка под Windows (MSVC / CMake)
+Требуются: `cmake >= 3.10`, Visual Studio (MSVC) или MinGW-w64 и `SDL2-devel-*-VC.zip` (с заголовками в `include/SDL2/` или `vcpkg install sdl2:x64-windows`):
+
+```powershell
+cmake -B build-pc-win -S . -A x64 -DCMAKE_PREFIX_PATH="C:\path\to\SDL2"
+cmake --build build-pc-win --config Release -j 2
+ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
+.\build-pc-win\Release\hcr_pc.exe
+```
+
+### 4.3 Сборка под PSP (PSPSDK)
 Требуется тулчейн `pspdev` (`/opt/pspdev`) и опционально Python 3 + `Pillow`:
 
 ```bash

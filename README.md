@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/Coosiks/hill-climb-racing-psp?label=release)](https://github.com/Coosiks/hill-climb-racing-psp/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An unofficial, open-source **C++11** native fan port of *Hill Climb Racing (v1.30.0)* for **Sony PlayStation Portable (PSP)** and **Linux PC (SDL2 / OpenGL)**.
+An unofficial, open-source **C++11** native fan port of *Hill Climb Racing (v1.30.0)* for **Sony PlayStation Portable (PSP)** and **PC (Windows & Linux / SDL2 / OpenGL)**.
 
 > [!IMPORTANT]
 > **Native C++11 engine — not a `.so` loader or emulator.** Physics run on **Box2D 2.3.1** (with backported `b2WheelJoint` translation limits from 2.4.1), while PSP rendering and audio target **`sceGu` / `sceAudio`** directly on the MIPS R4000 / Allegrex hardware. Zero copyrighted assets are included; see [BYO-APK Asset Conversion](#5-byo-apk-asset-conversion).
@@ -24,7 +24,7 @@ An unofficial, open-source **C++11** native fan port of *Hill Climb Racing (v1.3
 
 | Area | Specification & Verified Guarantees |
 | :--- | :--- |
-| **Target Hardware** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 MB user RAM, 2 MB VRAM) + Linux PC (SDL2 / OpenGL) |
+| **Target Hardware** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 MB user RAM, 2 MB VRAM) + PC (Windows & Linux / SDL2 / OpenGL) |
 | **Performance & Memory** | **60 FPS** on PSP-1000, **0 heap allocations & 0 disk I/O in the gameplay loop** (`test_psp_budgets`), `<= 55` active Box2D bodies |
 | **Rendering & Audio** | Batched `sceGu` 2D renderer, swizzled power-of-two `.tex` pipeline (`RGBA8888` / `RGBA5551`), lock-free SPSC streaming WAV mixer (22050 Hz mono) |
 | **Persistence & Tooling** | Atomic binary saves (`HCRS` with CRC32), chunked terrain streaming, headless PNG snapshot verifier (`render_snapshots`), **20 CI asset-free unit tests + 2 local asset-integration tests (22 total)** |
@@ -97,7 +97,17 @@ ctest --test-dir build-pc --output-on-failure -j2
 ./build-pc/hcr_pc
 ```
 
-### 4.2 PSP Build (PSPSDK)
+### 4.2 Windows Build (MSVC / CMake)
+Requires `cmake >= 3.10`, Visual Studio (MSVC) or MinGW-w64, and `SDL2-devel-*-VC.zip` (with `include/SDL2/*.h` or `vcpkg install sdl2:x64-windows`):
+
+```powershell
+cmake -B build-pc-win -S . -A x64 -DCMAKE_PREFIX_PATH="C:\path\to\SDL2"
+cmake --build build-pc-win --config Release -j 2
+ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
+.\build-pc-win\Release\hcr_pc.exe
+```
+
+### 4.3 PSP Build (PSPSDK)
 Requires the `pspdev` toolchain (`/opt/pspdev`) and Python 3 + `Pillow` (optional; falls back cleanly or uses pre-generated XMB art):
 
 ```bash

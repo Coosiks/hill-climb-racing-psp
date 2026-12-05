@@ -159,6 +159,9 @@ SDL_Window* System::Window = NULL;
 SDL_GLContext System::GLContext = NULL;
 
 bool System::Init() {
+#ifdef SDL_MAIN_HANDLED
+    SDL_SetMainReady();
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
         printf("SDL_Init Error: %s\n", SDL_GetError());
         return false;

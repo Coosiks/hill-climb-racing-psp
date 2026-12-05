@@ -3,8 +3,14 @@
 #include <string.h>
 #include <math.h>
 #include <stdint.h>
+#ifdef _WIN32
+#include <direct.h>
+#define hcr_mkdir(p) _mkdir(p)
+#else
 #include <sys/stat.h>
 #include <sys/types.h>
+#define hcr_mkdir(p) mkdir(p, 0755)
+#endif
 
 #include "Box2D/Box2D.h"
 #include "core/GameConstants.h"
@@ -165,10 +171,10 @@ static bool WritePNG_RGBA(const char* path, const uint8_t* rgba, int width, int 
 }
 
 static void EnsureDirectories() {
-    mkdir("snapshots", 0755);
-    mkdir("snapshots/vehicles", 0755);
-    mkdir("snapshots/stages", 0755);
-    mkdir("snapshots/ui", 0755);
+    hcr_mkdir("snapshots");
+    hcr_mkdir("snapshots/vehicles");
+    hcr_mkdir("snapshots/stages");
+    hcr_mkdir("snapshots/ui");
 }
 
 // ============================================================================
