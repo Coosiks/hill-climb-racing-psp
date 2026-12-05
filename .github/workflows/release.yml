@@ -123,19 +123,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download PSP EBOOT.PBP
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-psp-eboot
           path: .
 
       - name: Download Linux PC Binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-pc-linux
           path: build-pc
 
       - name: Download Windows PC Binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-pc-windows
           path: build-pc-win/Release
