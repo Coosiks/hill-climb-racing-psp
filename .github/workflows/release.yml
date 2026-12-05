@@ -103,7 +103,7 @@ jobs:
           cmake --build build-pc-win --config Release -j 2
           Copy-Item "$env:SDL2_ROOT\lib\x64\SDL2.dll" "build-pc-win\Release\SDL2.dll" -Force
           $env:PATH = "$PWD\build-pc-win\Release;$env:PATH"
-          ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
+          ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 1
 
       - name: Upload Windows PC Binary
         uses: actions/upload-artifact@v6

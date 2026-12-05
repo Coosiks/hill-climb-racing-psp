@@ -31,7 +31,7 @@ static void CleanupTestFiles(const char* base) {
 int main() {
     printf("=== RUNNING REGRESSION TEST: test_garage (T-031) ===\n\n");
 
-    const char* sandboxBase = "build-pc/test_garage_sandbox";
+    const char* sandboxBase = "test_garage_sandbox";
     CleanupTestFiles(sandboxBase);
 
     // Load configs

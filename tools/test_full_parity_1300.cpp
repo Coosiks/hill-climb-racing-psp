@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
     // -------------------------------------------------------------
     printf("[Sub-test C] Verifying full save profile roundtrip (10 stages, 10 vehicles)...\n");
 
-    const char* sandboxBase = "build-pc/test_full_parity_sandbox";
+    const char* sandboxBase = "test_full_parity_sandbox";
     CleanupTestFiles(sandboxBase);
 
     PlayerInfo::Reset();

@@ -74,7 +74,7 @@ int main() {
     TEST_CHECK(offsetof(SavedStageEntry, bestDistance) == 8, "offsetof(SavedStageEntry, bestDistance) == 8");
     printf("  -> SUBTEST 2 PASSED\n\n");
 
-    const char* testBase = "build-pc/test_save_sandbox";
+    const char* testBase = "test_save_sandbox";
     CleanupTestFiles(testBase);
 
     // -------------------------------------------------------------

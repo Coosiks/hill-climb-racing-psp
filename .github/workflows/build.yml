@@ -128,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$PWD\build-pc-win\Release;$env:PATH"
-          ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
+          ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 1
 
       - name: Upload Windows Artifacts
         if: always()
@@ -140,3 +140,4 @@ jobs:
             build-pc-win/Release/hcr_pc.exe
             build-pc-win/Release/SDL2.dll
             build_win.log
+            build-pc-win/Testing/Temporary/LastTest.log
