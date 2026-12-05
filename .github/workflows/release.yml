@@ -35,7 +35,7 @@ jobs:
           test -s EBOOT.PBP
 
       - name: Upload EBOOT.PBP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-psp-eboot
           if-no-files-found: error
@@ -67,7 +67,7 @@ jobs:
           ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
       - name: Upload Linux PC Binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-pc-linux
           if-no-files-found: error
@@ -106,7 +106,7 @@ jobs:
           ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 1
 
       - name: Upload Windows PC Binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-pc-windows
           if-no-files-found: error
