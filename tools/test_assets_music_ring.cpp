@@ -7,6 +7,12 @@
 #include <chrono>
 #include <atomic>
 
+#ifdef _MSC_VER
+#ifndef __sync_synchronize
+#define __sync_synchronize() std::atomic_thread_fence(std::memory_order_seq_cst)
+#endif
+#endif
+
 #include "core/Config.h"
 #include "core/PlayerInfo.h"
 #include "core/GameConstants.h"
