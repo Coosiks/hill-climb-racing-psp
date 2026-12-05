@@ -1,0 +1,71 @@
+#ifndef HCR_PARTICLE_SYSTEM_H
+#define HCR_PARTICLE_SYSTEM_H
+
+#include <stdint.h>
+#include "graphics/Renderer2D.h"
+#include "graphics/Texture.h"
+
+#define MAX_PARTICLES 128
+
+enum ParticleType {
+    PARTICLE_DIRT,
+    PARTICLE_EXHAUST,
+    PARTICLE_WEATHER,
+    PARTICLE_THRUSTER
+};
+
+enum ParticleTexSlot {
+    PTEX_SMOKE = 0,
+    PTEX_WEATHER_SNOW = 1,
+    PTEX_WEATHER_LEAF = 2,
+    PTEX_THRUSTER = 3,
+    PTEX_COUNT = 4
+};
+
+struct Particle {
+    bool active;
+    ParticleType type;
+    uint8_t texSlot;
+    float gravityScale;
+    float x, y;
+    float vx, vy;
+    float life;
+    float maxLife;
+    float startSize;
+    float endSize;
+    uint32_t color; // AABBGGRR in little-endian format
+    bool isDiesel;
+};
+
+class ParticleSystem {
+public:
+    static void Init();
+    static void Shutdown();
+    static void Reset();
+    static void Update(float dt, float worldGravityY = -9.8f);
+    static void Render(); // Batches particles cleanly per texture slot (1 draw call for standard dirt/smoke)
+
+    static void SpawnParticle(float x, float y, float vx, float vy, float life,
+                              float startSize, float endSize, uint32_t color,
+                              ParticleType type = PARTICLE_DIRT,
+                              int texSlot = PTEX_SMOKE,
+                              float gravityScale = -999.0f);
+
+    static void EmitWheelDirt(float wheelX, float wheelY, float wheelVx, float wheelVy, int stageType);
+    static void EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel = false);
+    static void EmitWeather(float camX, float camY, int weatherType, float dt);
+
+    static int GetActiveCount();
+    static int GetMaxCapacity() { return MAX_PARTICLES; }
+    static Texture* GetParticleTexture() { return &sTextures[PTEX_SMOKE]; }
+
+private:
+    static Particle sParticles[MAX_PARTICLES];
+    static int sNextSlot;
+    static Texture sTextures[PTEX_COUNT];
+    static float sWeatherAccum;
+    static bool sInitialized;
+};
+
+#endif // HCR_PARTICLE_SYSTEM_H
+

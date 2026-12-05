@@ -1,0 +1,241 @@
+#ifndef HCR_PLAYER_CAR_H
+#define HCR_PLAYER_CAR_H
+
+#include <Box2D/Box2D.h>
+#include "core/GameConstants.h"
+#include "graphics/Texture.h"
+#include "graphics/Renderer2D.h"
+#include "DriverRig.h"
+
+struct BodyTransform {
+    b2Vec2 position;
+    float angle;
+    BodyTransform() : position(0.0f, 0.0f), angle(0.0f) {}
+    BodyTransform(const b2Vec2& p, float a) : position(p), angle(a) {}
+};
+
+struct VehicleConfig;
+class Terrain;
+
+class PlayerCar {
+public:
+    PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int suspLvl, int tireLvl, int awdLvl, const VehicleConfig* vConfig = NULL, const Terrain* terrain = NULL);
+    ~PlayerCar();
+
+    void CapturePreviousTransforms();
+    void Update(float dt);
+    void Render(float alpha = 1.0f);
+
+    void Accelerate();
+    void Decelerate();
+    void Idle();
+    void SetThruster(bool active) { mThrusterActive = active; }
+    bool IsThrusterActive() const { return mThrusterActive; }
+
+    b2Vec2 GetPosition() const;
+    b2Vec2 GetInterpolatedPosition(float alpha) const;
+    float GetAngle() const { return mChassis ? mChassis->GetAngle() : 0.0f; }
+    float GetInterpolatedAngle(float alpha) const;
+    float GetSpeedKmH() const;
+    float GetEngineRev() const { return mEngineRev; }
+    float GetFuel() const { return mFuel; }
+    float GetMaxFuel() const { return mMaxFuel; }
+    float GetFuelConsumptionMultiplier() const;
+    const VehicleConfig* GetConfig() const { return mConfig; }
+    void AddFuel(float amount);
+    bool IsDead() const { return mIsDead; }
+    bool IsDriverDead() const { return mIsDead; }
+    bool IsOutOfFuel() const { return mOutOfFuel; }
+    bool IsThrottleActive() const { return mThrottleActive; }
+    bool IsBrakeActive() const { return mBrakeActive; }
+    void Kill();
+    void OnImpact(float normalImpulse, const b2Vec2& worldPoint);
+    bool GetExhaustWorldPos(b2Vec2* outPos) const;
+    bool IsEmergencyLampIntact() const;
+    int GetActiveDebrisCount() const;
+
+    void SetTerrain(const Terrain* terrain) { mTerrain = terrain; }
+    const Terrain* GetTerrain() const { return mTerrain; }
+
+    bool IsInAir() const;
+    bool IsRearWheelOnGround() const;
+    bool IsFrontWheelOnGround() const;
+    float GetAirTime() const { return mAirTime; }
+    float GetWheelieTime() const { return mWheelieTime; }
+    int PopFlips(); // Returns +1 for backflip, -1 for frontflip, 0 for none
+    int PopAirTimeBonus(float* outSec = NULL);
+    int PopWheelieBonus(float* outSec = NULL);
+
+    b2WheelJoint* GetRearJoint() const { return mRearJoint; }
+    b2WheelJoint* GetFrontJoint() const { return mFrontJoint; }
+    b2RevoluteJoint* GetNeckJoint() const { return mDriver.GetNeckJoint(); }
+    b2RevoluteJoint* GetHipJoint() const { return mDriver.GetHipJoint(); }
+    b2Body* GetDriverHeadBody() const { return mDriver.GetHeadBody(); }
+    b2Body* GetDriverTorsoBody() const { return mDriver.GetTorsoBody(); }
+    const DriverRig& GetDriverRig() const { return mDriver; }
+    float GetRearSuspensionTranslation() const { return mRearJoint ? mRearJoint->GetJointTranslation() : 0.0f; }
+    float GetFrontSuspensionTranslation() const { return mFrontJoint ? mFrontJoint->GetJointTranslation() : 0.0f; }
+
+    b2Body* GetChassisBody() const { return mChassis; }
+    b2Body* GetRearWheelBody() const { return mRearWheel; }
+    b2Body* GetFrontWheelBody() const { return mFrontWheel; }
+    int GetExtraWheelCount() const { return mExtraWheelCount; }
+    const Texture& GetChassisTexture() const { return mTexChassis; }
+    int GetPartCount() const { return mPartCount; }
+    bool GetPartMetrics(int idx, float* outW, float* outH, int* outTexW, int* outTexH) const {
+        if (idx < 0 || idx >= mPartCount) return false;
+        if (outW) *outW = mParts[idx].width;
+        if (outH) *outH = mParts[idx].height;
+        if (outTexW) *outTexW = mParts[idx].tex.GetWidth();
+        if (outTexH) *outTexH = mParts[idx].tex.GetHeight();
+        return true;
+    }
+    void ForceDetachAllForTest() { DetachBreakableParts(); }
+#ifdef HCR_HEADLESS_SNAPSHOT
+    void SetHideFrontAttachments(bool hide) { mHideFrontAttachments = hide; }
+#endif
+    float GetAirPitchTorque() const;
+    float GetDownforce() const;
+
+private:
+    b2World* mWorld;
+
+    // Upgrades
+    int mEngineLevel;
+    int mSuspensionLevel;
+    int mTireLevel;
+    int mAWDLevel;
+
+    // Box2D Bodies & Joints
+    static const int MAX_EXTRA_WHEELS = 4;
+    b2Body* mChassis;
+    b2Body* mRearWheel;
+    b2Body* mFrontWheel;
+    b2Body* mExtraWheels[MAX_EXTRA_WHEELS];
+    int mExtraWheelCount;
+
+    BodyTransform mPrevChassis;
+    BodyTransform mPrevRearWheel;
+    BodyTransform mPrevFrontWheel;
+    BodyTransform mPrevExtraWheels[MAX_EXTRA_WHEELS];
+
+    b2WheelJoint* mRearJoint;
+    b2WheelJoint* mFrontJoint;
+    b2WheelJoint* mExtraJoints[MAX_EXTRA_WHEELS];
+    bool mExtraWheelDriven[MAX_EXTRA_WHEELS];
+    float mBaseChassisLinearDamping;
+    float mBaseChassisAngularDamping;
+    DriverRig mDriver;
+
+    // State
+    const VehicleConfig* mConfig;
+    const Terrain* mTerrain;
+    float mFuel;
+    float mMaxFuel;
+    float mEngineRev;
+    bool mIsDead;
+    bool mOutOfFuel;
+    bool mThrottleActive;
+    bool mBrakeActive;
+    bool mThrusterActive;
+
+    // Dynamic smoothing and stunt tracking
+    float mTurbo;
+    float mAirTime;
+    int mAirFrames;
+    float mAirRotation;
+    float mLastAngle;
+    int mFlipsCount;
+
+    bool mPrevInAir;
+    int mPendingAirTimeBonus;
+    float mPendingAirTimeSeconds;
+
+    float mWheelieTime;
+    int mPendingWheelieBonus;
+    float mPendingWheelieTime;
+
+#define MAX_CAR_PARTS 14
+#define MAX_DEBRIS_BODIES 6
+
+    enum RenderLayer {
+        LAYER_BEHIND_CHASSIS = 0,
+        LAYER_FRONT_CHASSIS = 1,
+        LAYER_OVER_WHEELS = 2
+    };
+
+    struct CarAttachment {
+        Texture tex;
+        Texture altTex;
+        bool useAltTex;
+        float localX;
+        float localY;
+        float width;
+        float height;
+        bool behindChassis;
+        int layer;
+        bool breakable;
+        bool isWing;
+        bool isLamp;
+        bool detached;
+        int debrisSlot;
+        b2Vec2 prevPos;
+        b2Vec2 worldPos;
+        b2Vec2 worldVel;
+        float prevAngle;
+        float angle;
+        float angularVel;
+    };
+
+    struct DebrisSlot {
+        b2Body* body;
+        BodyTransform prev;
+        int partIndex;
+        bool active;
+    };
+
+    void InitAttachments();
+    void InitDebrisPool();
+    void AddAttachment(const char* texPath, float lx, float ly, float w, float h, bool behindChassis, bool breakable, int layer = -1, bool isWing = false, const char* altTexPath = NULL, bool isLamp = false);
+    void DetachPart(int partIndex, const b2Vec2& impulseDir, float extraSpeed);
+    void DetachBreakableParts();
+    void ProcessPendingImpact();
+    void RenderSuspension(float alpha, const b2Vec2& chassisPos, float chassisAngle, const b2Vec2& rearPos, const b2Vec2& frontPos, bool hasRear, bool hasFront);
+
+    // Sprites
+    Texture mTexChassis;
+    Texture mTexTire;
+    Texture mTexFrontTire;
+    Texture mTexExtraDetail;
+    Texture mTexExtraDetail2;
+    Texture mTexScrewFrames[8];
+    Texture mTexSuspStrut;
+    Texture mTexSuspStrut2;
+
+    CarAttachment mParts[MAX_CAR_PARTS];
+    int mPartCount;
+    DebrisSlot mDebris[MAX_DEBRIS_BODIES];
+    int mNextDebrisCursor;
+
+    // Impact & vehicle-specific visual/physics state
+    bool mHasPendingImpact;
+    float mPendingImpactImpulse;
+    b2Vec2 mPendingImpactPoint;
+    bool mRaceCarWingIntact;
+    float mSpecialAnimPhase;
+    float mAntennaSegAng[4];
+    float mAntennaSegVel[4];
+    b2Vec2 mPrevAntennaVel;
+    float mAntennaAccSmooth;
+    b2Body* mTractorExhaustBody;
+    b2RevoluteJoint* mTractorExhaustJoint;
+    Texture mTexTractorExhaust;
+    b2Vec2 mPrevExhaustPos;
+    float mPrevExhaustAngle;
+#ifdef HCR_HEADLESS_SNAPSHOT
+    bool mHideFrontAttachments;
+#endif
+};
+
+#endif // HCR_PLAYER_CAR_H
+

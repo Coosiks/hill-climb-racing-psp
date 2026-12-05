@@ -1,0 +1,54 @@
+hcr-git-*.stamp
+# Build artifacts & binaries
+build*/
+release/
+ci_artifacts/
+*.o
+*.d
+*.a
+*.elf
+*.prx
+*.pbp
+EBOOT.PBP
+PARAM.SFO
+hcr_strip.elf
+dist/
+tools/test_*
+!tools/test_*.cpp
+!tools/test_*.c
+
+# Raw & Converted Assets (Bring Your Own APK)
+assets/
+assets_converted/
+original_apk/
+data/
+*.apk
+*.so
+libgame.so
+tools/*.asm
+
+# Save files & runtime logs
+save*.bin*
+save*.dat*
+*.bak
+hcr_log.txt
+*.csv
+review_bundle.txt
+heightfield_hashes_psp.txt
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.user
+__pycache__/
+*.pyc
+
+# Audit dumps, disassembly & visual snapshots (do not commit)
+audit_dump/
+snapshots/
+docs/visual_snapshots/
+*.disasm
+*.dump
+
+# Local agent instructions (keep untracked)
+AGENTS.md

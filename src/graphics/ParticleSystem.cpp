@@ -1,0 +1,292 @@
+#include "graphics/ParticleSystem.h"
+#include "core/GameConstants.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+
+Particle ParticleSystem::sParticles[MAX_PARTICLES];
+int ParticleSystem::sNextSlot = 0;
+Texture ParticleSystem::sTextures[PTEX_COUNT];
+float ParticleSystem::sWeatherAccum = 0.0f;
+bool ParticleSystem::sInitialized = false;
+
+static inline float RandFloat(float minVal, float maxVal) {
+    float r = (float)rand() / (float)RAND_MAX;
+    return minVal + r * (maxVal - minVal);
+}
+
+void ParticleSystem::Init() {
+    Reset();
+    if (!sInitialized) {
+        sTextures[PTEX_SMOKE].LoadPNG("assets/smoke.png");
+        if (!sTextures[PTEX_WEATHER_SNOW].LoadPNG("assets/snow.png")) {
+            sTextures[PTEX_WEATHER_SNOW].LoadPNG("assets/smoke.png");
+        }
+        if (!sTextures[PTEX_WEATHER_LEAF].LoadPNG("assets/leaf1.png")) {
+            sTextures[PTEX_WEATHER_LEAF].LoadPNG("assets/smoke.png");
+        }
+        if (!sTextures[PTEX_THRUSTER].LoadPNG("assets/particle_thruster.png")) {
+            sTextures[PTEX_THRUSTER].LoadPNG("assets/smoke.png");
+        }
+        sInitialized = true;
+    }
+}
+
+void ParticleSystem::Shutdown() {
+    for (int i = 0; i < PTEX_COUNT; ++i) {
+        sTextures[i].Free();
+    }
+    sInitialized = false;
+}
+
+void ParticleSystem::Reset() {
+    for (int i = 0; i < MAX_PARTICLES; ++i) {
+        sParticles[i].active = false;
+        sParticles[i].life = 0.0f;
+        sParticles[i].texSlot = PTEX_SMOKE;
+        sParticles[i].gravityScale = 1.0f;
+    }
+    sNextSlot = 0;
+    sWeatherAccum = 0.0f;
+}
+
+void ParticleSystem::SpawnParticle(float x, float y, float vx, float vy, float life,
+                                  float startSize, float endSize, uint32_t color,
+                                  ParticleType type, int texSlot, float gravityScale) {
+    if (life <= 0.0f) return;
+
+    // Zero-alloc fixed capacity ring buffer / find inactive slot
+    int slot = -1;
+    for (int i = 0; i < MAX_PARTICLES; ++i) {
+        int idx = (sNextSlot + i) % MAX_PARTICLES;
+        if (!sParticles[idx].active) {
+            slot = idx;
+            break;
+        }
+    }
+    if (slot == -1) {
+        // Pool is full: overwrite oldest circular slot (deterministic FIFO behavior)
+        slot = sNextSlot;
+    }
+    sNextSlot = (slot + 1) % MAX_PARTICLES;
+
+    if (texSlot < 0 || texSlot >= PTEX_COUNT) texSlot = PTEX_SMOKE;
+    float gScale = gravityScale;
+    if (gScale < -100.0f) {
+        if (type == PARTICLE_DIRT) gScale = 1.0f;
+        else if (type == PARTICLE_EXHAUST) gScale = -0.15f;
+        else if (type == PARTICLE_WEATHER) gScale = 0.08f;
+        else gScale = 0.0f;
+    }
+
+    Particle& p = sParticles[slot];
+    p.active = true;
+    p.type = type;
+    p.texSlot = (uint8_t)texSlot;
+    p.gravityScale = gScale;
+    p.x = x;
+    p.y = y;
+    p.vx = vx;
+    p.vy = vy;
+    p.life = life;
+    p.maxLife = life;
+    p.startSize = startSize;
+    p.endSize = endSize;
+    p.color = color;
+    p.isDiesel = false;
+}
+
+void ParticleSystem::Update(float dt, float worldGravityY) {
+    for (int i = 0; i < MAX_PARTICLES; ++i) {
+        Particle& p = sParticles[i];
+        if (!p.active) continue;
+
+        p.life -= dt;
+        if (p.life <= 0.0f) {
+            p.active = false;
+            continue;
+        }
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.isDiesel) {
+            p.vy += 1.8f * dt;
+        } else {
+            p.vy += worldGravityY * p.gravityScale * dt;
+        }
+
+        if (p.type == PARTICLE_EXHAUST) {
+            p.vx *= 0.95f;
+        } else if (p.type == PARTICLE_WEATHER) {
+            p.vx += sinf(p.life * 6.0f + (float)i) * 0.45f * dt;
+        }
+    }
+}
+
+void ParticleSystem::Render() {
+    // Render grouped by texture slot so same-texture particles batch cleanly
+    for (int slot = 0; slot < PTEX_COUNT; ++slot) {
+        Texture* tex = &sTextures[slot];
+        if (tex->GetWidth() <= 0) tex = &sTextures[PTEX_SMOKE];
+        for (int i = 0; i < MAX_PARTICLES; ++i) {
+            const Particle& p = sParticles[i];
+            if (!p.active || (int)p.texSlot != slot) continue;
+
+            float t = 1.0f - (p.life / p.maxLife);
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+
+            float size = p.startSize + t * (p.endSize - p.startSize);
+
+            uint32_t color;
+            if (p.isDiesel) {
+                // Start: RGBA(220,220,220,210) -> Mid(t=0.55): RGBA(30,30,30,120) -> End(t=1.0): RGBA(0,0,0,0)
+                float rgbF, aF;
+                if (t < 0.55f) {
+                    float u = t / 0.55f;
+                    rgbF = 220.0f + u * (30.0f - 220.0f);
+                    aF   = 210.0f + u * (120.0f - 210.0f);
+                } else {
+                    float u = (t - 0.55f) / 0.45f;
+                    rgbF = 30.0f * (1.0f - u);
+                    aF   = 120.0f * (1.0f - u);
+                }
+                uint8_t c = (uint8_t)rgbF;
+                uint8_t a = (uint8_t)aF;
+                color = ((uint32_t)a << 24) | ((uint32_t)c << 16) | ((uint32_t)c << 8) | (uint32_t)c;
+            } else {
+                uint8_t origA = (uint8_t)((p.color >> 24) & 0xFF);
+                uint8_t a = (uint8_t)((float)origA * (1.0f - t));
+                color = (p.color & 0x00FFFFFF) | ((uint32_t)a << 24);
+            }
+
+            Renderer2D::DrawSprite(tex, p.x, p.y, size, size, 0.0f, color);
+        }
+    }
+}
+
+void ParticleSystem::EmitWheelDirt(float wheelX, float wheelY, float wheelVx, float wheelVy, int stageType) {
+    // Stage-specific dirt color (AABBGGRR in little-endian / RGBA8888)
+    uint32_t dirtColor;
+    switch (stageType) {
+        case STAGE_DESERT:
+            dirtColor = 0xD050A0D0; // Golden sand
+            break;
+        case STAGE_ARCTIC:
+            dirtColor = 0xD0FFFFFF; // White snow
+            break;
+        case STAGE_MOON:
+            dirtColor = 0xD0A0A0A0; // Pale grey lunar regolith
+            break;
+        case STAGE_HIGHWAY:
+            dirtColor = 0xC0404040; // Dark tire smoke / asphalt grit
+            break;
+        case STAGE_CAVE:
+            dirtColor = 0xD0203040; // Dark rocky subterranean dirt
+            break;
+        case STAGE_MARS:
+            dirtColor = 0xD02040C0; // Crimson martian dust
+            break;
+        case STAGE_FOREST:
+            dirtColor = 0xD0204030; // Dark forest loam / moss
+            break;
+        case STAGE_MOUNTAIN:
+            dirtColor = 0xD0506070; // Alpine rock / slate grey
+            break;
+        case STAGE_MUDPOOL:
+            dirtColor = 0xD0102030; // Dark viscous swamp mud
+            break;
+        case STAGE_COUNTRYSIDE:
+        default:
+            dirtColor = 0xD0306080; // Earth brown dirt
+            break;
+    }
+
+    float vx = -wheelVx * 0.4f + RandFloat(-1.2f, 1.2f);
+    float vy = RandFloat(1.0f, 3.5f);
+    float life = RandFloat(0.30f, 0.60f);
+    float startSize = RandFloat(0.12f, 0.20f);
+    float endSize = RandFloat(0.25f, 0.40f);
+
+    SpawnParticle(wheelX, wheelY, vx, vy, life, startSize, endSize, dirtColor, PARTICLE_DIRT);
+}
+
+void ParticleSystem::EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel) {
+    (void)chassisVy;
+    if (isDiesel) {
+        float ang = (140.0f + RandFloat(-65.0f, 65.0f)) * (3.14159265f / 180.0f);
+        float spd = RandFloat(1.6f, 2.8f);
+        float vx = chassisVx * 0.25f + cosf(ang) * spd;
+        float vy = sinf(ang) * spd;
+        float life = RandFloat(0.60f, 0.80f);
+        float startSize = RandFloat(0.24f, 0.38f);
+        float endSize = RandFloat(0.75f, 1.10f);
+        SpawnParticle(chassisX, chassisY, vx, vy, life, startSize, endSize, 0xD2DCDCDC, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+        sParticles[lastIdx].isDiesel = true;
+        return;
+    }
+    float vx = chassisVx * 0.2f - RandFloat(0.5f, 1.5f);
+    float vy = RandFloat(0.2f, 1.0f);
+    float life = RandFloat(0.35f, 0.70f);
+    float startSize = RandFloat(0.10f, 0.16f);
+    float endSize = RandFloat(0.35f, 0.55f);
+    uint32_t smokeColor = 0x80808080; // Translucent smoke grey
+
+    SpawnParticle(chassisX, chassisY, vx, vy, life, startSize, endSize, smokeColor, PARTICLE_EXHAUST);
+}
+
+void ParticleSystem::EmitWeather(float camX, float camY, int weatherType, float dt) {
+    if (weatherType <= 0 || dt <= 0.0f) return;
+    sWeatherAccum += dt * 9.0f;
+    while (sWeatherAccum >= 1.0f) {
+        sWeatherAccum -= 1.0f;
+        float sx = camX + RandFloat(-9.0f, 11.0f);
+        float sy = camY + RandFloat(3.5f, 6.0f);
+        int texSlot = PTEX_SMOKE;
+        uint32_t col = 0xB0FFFFFF;
+        float vx = RandFloat(-1.4f, -0.4f);
+        float vy = RandFloat(-1.8f, -0.7f);
+        float sz = RandFloat(0.20f, 0.34f);
+        float gScale = 0.06f;
+
+        if (weatherType == 1) { // SNOW
+            texSlot = PTEX_WEATHER_SNOW;
+            col = 0xD8FFFFFF;
+        } else if (weatherType == 2) { // VOLCANIC ASH / EMBERS
+            texSlot = PTEX_SMOKE;
+            col = (rand() % 3 == 0) ? 0xC02860FF : 0x90505060;
+            sy = camY + RandFloat(-2.5f, 1.5f);
+            vy = RandFloat(0.25f, 0.95f);
+            gScale = -0.02f;
+        } else if (weatherType == 3) { // MIST / FACTORY STEAM
+            texSlot = PTEX_SMOKE;
+            col = 0x48D0D8E0;
+            sy = camY + RandFloat(-1.8f, 1.5f);
+            vy = RandFloat(0.1f, 0.45f);
+            sz = RandFloat(0.85f, 1.45f);
+            gScale = 0.0f;
+        } else if (weatherType == 4) { // TOXIC SPORES
+            texSlot = PTEX_SMOKE;
+            col = 0xA830FF68;
+            vy = RandFloat(-0.3f, 0.6f);
+            gScale = 0.02f;
+        } else if (weatherType == 5) { // AUTUMN/FOREST LEAVES
+            texSlot = PTEX_WEATHER_LEAF;
+            col = 0xD83890E8;
+            vx = RandFloat(-2.2f, -0.8f);
+            vy = RandFloat(-1.6f, -0.7f);
+            sz = RandFloat(0.24f, 0.38f);
+        }
+        SpawnParticle(sx, sy, vx, vy, RandFloat(2.0f, 3.2f), sz, sz * 0.9f, col, PARTICLE_WEATHER, texSlot, gScale);
+    }
+}
+
+int ParticleSystem::GetActiveCount() {
+    int count = 0;
+    for (int i = 0; i < MAX_PARTICLES; ++i) {
+        if (sParticles[i].active) count++;
+    }
+    return count;
+}
+
