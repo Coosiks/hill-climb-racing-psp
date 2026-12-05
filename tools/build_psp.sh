@@ -13,11 +13,12 @@ cd "$(dirname "$0")/.."
 mkdir -p build-psp/xmb
 
 XMB_ARGS=""
-if [ "${CLEAN_ROOM_XMB:-0}" = "1" ]; then
+USE_PROCEDURAL="${PROCEDURAL_XMB:-${CLEAN_ROOM_XMB:-0}}"
+if [ "$USE_PROCEDURAL" = "1" ]; then
     XMB_ARGS="--assets /nonexistent"
 fi
 
-if [ -f build-psp/xmb/ICON0.PNG ] && [ -f build-psp/xmb/PIC1.PNG ] && [ "${CLEAN_ROOM_XMB:-0}" != "1" ]; then
+if [ -f build-psp/xmb/ICON0.PNG ] && [ -f build-psp/xmb/PIC1.PNG ] && [ "$USE_PROCEDURAL" != "1" ]; then
     echo "Using pre-generated XMB art in build-psp/xmb/"
 elif command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" 2>/dev/null; then
     python3 tools/gen_xmb_art.py build-psp/xmb $XMB_ARGS

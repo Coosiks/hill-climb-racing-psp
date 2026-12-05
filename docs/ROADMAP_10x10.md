@@ -58,5 +58,5 @@
 ## Phase 5: Polish & Release Packaging — `DONE`
 
 - [x] Per-vehicle fuel drain, menu music (`bgmusic00`), and HD splash fade.
-- [x] PSP XMB art generator (`tools/gen_xmb_art.py` + `tools/build_psp.sh`) with clean-room procedural fallback.
+- [x] PSP XMB art generator (`tools/gen_xmb_art.py` + `tools/build_psp.sh`) with procedural fallback.
 - [x] Clean `EBOOT.PBP` release packaging (`tools/build_release_packages.py`) for PSP Homebrew (`v1.0.0`).

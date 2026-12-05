@@ -266,7 +266,7 @@ int main(int argc, char** argv) {
     printf("=================================================================\n\n");
 
     // -------------------------------------------------------------------------
-    // Sub-test A: Stage & Vehicle Asset Audit (H17a)
+    // Sub-test A: Stage & Vehicle Asset Audit
     // -------------------------------------------------------------------------
     printf("[Sub-test A] Running Stage & Vehicle Asset Integrity Audit...\n");
 

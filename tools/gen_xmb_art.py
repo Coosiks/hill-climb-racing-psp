@@ -190,7 +190,7 @@ def main():
     else:
         generate_icon0_fallback(icon0_path)
         generate_pic1_fallback(pic1_path)
-        mode = "clean-room fallback"
+        mode = "procedural fallback"
 
     print(f"Generated ({mode}) {icon0_path} ({os.path.getsize(icon0_path)} bytes)")
     print(f"Generated ({mode}) {pic1_path} ({os.path.getsize(pic1_path)} bytes)")

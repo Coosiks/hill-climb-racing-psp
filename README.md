@@ -11,7 +11,7 @@ An unofficial, open-source **C++11** native fan port of *Hill Climb Racing (v1.3
 > [!IMPORTANT]
 > **Native C++11 engine — not a `.so` loader or emulator.** Physics run on **Box2D 2.3.1** (with backported `b2WheelJoint` translation limits from 2.4.1), while PSP rendering and audio target **`sceGu` / `sceAudio`** directly on the MIPS R4000 / Allegrex hardware. Zero copyrighted assets are included; see [BYO-APK Asset Conversion](#5-byo-apk-asset-conversion).
 
-### Clean-Room Engine & Physics Previews
+### Procedural Engine & Physics Previews
 *Rendered via `tools/render_snapshots` with procedural placeholder textures and Box2D debug geometry (zero proprietary assets):*
 
 | Stages, Bridges, Cave Ceilings & Mud | 10 Calibrated Vehicles & Driver Ragdolls |
@@ -111,11 +111,11 @@ ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
 Requires the `pspdev` toolchain (`/opt/pspdev`) and Python 3 + `Pillow` (optional; falls back cleanly or uses pre-generated XMB art):
 
 ```bash
-# Standard build (uses local assets/ for XMB art if present, else clean-room fallback)
+# Standard build (uses local assets/ for XMB art if present, else procedural fallback)
 ./tools/build_psp.sh
 
-# Strictly clean-room public release build (procedural ICON0.PNG / PIC1.PNG)
-CLEAN_ROOM_XMB=1 MAKEFLAGS=-j2 ./tools/build_psp.sh
+# Strictly asset-free public release build (procedural ICON0.PNG / PIC1.PNG)
+PROCEDURAL_XMB=1 MAKEFLAGS=-j2 ./tools/build_psp.sh
 ```
 
 ---

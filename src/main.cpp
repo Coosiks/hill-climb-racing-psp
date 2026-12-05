@@ -50,10 +50,10 @@ int main(int argc, char* argv[]) {
 #if defined(__PSP__)
         pspDebugScreenInit();
         pspDebugScreenPrintf("==================================================\n");
-        pspDebugScreenPrintf("          HILL CLIMB RACING PSP (BETA)\n");
+        pspDebugScreenPrintf("          HILL CLIMB RACING PSP (v1.0.0)\n");
         pspDebugScreenPrintf("==================================================\n\n");
         pspDebugScreenPrintf("ERROR: Game assets not found in 'assets/'!\n\n");
-        pspDebugScreenPrintf("This is a clean-room reimplementation.\n");
+        pspDebugScreenPrintf("This is an unofficial fan reimplementation.\n");
         pspDebugScreenPrintf("Original game assets are NOT distributed with it.\n\n");
         pspDebugScreenPrintf("Please:\n");
         pspDebugScreenPrintf("1. Provide your legally owned HCR APK\n");
@@ -64,7 +64,7 @@ int main(int argc, char* argv[]) {
         sceKernelExitGame();
 #else
         printf("==================================================\n");
-        printf("          HILL CLIMB RACING PC (BETA)\n");
+        printf("          HILL CLIMB RACING PC (v1.0.0)\n");
         printf("==================================================\n\n");
         printf("ERROR: Game assets not found in 'assets/'!\n");
         printf("Original game assets are NOT distributed with this repository.\n\n");
@@ -77,7 +77,7 @@ int main(int argc, char* argv[]) {
                 SDL_MESSAGEBOX_INFORMATION,
                 "Hill Climb Racing - Assets Required",
                 "Game assets were not found in 'assets/'.\n\n"
-                "This clean-room build contains zero copyrighted assets.\n"
+                "This asset-free build contains zero copyrighted assets.\n"
                 "Extract them from your own HCR v1.30.0 Android APK:\n"
                 "  python3 tools/convert_assets.py --apk <path/to/hcr.apk> --out assets",
                 NULL);

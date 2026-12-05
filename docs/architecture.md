@@ -4,7 +4,7 @@
 
 ## 1. High-Level Architectural Overview
 
-The architecture is built on a clean-room, platform-agnostic design separating gameplay simulation from hardware-specific drivers.
+The architecture is built on a modular, platform-agnostic design separating gameplay simulation from hardware-specific drivers.
 
 ```
                       +-----------------------------+

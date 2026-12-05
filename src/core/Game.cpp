@@ -1283,7 +1283,7 @@ void Game::UpdatePlaying(float frameTime) {
             FILE* pf = fopen("perf_snapshot.txt", "w");
             if (!pf) pf = fopen("ms0:/PSP/GAME/HCR/perf_snapshot.txt", "w");
             if (pf) {
-                fprintf(pf, "=== PPSSPP PSP-1000 Performance Snapshot (T-111 & T-119) ===\n");
+                fprintf(pf, "=== PPSSPP PSP-1000 Performance Snapshot ===\n");
                 fprintf(pf, "Hardware Profile: PSP-1000 (32 MB RAM @ 333 MHz Allegrex MIPS)\n");
                 fprintf(pf, "Asset Load Time UI: %.2f ms (13 textures + font)\n", sAssetLoadTimeUI);
                 fprintf(pf, "Asset Load Time Terrain: %.2f ms (7 stage textures)\n", sAssetLoadTimeTerrain);
@@ -1302,7 +1302,7 @@ void Game::UpdatePlaying(float frameTime) {
             HCR_Log("[PERF] Per-Frame Gen Avg: %.3f ms", avgPerFrameMs);
             HCR_Log("[PERF] Car Distance Reached: %.1f m", mMaxDistance);
             printf("==================================================\n");
-            printf("  PPSSPP PSP-1000 Performance Snapshot (T-119)\n");
+            printf("  PPSSPP PSP-1000 Performance Snapshot\n");
             printf("  Physics Step Avg:     %.3f ms (%d steps)\n", avgStepMs, sStepCount);
             printf("  Chunk Gen (Full) Avg: %.3f ms (%d chunks)\n", avgChunkMs, chunkCount);
             printf("  Per-Frame Gen Max:    %.3f ms\n", maxPerFrameMs);

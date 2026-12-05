@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   psp-build:
-    name: PSP Clean-Room Build
+    name: PSP Asset-Free Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
-      - name: Generate Clean-Room XMB Art
+      - name: Generate Procedural XMB Art
         shell: bash
         run: |
           set -euo pipefail
@@ -27,15 +27,15 @@ jobs:
           mkdir -p build-psp/xmb
           python3 tools/gen_xmb_art.py build-psp/xmb --assets /nonexistent
 
-      - name: Compile Clean-Room PSP EBOOT.PBP
+      - name: Compile Asset-Free PSP EBOOT.PBP
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "CLEAN_ROOM_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
+          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "PROCEDURAL_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
           test -s EBOOT.PBP
 
       - name: Upload EBOOT.PBP
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: release-psp-eboot
           if-no-files-found: error
@@ -49,7 +49,7 @@ jobs:
       SDL_AUDIODRIVER: dummy
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install Dependencies
         shell: bash
@@ -67,7 +67,7 @@ jobs:
           ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
       - name: Upload Linux PC Binary
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: release-pc-linux
           if-no-files-found: error
@@ -81,7 +81,7 @@ jobs:
       SDL_AUDIODRIVER: dummy
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Download SDL2 VC Devel Package
         shell: pwsh
@@ -106,7 +106,7 @@ jobs:
           ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 1
 
       - name: Upload Windows PC Binary
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: release-pc-windows
           if-no-files-found: error
@@ -120,7 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Download PSP EBOOT.PBP
         uses: actions/download-artifact@v4
@@ -164,7 +164,7 @@ jobs:
               text = f.read()
           m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=\n## \[|\Z)", text, re.M | re.S)
           notes = m.group(1).strip() if m else f"Release {tag}"
-          notes += "\n\n> [!NOTE]\n> Clean-room build with **zero copyrighted assets**. Generate your local `assets/` folder from your legally owned *Hill Climb Racing* v1.30.0 Android APK using `tools/convert_assets.py`.\n"
+          notes += "\n\n> [!NOTE]\n> Asset-free build with **zero copyrighted assets**. Generate your local `assets/` folder from your legally owned *Hill Climb Racing* v1.30.0 Android APK using `tools/convert_assets.py`.\n"
           with open("release_notes.md", "w", encoding="utf-8") as out:
               out.write(notes)
           EOF

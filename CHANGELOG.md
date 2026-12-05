@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Analog RPM/Boost HUD dials, fuel bar, and shadowed HUD font.
   - Dark-gunmetal Garage UI with vehicle/stage carousels and upgrade cards.
   - Unified Pause overlay (with SFX/Music sliders) and Game Over summary screen.
-  - Menu music (`bgmusic00`), HD splash fade, and PSP XMB art generator (`tools/gen_xmb_art.py`) with clean-room procedural fallback.
+  - Menu music (`bgmusic00`), HD splash fade, and PSP XMB art generator (`tools/gen_xmb_art.py`) with procedural fallback.
 - **PSP-1000 Hardware Fixes & Budgets:**
   - Resolved real-hardware PSP-1000 issues across `hippievan`, `mars`, `mudpool` (60 FPS + calibrated viscosity), and `screwfinger` audio.
   - Verified **0 gameplay-loop heap allocations** (`test_psp_budgets`) and `<= 55` active Box2D bodies.

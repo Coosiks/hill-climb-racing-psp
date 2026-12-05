@@ -20,9 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
-      - name: Generate Clean-Room XMB Art
+      - name: Generate Procedural XMB Art
         shell: bash
         run: |
           set -euo pipefail
@@ -37,12 +37,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "CLEAN_ROOM_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
+          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "PROCEDURAL_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
           test -s EBOOT.PBP && ls -la EBOOT.PBP hcr.elf && sha256sum EBOOT.PBP hcr.elf
 
       - name: Upload PSP Artifacts
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: hcr-psp-eboot
           if-no-files-found: warn
@@ -59,7 +59,7 @@ jobs:
       SDL_AUDIODRIVER: dummy
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install Dependencies
         shell: bash
@@ -82,7 +82,7 @@ jobs:
           ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
       - name: Upload PC Artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: hcr-pc-linux
           if-no-files-found: error
@@ -98,7 +98,7 @@ jobs:
       SDL_AUDIODRIVER: dummy
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Download SDL2 VC Devel Package
         shell: pwsh
@@ -132,7 +132,7 @@ jobs:
 
       - name: Upload Windows Artifacts
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: hcr-pc-windows
           if-no-files-found: warn

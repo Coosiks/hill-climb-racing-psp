@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to **hill-climb-racing-psp**!
 
-## Clean-Room & Legal Rules
+## Asset-Free & Legal Rules
 
 To keep this project safe and respectful of intellectual property:
 
@@ -21,7 +21,7 @@ To keep this project safe and respectful of intellectual property:
    ```
 3. If you have the `pspdev` toolchain (or Docker `pspdev/pspdev:latest`), verify the PSP build:
    ```bash
-   CLEAN_ROOM_XMB=1 ./tools/build_psp.sh
+   PROCEDURAL_XMB=1 ./tools/build_psp.sh
    ```
 4. Keep commits focused and descriptive (Conventional Commits style preferred, e.g. `fix(physics): ...`, `docs: ...`).
 5. Open a Pull Request using the repository PR template and confirm CI passes.

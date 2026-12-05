@@ -286,7 +286,7 @@ static void TestExistingAssetsIfPresent() {
 
 int main() {
     printf("==================================================\n");
-    printf("   Texture Pipeline & Swizzling Test (T-111)\n");
+    printf("   Texture Pipeline & Swizzling Test\n");
     printf("==================================================\n");
 
     TestHeaderPacking();

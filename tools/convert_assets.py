@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Hill Climb Racing - Asset Converter & Preprocessor (T-111)
+Hill Climb Racing - Asset Converter & Preprocessor
 Extracts assets from original APK or directory, converts textures into PSP-native POT
 swizzled .tex format (RGBA8888 and RGBA5551), downscales oversized textures (>512),
 and copies audio, fonts, and shaders to the canonical assets directory.
@@ -797,7 +797,7 @@ def compile_stage_binaries(out_dir="assets"):
 def audit_assets(out_dir="assets", allow_missing=False, stages_cfg="config/stages.cfg", vehicles_cfg="config/vehicles.cfg"):
     import configparser
     print("\n==================================================")
-    print("   Hill Climb Racing: Canonical Asset Audit (H17a)")
+    print("   Hill Climb Racing: Canonical Asset Audit")
     print("==================================================")
 
     if not (os.path.isfile(stages_cfg) and os.path.isfile(vehicles_cfg)):
@@ -982,9 +982,9 @@ def audit_assets(out_dir="assets", allow_missing=False, stages_cfg="config/stage
         return True
 
 def main():
-    parser = argparse.ArgumentParser(description="Hill Climb Racing - Asset Converter & Preprocessor (T-111 & T-043)")
+    parser = argparse.ArgumentParser(description="Hill Climb Racing - Asset Converter & Preprocessor")
     input_group = parser.add_mutually_exclusive_group(required=False)
-    input_group.add_argument("--apk", type=str, help="Path to original Hill Climb Racing APK (e.g. hcr_1.0.5.apk)")
+    input_group.add_argument("--apk", type=str, help="Path to original Hill Climb Racing APK (e.g. hcr_1.30.0.apk)")
     input_group.add_argument("--assets", type=str, help="Path to raw/source assets directory")
     parser.add_argument("--out", type=str, default="assets", help="Output directory for canonical assets (default: assets)")
     parser.add_argument("--format", choices=["5551", "8888", "auto"], default="auto", help="Texture format (default: auto)")
@@ -1000,7 +1000,7 @@ def main():
 
     # If neither argument provided, check default workspace locations
     if not apk_path and not assets_dir:
-        default_apk = os.path.join("original_apk", "hcr_1.0.5.apk")
+        default_apk = os.path.join("original_apk", "hcr_1.30.0.apk")
         default_assets = os.path.join("original_apk", "assets")
         if os.path.isfile(default_apk):
             apk_path = default_apk
