@@ -670,25 +670,26 @@ void Game::UpdateSplash(float frameTime) {
 
     mSplashTimer += dt;
 
-    // Allow skipping with any button after 0.35s fade-in
-    if (!mSplashSkipping && mSplashTimer >= 0.35f && System::ButtonsPressed != 0) {
+    // Wait on splash screen until any controller/keyboard button is pressed (after 0.35s fade-in guard)
+    if (!mSplashSkipping && mSplashTimer >= 0.35f && (System::ButtonsPressed & 0x0000FFFFu) != 0) {
         mSplashSkipping = true;
-        if (mSplashTimer < 1.75f) {
-            mSplashTimer = 1.75f;
-        }
+        if (mFadeAlpha < 0.0f) mFadeAlpha = 0.0f;
     }
 
-    if (mSplashTimer < 0.45f) {
-        mFadeAlpha = 1.0f - (mSplashTimer / 0.45f);
-    } else if (mSplashTimer < 1.75f) {
-        mFadeAlpha = 0.0f;
-    } else if (mSplashTimer < 2.20f) {
-        mFadeAlpha = (mSplashTimer - 1.75f) / 0.45f;
+    if (!mSplashSkipping) {
+        if (mSplashTimer < 0.45f) {
+            mFadeAlpha = 1.0f - (mSplashTimer / 0.45f);
+        } else {
+            mFadeAlpha = 0.0f;
+        }
     } else {
-        mFadeAlpha = 1.0f;
-        mTexGameLogo.Free();
-        mState = STATE_GARAGE;
-        return;
+        mFadeAlpha += dt / 0.35f;
+        if (mFadeAlpha >= 1.0f) {
+            mFadeAlpha = 1.0f;
+            mTexGameLogo.Free();
+            mState = STATE_GARAGE;
+            return;
+        }
     }
 
     if (mFadeAlpha < 0.0f) mFadeAlpha = 0.0f;
