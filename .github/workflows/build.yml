@@ -117,8 +117,11 @@ jobs:
       - name: Configure and Compile Windows PC Binary
         shell: pwsh
         run: |
-          cmake -B build-pc-win -S . -A x64 -DCMAKE_PREFIX_PATH="$env:SDL2_ROOT"
-          cmake --build build-pc-win --config Release -j 2
+          $ErrorActionPreference = "Continue"
+          cmake -B build-pc-win -S . -A x64 -DCMAKE_PREFIX_PATH="$env:SDL2_ROOT" 2>&1 | Tee-Object -FilePath build_win.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-pc-win --config Release -j 2 2>&1 | Tee-Object -FilePath build_win.log -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:SDL2_ROOT\lib\x64\SDL2.dll" "build-pc-win\Release\SDL2.dll" -Force
 
       - name: Run Asset-Free CTest Suite on Windows (20/20)
@@ -128,10 +131,12 @@ jobs:
           ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
 
       - name: Upload Windows Artifacts
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: hcr-pc-windows
-          if-no-files-found: error
+          if-no-files-found: warn
           path: |
             build-pc-win/Release/hcr_pc.exe
             build-pc-win/Release/SDL2.dll
+            build_win.log

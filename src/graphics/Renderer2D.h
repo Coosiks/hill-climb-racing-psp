@@ -33,6 +33,9 @@ struct Vertex2D {
 };
 #else
 #include <SDL2/SDL_opengl.h>
+#ifdef DrawText
+#undef DrawText
+#endif
 struct Vertex2D {
     float u, v;
     unsigned int color;

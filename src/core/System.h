@@ -11,6 +11,18 @@
 #else
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
+#ifdef DrawText
+#undef DrawText
+#endif
+#ifdef CreateWindow
+#undef CreateWindow
+#endif
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#ifdef LoadImage
+#undef LoadImage
+#endif
 // Provide PSP controller bit constants on PC for uniform 1:1 cross-platform input mapping
 #define PSP_CTRL_SELECT     0x000001
 #define PSP_CTRL_START      0x000008

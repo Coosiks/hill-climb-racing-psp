@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include "Texture.h"
 #include "Renderer2D.h"
+#ifdef DrawText
+#undef DrawText
+#endif
 
 struct FontGlyph {
     float u0, v0, u1, v1;

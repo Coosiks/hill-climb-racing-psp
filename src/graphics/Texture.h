@@ -6,6 +6,18 @@
 #include <pspkernel.h>
 #else
 #include <SDL2/SDL_opengl.h>
+#ifdef DrawText
+#undef DrawText
+#endif
+#ifdef PlaySound
+#undef PlaySound
+#endif
+#ifdef LoadImage
+#undef LoadImage
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 #ifndef GU_PSM_5650
 #define GU_PSM_5650 0
 #endif
