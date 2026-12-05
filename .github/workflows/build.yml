@@ -1,0 +1,91 @@
+name: CI Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  psp-build:
+    name: PSP Target Build (PSPSDK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Generate Clean-Room XMB Art
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y python3-pil
+          fi
+          mkdir -p build-psp/xmb
+          python3 tools/gen_xmb_art.py build-psp/xmb --assets /nonexistent
+
+      - name: Compile PSP EBOOT.PBP
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "CLEAN_ROOM_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
+          test -s EBOOT.PBP && ls -la EBOOT.PBP hcr.elf && sha256sum EBOOT.PBP hcr.elf
+
+      - name: Upload PSP Artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: hcr-psp-eboot
+          if-no-files-found: warn
+          path: |
+            EBOOT.PBP
+            hcr.elf
+            build_psp.log
+
+  pc-build:
+    name: PC Target Build (Linux / SDL2)
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Install Dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libsdl2-dev libgl-dev
+
+      - name: Configure and Compile PC Binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -B build-pc -S . -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-pc -j2 2>&1 | tee build_pc.log
+
+      - name: Run Asset-Free CTest Suite (20/20)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-pc -LE assets --output-on-failure -j2
+
+      - name: Upload PC Artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: hcr-pc-binary
+          if-no-files-found: error
+          path: |
+            build-pc/hcr_pc
+            build_pc.log

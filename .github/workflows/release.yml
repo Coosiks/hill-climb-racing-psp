@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Install Dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libsdl2-dev libgl-dev python3-pil
+
+      - name: Generate Clean-Room XMB Art
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-psp/xmb
+          python3 tools/gen_xmb_art.py build-psp/xmb --assets /nonexistent
+
+      - name: Compile Clean-Room PSP EBOOT.PBP
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" -w /src pspdev/pspdev:latest sh -c "CLEAN_ROOM_XMB=1 MAKEFLAGS=-j2 sh ./tools/build_psp.sh" 2>&1 | tee build_psp.log
+          test -s EBOOT.PBP
+
+      - name: Configure, Compile & Test PC Binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -B build-pc -S . -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-pc -j2
+          ctest --test-dir build-pc -LE assets --output-on-failure -j2
+
+      - name: Package Release Archives & Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/build_release_packages.py --version "${GITHUB_REF_NAME}"
+          cp EBOOT.PBP release/EBOOT.PBP
+          EBOOT_SHA=$(sha256sum release/EBOOT.PBP | awk '{print $1}')
+          EBOOT_SIZE=$(wc -c < release/EBOOT.PBP | tr -d ' ')
+          echo "${EBOOT_SHA}  EBOOT.PBP  (${EBOOT_SIZE} bytes)" >> release/checksums.txt
+          cat release/checksums.txt
+
+      - name: Extract Changelog Notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "${GITHUB_REF_NAME}" << 'EOF'
+          import re, sys
+          tag = sys.argv[1]
+          ver = tag.lstrip("v")
+          with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+              text = f.read()
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=\n## \[|\Z)", text, re.M | re.S)
+          notes = m.group(1).strip() if m else f"Release {tag}"
+          notes += "\n\n> [!NOTE]\n> Clean-room build with **zero copyrighted assets**. Generate your local `assets/` folder from your legally owned *Hill Climb Racing* v1.30.0 Android APK using `tools/convert_assets.py`.\n"
+          with open("release_notes.md", "w", encoding="utf-8") as out:
+              out.write(notes)
+          EOF
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" \
+            "release/hcr-psp-${TAG}.zip" \
+            "release/hcr-pc-${TAG}-linux.tar.gz" \
+            "release/EBOOT.PBP" \
+            "release/checksums.txt" \
+            --title "$TAG" \
+            --notes-file release_notes.md
