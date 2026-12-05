@@ -105,7 +105,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    // 10 heightfield hashes verification
+#if defined(__GLIBC__)
+    // 10 heightfield hashes verification (recorded on glibc libm)
     const uint64_t CANONICAL_STAGE_HASHES[10] = {
         0xa9a47d1db649a96eULL, // 0: Countryside
         0x2c78afe971dab614ULL, // 1: Desert
@@ -118,23 +119,40 @@ int main(int argc, char** argv) {
         0x2693c0a87fdd3ff8ULL, // 8: Mountain
         0xc94ce23642f1f046ULL  // 9: Mudpool
     };
+#endif
 
     const int NUM_POINTS = 4001;
     float* heightBuffer = (float*)malloc(NUM_POINTS * sizeof(float));
     TEST_CHECK(heightBuffer != NULL, "Failed to allocate height buffer");
     b2World dummyWorld(b2Vec2(0.0f, -10.0f));
+    uint64_t computedHashes[10];
     for (int s = 0; s < 10; ++s) {
         Terrain terrain(&dummyWorld, (StageType)s);
         for (int i = 0; i < NUM_POINTS; ++i) {
             float x = (float)i * 0.5f;
-            heightBuffer[i] = terrain.GetHeightAtX(x);
+            float val = terrain.GetHeightAtX(x);
+            TEST_CHECK(isfinite(val), "Stage height must be finite!");
+            heightBuffer[i] = val;
         }
         uint64_t h = FNV1a_64(heightBuffer, NUM_POINTS * sizeof(float));
+        computedHashes[s] = h;
         if (dumpHashesOnly) {
             printf("[HASH] Stage %-14s (4001 pts) -> FNV-1a: 0x%016llx\n",
                    Config::Stages[s].id, (unsigned long long)h);
         } else {
+#if defined(__GLIBC__)
             TEST_CHECK(h == CANONICAL_STAGE_HASHES[s], "Stage height hash mismatch! Determinism violated!");
+#else
+            Terrain rerunTerrain(&dummyWorld, (StageType)s);
+            for (int i = 0; i < NUM_POINTS; ++i) {
+                heightBuffer[i] = rerunTerrain.GetHeightAtX((float)i * 0.5f);
+            }
+            uint64_t h2 = FNV1a_64(heightBuffer, NUM_POINTS * sizeof(float));
+            TEST_CHECK(h == h2, "Stage height generation is not deterministic on this platform!");
+            for (int prev = 0; prev < s; ++prev) {
+                TEST_CHECK(h != computedHashes[prev], "Stage height hashes must be distinct!");
+            }
+#endif
         }
     }
     free(heightBuffer);
