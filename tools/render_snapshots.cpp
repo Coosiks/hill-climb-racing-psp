@@ -425,9 +425,9 @@ static bool RenderVehicleSnapshot(const VehicleConfig& vc, int frames, float zoo
     return true;
 }
 
-static bool RenderStageSnapshot(int stageIdx, float camXArg, float zoom, bool hasExplicitX, const char* suffix, bool throttle = false, int frames = 60) {
+static bool RenderStageSnapshot(int stageIdx, float camXArg, float zoom, bool hasExplicitX, const char* suffix, bool throttle = false, int frames = 60, const VehicleConfig* customVehicle = NULL, bool withHud = false, int hudCoins = 12450, float hudFuel = 0.78f) {
     const StageConfig* stg = Config::GetStage(stageIdx);
-    const VehicleConfig* vc = Config::GetVehicle(0);
+    const VehicleConfig* vc = customVehicle ? customVehicle : Config::GetVehicle(0);
     if (!stg || !vc) return false;
 
     PhysicsWorld phys(stg->gravity, NULL, NULL);
@@ -489,8 +489,8 @@ static bool RenderStageSnapshot(int stageIdx, float camXArg, float zoom, bool ha
         phys.Step(FIXED_TIMESTEP);
     }
 
-    float camX = throttle ? car.GetPosition().x : camXArg;
-    float camY = terrain.GetBridgeOrTerrainHeightAtX(camX) + 1.2f;
+    float camX = (throttle || withHud) ? (car.GetPosition().x + (withHud ? Config::Physics.camera_lead_x : 0.0f)) : camXArg;
+    float camY = withHud ? (car.GetPosition().y + Config::Physics.camera_lead_y) : (terrain.GetBridgeOrTerrainHeightAtX(camX) + 1.2f);
 
     StageParallax parallax;
     parallax.LoadForStage(stageIdx, stg, terrain.GetStgParallax(), terrain.GetStgParallaxCount());
@@ -500,13 +500,76 @@ static bool RenderStageSnapshot(int stageIdx, float camXArg, float zoom, bool ha
     Renderer2D::SetupScreenSpace();
     Renderer2D::DrawGradientRect(0.0f, 0.0f, (float)PSP_SCREEN_WIDTH, (float)PSP_SCREEN_HEIGHT,
                                  stg->sky_color_top, stg->sky_color_bottom);
+    if (withHud) {
+        uint32_t fogTop = (stg->sky_color_bottom & 0x00FFFFFF);
+        uint32_t fogBot = (stg->sky_color_bottom & 0x00FFFFFF) | 0x28000000;
+        Renderer2D::DrawGradientRect(0.0f, 150.0f, (float)PSP_SCREEN_WIDTH, 122.0f, fogTop, fogBot);
+    }
     parallax.Render(camX, camY, zoom);
 
     Renderer2D::SetupCamera(camX, camY, zoom);
     terrain.Render(camX, camY, 1.0f);
     car.Render(1.0f);
     terrain.RenderMudOverlay(camX, camY, zoom);
-    Renderer2D::FlushBatch();
+
+    if (withHud) {
+        Font font;
+        if (!font.Load("assets/fonts/gamefont.fnt", "assets/fonts/gamefont_0.png")) {
+            font.Load("assets/fonts/gamefont_lowres.fnt", "assets/fonts/gamefont_lowres_0.png");
+        }
+        Texture texCoinIcon, texFuelIcon, texFuelWarning, texProgressBg, texProgressBar;
+        Texture texMeterRpm, texMeterBoost, texMeterNeedle;
+        Texture texPedalGas, texPedalGasPressed, texPedalBrake, texPedalBrakePressed;
+
+        texCoinIcon.LoadPNG("assets/coin-icon.png");
+        texFuelIcon.LoadPNG("assets/fuel-icon.png");
+        texFuelWarning.LoadPNG("assets/fuel-warning.png");
+        texProgressBg.LoadPNG("assets/progressbar-bg.png");
+        texProgressBar.LoadPNG("assets/progressbar.png");
+        texMeterRpm.LoadPNG("assets/lowres-meter-rpm.png");
+        texMeterBoost.LoadPNG("assets/lowres-meter-boost.png");
+        texMeterNeedle.LoadPNG("assets/meter-needle.png");
+        texPedalGas.LoadPNG("assets/pedal-gas-normal.png");
+        texPedalGasPressed.LoadPNG("assets/pedal-gas-pressed.png");
+        texPedalBrake.LoadPNG("assets/pedal-brake-normal.png");
+        texPedalBrakePressed.LoadPNG("assets/pedal-brake-pressed.png");
+
+        HudTextures tex;
+        tex.coinIcon = &texCoinIcon;
+        tex.fuelIcon = &texFuelIcon;
+        tex.fuelWarning = &texFuelWarning;
+        tex.progressBg = &texProgressBg;
+        tex.progressBar = &texProgressBar;
+        tex.meterRpm = &texMeterRpm;
+        tex.meterBoost = &texMeterBoost;
+        tex.meterNeedle = &texMeterNeedle;
+        tex.pedalGas = &texPedalGas;
+        tex.pedalGasPressed = &texPedalGasPressed;
+        tex.pedalBrake = &texPedalBrake;
+        tex.pedalBrakePressed = &texPedalBrakePressed;
+
+        int distM = (int)fmaxf(0.0f, car.GetPosition().x);
+        float spd = car.GetSpeedKmH() / 45.0f;
+        if (spd < 0.20f) spd = 0.20f;
+        if (spd > 0.85f) spd = 0.85f;
+        HudState hud = {};
+        hud.fuelPct = hudFuel;
+        hud.distanceMeters = distM;
+        hud.bestMeters = distM + 340;
+        hud.coins = hudCoins;
+        hud.rpmSmooth = throttle ? 0.68f : 0.28f;
+        hud.boostSmooth = spd;
+        hud.hudTime = 1.2f;
+        hud.gasPressed = throttle;
+        hud.brakePressed = false;
+        hud.stuntTimer = 0.0f;
+        hud.stuntName = NULL;
+        hud.stuntCoins = 0;
+        Game::RenderHUDOverlay(hud, font, tex);
+        Renderer2D::FlushBatch();
+    } else {
+        Renderer2D::FlushBatch();
+    }
 
     char cleanPath[256];
     char debugPath[256];
@@ -958,6 +1021,9 @@ int main(int argc, char** argv) {
     bool deadMode = false;
     bool detachMode = false;
     bool hideDoors = false;
+    bool hudMode = false;
+    int hudCoins = 12450;
+    float hudFuel = 0.78f;
     int lvl = 0;
     float stageX = 15.0f;
     bool hasExplicitX = false;
@@ -988,6 +1054,12 @@ int main(int argc, char** argv) {
                 detachMode = true;
             } else if (strcmp(argv[i], "--hide-doors") == 0) {
                 hideDoors = true;
+            } else if (strcmp(argv[i], "--hud") == 0) {
+                hudMode = true;
+            } else if (strcmp(argv[i], "--coins") == 0 && i + 1 < argc) {
+                hudCoins = atoi(argv[++i]);
+            } else if (strcmp(argv[i], "--fuel") == 0 && i + 1 < argc) {
+                hudFuel = (float)atof(argv[++i]);
             } else if (strcmp(argv[i], "--lvl") == 0 && i + 1 < argc) {
                 lvl = atoi(argv[++i]);
             } else if (strcmp(argv[i], "--x") == 0 && i + 1 < argc) {
@@ -1028,7 +1100,7 @@ int main(int argc, char** argv) {
         free(sheetDebug);
     }
 
-    if (singleVehicle) {
+    if (singleVehicle && !(singleStage && hudMode)) {
         const VehicleConfig* vc = Config::FindVehicleById(singleVehicle);
         if (!vc) {
             fprintf(stderr, "ERROR: Unknown vehicle '%s'\n", singleVehicle);
@@ -1057,8 +1129,13 @@ int main(int argc, char** argv) {
             fprintf(stderr, "ERROR: Unknown stage '%s'\n", singleStage);
             return 1;
         }
-        float sz = (zoom > 0.0f) ? zoom : 0.65f;
-        RenderStageSnapshot(found, stageX, sz, hasExplicitX, stageSuffix, throttle, frames);
+        const VehicleConfig* customVc = singleVehicle ? Config::FindVehicleById(singleVehicle) : NULL;
+        if (singleVehicle && !customVc) {
+            fprintf(stderr, "ERROR: Unknown vehicle '%s'\n", singleVehicle);
+            return 1;
+        }
+        float sz = (zoom > 0.0f) ? zoom : (hudMode ? 0.82f : 0.65f);
+        RenderStageSnapshot(found, stageX, sz, hasExplicitX, stageSuffix, throttle, frames, customVc, hudMode, hudCoins, hudFuel);
     }
 
     return 0;
