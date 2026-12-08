@@ -167,7 +167,8 @@ public:
     // Race management & testability helpers (T-033, T-133)
     void StartRace();
     void EndRace();
-    void CommitRaceResults();
+    void CommitRaceResults(bool flushSave = true);
+    void FlushPendingSave();
     void UpdatePhysicsStep(float dt);
     void UpdatePlaying(float frameTime);
     void UpdateSplash(float frameTime);

@@ -6,7 +6,7 @@
 
 PSP_MODULE_INFO("HillClimbRacing", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-PSP_HEAP_SIZE_KB(-1024); // Allocate all available user partition memory minus 1 MB headroom
+PSP_HEAP_SIZE_KB(-4096); // Allocate all available user partition memory minus 4 MB headroom for savedata_utility.prx & CFW
 #endif
 
 #include <string.h>

@@ -15,6 +15,7 @@ OBJS = \
     src/physics/PlayerCar.o \
     src/physics/DriverRig.o \
     src/audio/AudioEngine.o \
+    src/psp/PspSavedata.o \
     vendor/Box2D/Box2D/Collision/b2BroadPhase.o \
     vendor/Box2D/Box2D/Collision/b2CollideCircle.o \
     vendor/Box2D/Box2D/Collision/b2CollideEdge.o \
@@ -67,7 +68,7 @@ CFLAGS = -O2 -G0 -g -Wall -fno-strict-aliasing -DNDEBUG -MMD -MP
 CXXFLAGS = $(CFLAGS) -std=c++11 -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS)
 
-LIBS = -lpspgum -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lm -lstdc++
+LIBS = -lpspgum -lpspgu -lpspaudio -lpspctrl -lpsppower -lpsprtc -lpsputility -lm -lstdc++
 
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = Hill Climb Racing

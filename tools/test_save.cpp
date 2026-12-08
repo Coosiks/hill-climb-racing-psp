@@ -483,11 +483,79 @@ int main() {
     printf("  Out-of-bounds queries verified (returned NULL)\n");
     printf("  -> SUBTEST 9 PASSED\n\n");
 
+    // -------------------------------------------------------------
+    // Sub-test 10: Buffer Serialization / Deserialization & Corruption Rejection
+    // -------------------------------------------------------------
+    printf("[SUBTEST 10] SerializeToBuffer / DeserializeFromBuffer & 1-bit flip rejection...\n");
+    PlayerInfo::Reset();
+    PlayerInfo::SetCoins(9876543210LL);
+    uint32_t rallyStage = PlayerInfo::HashId("arctic");
+    uint32_t busVeh     = PlayerInfo::HashId("touristbus");
+    PlayerInfo::UnlockStage(rallyStage);
+    PlayerInfo::SetStageRecord(rallyStage, 2345);
+    PlayerInfo::UnlockVehicle(busVeh);
+    PlayerInfo::SetVehicleUpgrade(busVeh, 0, 17);
+    PlayerInfo::SetVehicleUpgrade(busVeh, 3, 19);
+    PlayerInfo::SetSelectedStageIdHash(rallyStage);
+    PlayerInfo::SetSelectedVehicleIdHash(busVeh);
+
+    const size_t expectedTotalSize = sizeof(SaveHeader) + sizeof(SavePayload);
+    TEST_CHECK(expectedTotalSize == 1572, "expectedTotalSize == 1572");
+
+    uint8_t smallBuf[1571];
+    TEST_CHECK(PlayerInfo::SerializeToBuffer(NULL, 2048) == 0, "SerializeToBuffer(NULL) must return 0");
+    TEST_CHECK(PlayerInfo::SerializeToBuffer(smallBuf, sizeof(smallBuf)) == 0, "SerializeToBuffer(1571) must return 0");
+
+    uint8_t serBuf[2048];
+    memset(serBuf, 0xAA, sizeof(serBuf));
+    size_t serLen = PlayerInfo::SerializeToBuffer(serBuf, sizeof(serBuf));
+    TEST_CHECK(serLen == 1572, "SerializeToBuffer must return exactly 1572 bytes");
+
+    // Corrupt 1 bit in payload and ensure DeserializeFromBuffer rejects it
+    serBuf[sizeof(SaveHeader) + 12] ^= 0x01;
+    PlayerInfo::Reset();
+    TEST_CHECK(!PlayerInfo::DeserializeFromBuffer(serBuf, serLen), "DeserializeFromBuffer must reject 1-bit flip");
+    TEST_CHECK(PlayerInfo::GetCoins() == 0, "State must remain unchanged after failed DeserializeFromBuffer");
+
+    // Restore bit and verify roundtrip
+    serBuf[sizeof(SaveHeader) + 12] ^= 0x01;
+    TEST_CHECK(PlayerInfo::DeserializeFromBuffer(serBuf, serLen), "DeserializeFromBuffer must succeed on valid buffer");
+    TEST_CHECK(PlayerInfo::GetCoins() == 9876543210LL, "Coins roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::GetSelectedStageIdHash() == rallyStage, "Selected stage roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::GetSelectedVehicleIdHash() == busVeh, "Selected vehicle roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::IsStageUnlocked(rallyStage), "Stage unlocked roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::GetStageRecord(rallyStage) == 2345, "Stage record roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::GetVehicleUpgrade(busVeh, 0) == 17, "Vehicle engine level roundtrip via buffer");
+    TEST_CHECK(PlayerInfo::GetVehicleUpgrade(busVeh, 3) == 19, "Vehicle 4th level roundtrip via buffer");
+    TEST_CHECK(!PlayerInfo::DeserializeFromBuffer(serBuf, serLen - 1), "DeserializeFromBuffer must reject truncated buffer");
+    printf("  -> SUBTEST 10 PASSED\n\n");
+
+    // -------------------------------------------------------------
+    // Sub-test 11: FormatSaveSummary & Truncation Safety
+    // -------------------------------------------------------------
+    printf("[SUBTEST 11] FormatSaveSummary output & truncation safety...\n");
+    char summary[128];
+    PlayerInfo::FormatSaveSummary(summary, sizeof(summary));
+    printf("  Summary: \"%s\"\n", summary);
+    TEST_CHECK(strstr(summary, "Coins: 9876543210") != NULL, "Summary must contain coin count");
+    TEST_CHECK(strstr(summary, "Stages: 2") != NULL, "Summary must contain unlocked stage count");
+    TEST_CHECK(strstr(summary, "Cars: 2") != NULL, "Summary must contain unlocked car count");
+    TEST_CHECK(strlen(summary) <= 127, "Summary length must be <= 127");
+
+    char tiny[12];
+    memset(tiny, 'X', sizeof(tiny));
+    PlayerInfo::FormatSaveSummary(tiny, sizeof(tiny));
+    TEST_CHECK(tiny[sizeof(tiny) - 1] == '\0', "FormatSaveSummary must NUL-terminate tiny buffer");
+    TEST_CHECK(strlen(tiny) == sizeof(tiny) - 1, "FormatSaveSummary must fill up to capacity - 1");
+    PlayerInfo::FormatSaveSummary(tiny, 0); // Must not crash
+    PlayerInfo::FormatSaveSummary(NULL, 64); // Must not crash
+    printf("  -> SUBTEST 11 PASSED\n\n");
+
     // Cleanup
     CleanupTestFiles(testBase);
 
     printf("===================================================\n");
-    printf("ALL 9 SUB-TESTS OF test_save PASSED SUCCESSFULLY!\n");
+    printf("ALL 11 SUB-TESTS OF test_save PASSED SUCCESSFULLY!\n");
     printf("===================================================\n");
     return 0;
 }

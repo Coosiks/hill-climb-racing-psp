@@ -1,4 +1,7 @@
 #include "PlayerInfo.h"
+#ifdef __PSP__
+#include "psp/PspSavedata.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -335,27 +338,18 @@ void PlayerInfo::SyncFromLegacy() {
     }
 }
 
-static bool ReadSaveFile(const char* filepath, SavePayload* outPayload) {
-    FILE* f = fopen(filepath, "rb");
-    if (!f) return false;
+static bool ValidateSaveBuffer(const uint8_t* buf, size_t len, SavePayload* outPayload) {
+    const size_t totalSize = sizeof(SaveHeader) + sizeof(SavePayload);
+    if (!buf || len < totalSize || !outPayload) return false;
 
     SaveHeader header;
-    if (fread(&header, sizeof(SaveHeader), 1, f) != 1) {
-        fclose(f);
-        return false;
-    }
+    SavePayload payload;
+    memcpy(&header, buf, sizeof(SaveHeader));
+    memcpy(&payload, buf + sizeof(SaveHeader), sizeof(SavePayload));
 
     if (memcmp(header.magic, "HCRS", 4) != 0 || header.version != 1 || header.payloadSize != sizeof(SavePayload)) {
-        fclose(f);
         return false;
     }
-
-    SavePayload payload;
-    if (fread(&payload, sizeof(SavePayload), 1, f) != 1) {
-        fclose(f);
-        return false;
-    }
-    fclose(f);
 
     uint32_t calcCrc = PlayerInfo::CalculateCRC32(&payload, sizeof(SavePayload));
     if (calcCrc != header.crc32) {
@@ -369,7 +363,139 @@ static bool ReadSaveFile(const char* filepath, SavePayload* outPayload) {
     return true;
 }
 
+static void MigrateLegacyVehicleHashes(SavePayload* payload, bool* dirtyFlag) {
+    if (!payload) return;
+    // H10.4 & H11 migration: fingerscrew (0xDC088A10) -> screwfinger (0xB61B2D9E)
+    const uint32_t OLD_FINGERSCREW_HASH = 0xDC088A10u;
+    const uint32_t NEW_SCREWFINGER_HASH = 0xB61B2D9Eu;
+    if (payload->selectedVehicleIdHash == OLD_FINGERSCREW_HASH) {
+        payload->selectedVehicleIdHash = NEW_SCREWFINGER_HASH;
+        if (dirtyFlag) *dirtyFlag = true;
+    }
+
+    for (uint16_t i = 0; i < payload->vehicleCount; ++i) {
+        if (payload->vehicles[i].idHash == OLD_FINGERSCREW_HASH) {
+            int canonicalIdx = -1;
+            for (uint16_t k = 0; k < payload->vehicleCount; ++k) {
+                if (payload->vehicles[k].idHash == NEW_SCREWFINGER_HASH && k != i) {
+                    canonicalIdx = (int)k;
+                    break;
+                }
+            }
+
+            if (canonicalIdx != -1) {
+                SavedVehicleEntry& dst = payload->vehicles[canonicalIdx];
+                const SavedVehicleEntry& src = payload->vehicles[i];
+                if (src.unlocked) dst.unlocked = 1;
+                if (src.levelEngine > dst.levelEngine) dst.levelEngine = src.levelEngine;
+                if (src.levelSuspension > dst.levelSuspension) dst.levelSuspension = src.levelSuspension;
+                if (src.levelTires > dst.levelTires) dst.levelTires = src.levelTires;
+                if (src.level4th > dst.level4th) dst.level4th = src.level4th;
+
+                for (uint16_t j = i; j + 1 < payload->vehicleCount; ++j) {
+                    payload->vehicles[j] = payload->vehicles[j + 1];
+                }
+                payload->vehicleCount--;
+                if (dirtyFlag) *dirtyFlag = true;
+                --i;
+            } else {
+                payload->vehicles[i].idHash = NEW_SCREWFINGER_HASH;
+                if (dirtyFlag) *dirtyFlag = true;
+            }
+        }
+    }
+}
+
+size_t PlayerInfo::SerializeToBuffer(uint8_t* outBuf, size_t capacity) {
+    const size_t totalSize = sizeof(SaveHeader) + sizeof(SavePayload);
+    if (!outBuf || capacity < totalSize) return 0;
+
+    SyncFromLegacy();
+
+    SaveHeader header;
+    header.magic[0] = 'H';
+    header.magic[1] = 'C';
+    header.magic[2] = 'R';
+    header.magic[3] = 'S';
+    header.version = 1;
+    header.flags = 0;
+    header.payloadSize = sizeof(SavePayload);
+    header.crc32 = CalculateCRC32(&sPayload, sizeof(SavePayload));
+
+    memcpy(outBuf, &header, sizeof(SaveHeader));
+    memcpy(outBuf + sizeof(SaveHeader), &sPayload, sizeof(SavePayload));
+    return totalSize;
+}
+
+bool PlayerInfo::DeserializeFromBuffer(const uint8_t* buf, size_t len) {
+    SavePayload loadedPayload;
+    if (!ValidateSaveBuffer(buf, len, &loadedPayload)) {
+        return false;
+    }
+
+    sPayload = loadedPayload;
+    sDirty = false;
+    MigrateLegacyVehicleHashes(&sPayload, &sDirty);
+    SyncToLegacy();
+    return true;
+}
+
+void PlayerInfo::FormatSaveSummary(char* outBuf, size_t capacity) {
+    if (!outBuf || capacity == 0) return;
+
+    int unlockedStages = 0;
+    for (uint16_t i = 0; i < sPayload.stageCount && i < SAVE_MAX_STAGES; ++i) {
+        if (sPayload.stages[i].unlocked) unlockedStages++;
+    }
+    int unlockedCars = 0;
+    for (uint16_t i = 0; i < sPayload.vehicleCount && i < SAVE_MAX_VEHICLES; ++i) {
+        if (sPayload.vehicles[i].unlocked) unlockedCars++;
+    }
+
+    char tmp[128];
+    int n = snprintf(tmp, sizeof(tmp), "Coins: %lld | Stages: %d | Cars: %d",
+                     (long long)sPayload.coins, unlockedStages, unlockedCars);
+    if (n < 0) {
+        outBuf[0] = '\0';
+        return;
+    }
+
+    size_t copyLen = (size_t)n;
+    if (copyLen >= sizeof(tmp)) copyLen = sizeof(tmp) - 1;
+    if (copyLen >= capacity) copyLen = capacity - 1;
+    memcpy(outBuf, tmp, copyLen);
+    outBuf[copyLen] = '\0';
+}
+
+static bool ReadSaveFile(const char* filepath, SavePayload* outPayload) {
+    FILE* f = fopen(filepath, "rb");
+    if (!f) return false;
+
+    uint8_t buf[sizeof(SaveHeader) + sizeof(SavePayload)];
+    if (fread(buf, sizeof(buf), 1, f) != 1) {
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+
+    return ValidateSaveBuffer(buf, sizeof(buf), outPayload);
+}
+
 bool PlayerInfo::Load(const char* basePath) {
+#ifdef __PSP__
+    if (!basePath || basePath[0] == '\0') {
+        uint8_t pspBuf[2048];
+        size_t pspSize = 0;
+        PspSaveResult res = PspSavedata::Load(pspBuf, sizeof(pspBuf), &pspSize);
+        if (res == PSP_SAVE_OK && DeserializeFromBuffer(pspBuf, pspSize)) {
+            if (sDirty) {
+                Save(NULL, true);
+            }
+            return true;
+        }
+    }
+#endif
+
     char binPath[256], bakPath[256], tmpPath[256], datPath[256];
     BuildFilePaths(basePath, binPath, bakPath, tmpPath, datPath, sizeof(binPath));
 
@@ -388,50 +514,22 @@ bool PlayerInfo::Load(const char* basePath) {
     }
 
     if (loaded) {
-        // H10.4 & H11 migration: fingerscrew (0xDC088A10) -> screwfinger (0xB61B2D9E)
-        const uint32_t OLD_FINGERSCREW_HASH = 0xDC088A10u;
-        const uint32_t NEW_SCREWFINGER_HASH = 0xB61B2D9Eu;
-        if (sPayload.selectedVehicleIdHash == OLD_FINGERSCREW_HASH) {
-            sPayload.selectedVehicleIdHash = NEW_SCREWFINGER_HASH;
-            sDirty = true;
-        }
-
-        for (uint16_t i = 0; i < sPayload.vehicleCount; ++i) {
-            if (sPayload.vehicles[i].idHash == OLD_FINGERSCREW_HASH) {
-                // Check if canonical NEW_SCREWFINGER_HASH slot already exists
-                int canonicalIdx = -1;
-                for (uint16_t k = 0; k < sPayload.vehicleCount; ++k) {
-                    if (sPayload.vehicles[k].idHash == NEW_SCREWFINGER_HASH && k != i) {
-                        canonicalIdx = (int)k;
-                        break;
-                    }
-                }
-
-                if (canonicalIdx != -1) {
-                    // Case b: Both slots exist -> merge into canonical slot, remove old slot
-                    SavedVehicleEntry& dst = sPayload.vehicles[canonicalIdx];
-                    const SavedVehicleEntry& src = sPayload.vehicles[i];
-                    if (src.unlocked) dst.unlocked = 1;
-                    if (src.levelEngine > dst.levelEngine) dst.levelEngine = src.levelEngine;
-                    if (src.levelSuspension > dst.levelSuspension) dst.levelSuspension = src.levelSuspension;
-                    if (src.levelTires > dst.levelTires) dst.levelTires = src.levelTires;
-                    if (src.level4th > dst.level4th) dst.level4th = src.level4th;
-
-                    // Remove old slot i by shifting tail
-                    for (uint16_t j = i; j + 1 < sPayload.vehicleCount; ++j) {
-                        sPayload.vehicles[j] = sPayload.vehicles[j + 1];
-                    }
-                    sPayload.vehicleCount--;
-                    sDirty = true;
-                    --i; // Re-evaluate current slot index after tail shift
-                } else {
-                    // Case a: Only old slot exists -> simply rename idHash
-                    sPayload.vehicles[i].idHash = NEW_SCREWFINGER_HASH;
-                    sDirty = true;
+        MigrateLegacyVehicleHashes(&sPayload, &sDirty);
+        SyncToLegacy();
+#ifdef __PSP__
+        if (!basePath || basePath[0] == '\0') {
+            uint8_t migrateBuf[2048];
+            size_t migrateLen = SerializeToBuffer(migrateBuf, sizeof(migrateBuf));
+            if (migrateLen > 0) {
+                char detailBuf[128];
+                FormatSaveSummary(detailBuf, sizeof(detailBuf));
+                if (PspSavedata::Save(migrateBuf, migrateLen, detailBuf) == PSP_SAVE_OK) {
+                    sDirty = false;
+                    printf("[SAVE] Migrated legacy CWD save to native PSP Savedata\n");
                 }
             }
         }
-        SyncToLegacy();
+#endif
         return true;
     }
 
@@ -494,28 +592,37 @@ bool PlayerInfo::Save(const char* basePath, bool force) {
         return true; // No disk I/O needed when clean
     }
 
+#ifdef __PSP__
+    if (!basePath || basePath[0] == '\0') {
+        uint8_t pspBuf[2048];
+        size_t pspLen = SerializeToBuffer(pspBuf, sizeof(pspBuf));
+        if (pspLen > 0) {
+            char detailBuf[128];
+            FormatSaveSummary(detailBuf, sizeof(detailBuf));
+            if (PspSavedata::Save(pspBuf, pspLen, detailBuf) == PSP_SAVE_OK) {
+                sDirty = false;
+                return true;
+            }
+        }
+        // Fall through to CWD atomic save as a safety net on error
+    }
+#endif
+
     char binPath[256], bakPath[256], tmpPath[256], datPath[256];
     BuildFilePaths(basePath, binPath, bakPath, tmpPath, datPath, sizeof(binPath));
 
     // 1. Write to temporary file
+    uint8_t saveBuf[sizeof(SaveHeader) + sizeof(SavePayload)];
+    size_t saveLen = SerializeToBuffer(saveBuf, sizeof(saveBuf));
+    if (saveLen != sizeof(saveBuf)) return false;
+
     FILE* f = fopen(tmpPath, "wb");
     if (!f) return false;
 
-    SaveHeader header;
-    header.magic[0] = 'H';
-    header.magic[1] = 'C';
-    header.magic[2] = 'R';
-    header.magic[3] = 'S';
-    header.version = 1;
-    header.flags = 0;
-    header.payloadSize = sizeof(SavePayload);
-    header.crc32 = CalculateCRC32(&sPayload, sizeof(SavePayload));
-
-    size_t w1 = fwrite(&header, sizeof(SaveHeader), 1, f);
-    size_t w2 = fwrite(&sPayload, sizeof(SavePayload), 1, f);
+    size_t w = fwrite(saveBuf, saveLen, 1, f);
     fflush(f);
     int err = fclose(f);
-    if (w1 != 1 || w2 != 1 || err != 0) {
+    if (w != 1 || err != 0) {
         remove(tmpPath);
         return false;
     }

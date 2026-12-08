@@ -2,6 +2,7 @@
 """Generate PSP XMB ICON0.PNG (144x80) and PIC1.PNG (480x272) from local assets."""
 
 import argparse
+import io
 import math
 import os
 import sys
@@ -165,12 +166,52 @@ def generate_pic1_fallback(out_path):
     bg.convert("RGB").save(out_path, format="PNG", optimize=True)
 
 
+def emit_c_header(header_path):
+    buf = io.BytesIO()
+    generate_icon0_fallback(buf)
+    data = buf.getvalue()
+    if len(data) < 8 or data[:4] != b"\x89PNG":
+        raise RuntimeError("Generated procedural ICON0 is not a valid PNG")
+
+    parent = os.path.dirname(header_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    lines = [
+        "#ifndef HCR_PSP_SAVEDATA_ICON_H",
+        "#define HCR_PSP_SAVEDATA_ICON_H",
+        "",
+        "// Auto-generated clean-room procedural 144x80 PNG for PSP Savedata ICON0.",
+        f"static const unsigned char kSavedataIcon0Png[{len(data)}] = {{",
+    ]
+    for i in range(0, len(data), 16):
+        chunk = ", ".join(f"0x{b:02X}" for b in data[i : i + 16])
+        comma = "," if i + 16 < len(data) else ""
+        lines.append(f"    {chunk}{comma}")
+    lines.extend([
+        "};",
+        "static const unsigned int kSavedataIcon0PngSize = (unsigned int)sizeof(kSavedataIcon0Png);",
+        "",
+        "#endif // HCR_PSP_SAVEDATA_ICON_H",
+        "",
+    ])
+
+    with open(header_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines))
+    print(f"Emitted clean-room C header {header_path} ({len(data)} bytes)")
+
+
 def main():
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     parser = argparse.ArgumentParser(description="Generate PSP XMB ICON0.PNG and PIC1.PNG.")
     parser.add_argument("out_dir", nargs="?", default="build-psp/xmb", help="Output directory")
     parser.add_argument("--assets", default=os.path.join(root_dir, "assets"), help="Assets directory")
+    parser.add_argument("--emit-c-header", default=None, help="Emit clean-room procedural ICON0 C header and exit")
     args = parser.parse_args()
+
+    if args.emit_c_header:
+        emit_c_header(args.emit_c_header)
+        return
 
     out_dir = args.out_dir
     assets_dir = args.assets

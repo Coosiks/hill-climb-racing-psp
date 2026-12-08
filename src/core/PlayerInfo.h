@@ -111,6 +111,11 @@ public:
     static bool Load(const char* basePath = NULL);
     static bool Save(const char* basePath = NULL, bool force = false);
 
+    // Platform-independent, zero-allocation buffer serialization
+    static size_t SerializeToBuffer(uint8_t* outBuf, size_t capacity);
+    static bool   DeserializeFromBuffer(const uint8_t* buf, size_t len);
+    static void   FormatSaveSummary(char* outBuf, size_t capacity);
+
     // Synchronization between legacy static fields and new structured payload
     static void SyncToLegacy();
     static void SyncFromLegacy();

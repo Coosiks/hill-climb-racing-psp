@@ -179,23 +179,32 @@ bool Game::CanStartRace() const {
     return true;
 }
 
-void Game::CommitRaceResults() {
-    if (mResultsCommitted) return;
-    mResultsCommitted = true;
-    PlayerInfo::AddCoins(mSessionCoins);
-    mIsNewRecord = false;
-    if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) {
-        uint32_t stageHash = PlayerInfo::HashId(Config::Stages[mCurrentStage].id);
-        int curBest = PlayerInfo::GetStageRecord(stageHash);
-        if ((int)mMaxDistance > curBest) {
-            mIsNewRecord = true;
-            PlayerInfo::SetStageRecord(stageHash, (int)mMaxDistance);
-        }
-        if (mCurrentStage < STAGE_COUNT && (int)mMaxDistance > PlayerInfo::HighScores[mCurrentStage]) {
-            PlayerInfo::HighScores[mCurrentStage] = (int)mMaxDistance;
+void Game::FlushPendingSave() {
+    if (PlayerInfo::IsDirty()) {
+        PlayerInfo::Save();
+    }
+}
+
+void Game::CommitRaceResults(bool flushSave) {
+    if (!mResultsCommitted) {
+        mResultsCommitted = true;
+        PlayerInfo::AddCoins(mSessionCoins);
+        mIsNewRecord = false;
+        if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) {
+            uint32_t stageHash = PlayerInfo::HashId(Config::Stages[mCurrentStage].id);
+            int curBest = PlayerInfo::GetStageRecord(stageHash);
+            if ((int)mMaxDistance > curBest) {
+                mIsNewRecord = true;
+                PlayerInfo::SetStageRecord(stageHash, (int)mMaxDistance);
+            }
+            if (mCurrentStage < STAGE_COUNT && (int)mMaxDistance > PlayerInfo::HighScores[mCurrentStage]) {
+                PlayerInfo::HighScores[mCurrentStage] = (int)mMaxDistance;
+            }
         }
     }
-    PlayerInfo::Save();
+    if (flushSave) {
+        FlushPendingSave();
+    }
 }
 
 bool Game::Init() {
@@ -553,7 +562,7 @@ void Game::OnDriverDown() {
         AudioEngine::PlaySFX(SFX_CRACK);
         mGameOverCursor = 0;
         mState = STATE_GAMEOVER;
-        CommitRaceResults();
+        CommitRaceResults(false);
     }
 }
 
@@ -660,6 +669,7 @@ void Game::Run() {
         }
 #endif
     }
+    FlushPendingSave();
 }
 
 void Game::UpdateSplash(float frameTime) {
@@ -1102,7 +1112,7 @@ void Game::UpdatePhysicsStep(float dt) {
             mRenderAlpha = 1.0f;
             mGameOverCursor = 0;
             mState = STATE_GAMEOVER;
-            CommitRaceResults();
+            CommitRaceResults(false);
             return;
         }
     } else {
@@ -1475,14 +1485,14 @@ void Game::UpdatePause() {
         } else if (mPauseMenuIndex == 1) {
             // Restart
             AudioEngine::ResumeAll();
-            CommitRaceResults();
+            CommitRaceResults(true);
             EndRace();
             StartRace();
             return;
         } else if (mPauseMenuIndex == 2) {
             // Garage
             AudioEngine::ResumeAll();
-            CommitRaceResults();
+            CommitRaceResults(true);
             EndRace();
             AudioEngine::PlayMusic("assets/audio/bgmusic00.ogg");
             mFadeAlpha = 1.0f;
@@ -1587,6 +1597,7 @@ void Game::UpdateGameOver(float frameTime) {
 
     // Cross activates focused button
     if (System::ButtonsPressed & PSP_CTRL_CROSS) {
+        FlushPendingSave();
         if (mGameOverCursor == 0) {
             StartRace();
         } else {
@@ -1601,6 +1612,7 @@ void Game::UpdateGameOver(float frameTime) {
 
     // Circle or Start acts as quick shortcut back to Garage
     if ((System::ButtonsPressed & PSP_CTRL_CIRCLE) || (System::ButtonsPressed & PSP_CTRL_START)) {
+        FlushPendingSave();
         EndRace();
         AudioEngine::PlayMusic("assets/audio/bgmusic00.ogg");
         mFadeAlpha = 1.0f;

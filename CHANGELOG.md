@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.2] - 2026-12-09
+
+### Added
+- **Native PSP Savedata (`sceUtilitySavedata`):**
+  - Silent `AUTOLOAD` / `AUTOSAVE` persistence to `ms0:/PSP/SAVEDATA/HCRPSP000DATA00/` (`SAVE.BIN`, `PARAM.SFO`, `ICON0.PNG`), keeping player progress safe across PSPStore updates and game reinstalls.
+  - Automatic one-time migration of legacy game-directory saves (`save.bin`, `save.bak`, `save.dat`) into native PSP Savedata on first launch.
+  - XMB Savedata slot icon synced directly with the running `EBOOT.PBP` cover (with clean-room procedural fallback) and live progress summary (coins, unlocked stages, unlocked vehicles).
+  - Deferred race save flush: earned coins and best distances commit in memory on crash/out-of-fuel and flush to PSP Savedata upon exiting Game Over (`RETRY` / `GARAGE`) or clean shutdown, eliminating Memory Stick hitching during crash ragdolls.
+
+---
+
 ## [1.0.0] - 2026-12-05
 
 ### Added
