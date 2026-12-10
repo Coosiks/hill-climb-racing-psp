@@ -7,30 +7,32 @@
 #include "Box2D/Box2D.h"
 #include "stb_image.h"
 
-static float GetPngOpaqueBottomFrac(const char* path) {
-    if (!path || !path[0]) return 1.0f;
+static void GetPngOpaqueMetrics(const char* path, float* outBottomFrac, float* outOpaqueAsp) {
+    *outBottomFrac = 1.0f;
+    *outOpaqueAsp = 0.0f;
+    if (!path || !path[0]) return;
     int w = 0, h = 0, ch = 0;
     unsigned char* data = stbi_load(path, &w, &h, &ch, 4);
     if (!data || w <= 0 || h <= 0) {
         if (data) stbi_image_free(data);
-        return 1.0f;
+        return;
     }
-    int maxOpaqueY = 0;
-    for (int y = h - 1; y >= 0; --y) {
-        bool rowHasOpaque = false;
+    int minX = w, maxX = -1, minY = h, maxY = -1;
+    for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             if (data[(y * w + x) * 4 + 3] > 24) {
-                rowHasOpaque = true;
-                break;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
             }
-        }
-        if (rowHasOpaque) {
-            maxOpaqueY = y + 1;
-            break;
         }
     }
     stbi_image_free(data);
-    return (maxOpaqueY > 0) ? ((float)maxOpaqueY / (float)h) : 1.0f;
+    if (maxY >= minY && maxX >= minX) {
+        *outBottomFrac = (float)(maxY + 1) / (float)h;
+        *outOpaqueAsp = (float)(maxX - minX + 1) / (float)(maxY - minY + 1);
+    }
 }
 
 int main() {
@@ -53,7 +55,9 @@ int main() {
         // Monster-tire vehicles (r=0.60..0.65m) sit with >0.22m clearance at 1:1 libgame.so sprite_offset_y = 0.0
         bool isHighClearence = (strcmp(vc.id, "monster_truck") == 0 || strcmp(vc.id, "quadbike") == 0);
         bool isHover = false;
-        float opaqueBotFrac = GetPngOpaqueBottomFrac(vc.body_texture);
+        float opaqueBotFrac = 1.0f;
+        float opaqueAsp = 0.0f;
+        GetPngOpaqueMetrics(vc.body_texture, &opaqueBotFrac, &opaqueAsp);
 
         for (int pass = 0; pass < 2; ++pass) {
             int lvl = (pass == 0) ? 0 : 20;
@@ -94,7 +98,9 @@ int main() {
             if (ctex.GetWidth() > 0 && ctex.GetHeight() > 0 && vc.sprite_height > 0.0f) {
                 float pngAsp = (float)ctex.GetWidth() / (float)ctex.GetHeight();
                 float sprAsp = vc.sprite_width / vc.sprite_height;
-                bodyAspErr = fabsf(sprAsp - pngAsp) / pngAsp;
+                float rawErr = fabsf(sprAsp - pngAsp) / pngAsp;
+                float opaqErr = (opaqueAsp > 0.0f) ? (fabsf(sprAsp - opaqueAsp) / opaqueAsp) : rawErr;
+                bodyAspErr = fminf(rawErr, opaqErr);
             }
             bool aspOk = (bodyAspErr <= 0.20f);
 

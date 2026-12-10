@@ -101,6 +101,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             snprintf(fpath, sizeof(fpath), "assets/screwfinger-screw-f%d.png", s);
             mTexScrewFrames[s].LoadPNG(fpath);
         }
+        mTexExtraDetail.LoadPNG("assets/antenna.png");
     } else if (strcmp(cid, "jeep") == 0 || strcmp(cid, "race_car") == 0 || strcmp(cid, "monster_truck") == 0) {
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     }
@@ -285,8 +286,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     bool bikeTravel = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0);
     bool busTravel  = (strcmp(cid, "touristbus") == 0);
     bool lowSlung   = (strcmp(cid, "race_car") == 0);
-    float lowerLim = bigTravel ? -0.38f : (bikeTravel ? -0.22f : (busTravel ? -0.22f : (lowSlung ? -0.28f : -0.38f)));
-    float upperLim = bigTravel ?  0.58f : (bikeTravel ?  0.34f : (busTravel ?  0.34f : (lowSlung ?  0.34f :  0.52f)));
+    bool screwTravel = isScrewVeh;
+    float lowerLim = bigTravel ? -0.38f : (bikeTravel ? -0.22f : (busTravel ? -0.22f : (lowSlung ? -0.28f : (screwTravel ? -0.50f : -0.38f))));
+    float upperLim = bigTravel ?  0.58f : (bikeTravel ?  0.34f : (busTravel ?  0.34f : (lowSlung ?  0.34f : (screwTravel ?  0.50f :  0.52f))));
 
     float initMotorCap = (mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f;
 
@@ -421,9 +423,9 @@ struct VehiclePartSpec {
 
 void PlayerCar::InitAttachments() {
     static const VehiclePartSpec kPartSpecs[] = {
-        { "screwfinger", "assets/car-screwfinger-exhaust.png",   NULL, -1.15f,  0.32f, 0.65f, 0.65f, LAYER_BEHIND_CHASSIS, false, false, false },
-        { "screwfinger", "assets/screwfinger-drillcover_bg.png", NULL,  0.00f, -0.44f, 2.55f, 0.66f, LAYER_BEHIND_CHASSIS, false, false, false },
-        { "screwfinger", "assets/screwfinger-drillcover.png",    NULL,  0.00f, -0.32f, 2.48f, 0.66f, LAYER_OVER_WHEELS,    true,  false, false },
+        { "screwfinger", "assets/car-screwfinger-exhaust.png",   NULL, -1.98f,  0.32f, 0.96f, 0.96f, LAYER_FRONT_CHASSIS,  false, false, false },
+        { "screwfinger", "assets/screwfinger-drillcover_bg.png", NULL, -0.22f, -0.74f, 3.48f, 0.89f, LAYER_OVER_WHEELS,    false, false, false },
+        { "screwfinger", "assets/screwfinger-drillcover.png",    NULL,  0.06f, -0.74f, 3.36f, 0.91f, LAYER_OVER_WHEELS,    true,  false, false },
         { "tractor",     "assets/car-tractor-steering-wheel.png",NULL, -0.0977f, 1.0719f, 0.8366f, 0.8366f, LAYER_BEHIND_CHASSIS, false, false, false },
         { "hippievan",   "assets/car-hippievan-cockpit.png",     NULL,  1.850f,  1.415f, 1.588f, 1.188f, LAYER_FRONT_CHASSIS,  true,  false, false },
         { "hippievan",   "assets/car-hippievan-roof.png",        NULL, -0.810f,  1.460f, 4.071f, 1.153f, LAYER_FRONT_CHASSIS,  true,  false, false },
@@ -764,7 +766,7 @@ bool PlayerCar::GetExhaustWorldPos(b2Vec2* outPos) const {
     }
     else if (strcmp(cid, "motocross") == 0) local.Set(-0.88f, 0.06f);
     else if (strcmp(cid, "quadbike") == 0) local.Set(-1.10f, 0.16f);
-    else if (strcmp(cid, "screwfinger") == 0) local.Set(-1.20f, 0.55f);
+    else if (strcmp(cid, "screwfinger") == 0) local.Set(-2.38f, 0.42f);
     else if (mConfig) local.Set(mConfig->rear_wheel_offset[0] - 0.25f, mConfig->rear_wheel_offset[1] + 0.22f);
 
     b2Rot rot(mChassis->GetAngle());
@@ -910,7 +912,7 @@ void PlayerCar::Update(float dt) {
 
     // Special animations & vehicle-specific dynamics
     mSpecialAnimPhase += dt * (4.0f + 16.0f * mEngineRev);
-    if (mConfig && (strcmp(mConfig->id, "jeep") == 0 || strcmp(mConfig->id, "race_car") == 0 || strcmp(mConfig->id, "monster_truck") == 0) && mChassis) {
+    if (mConfig && (strcmp(mConfig->id, "jeep") == 0 || strcmp(mConfig->id, "race_car") == 0 || strcmp(mConfig->id, "monster_truck") == 0 || strcmp(mConfig->id, "screwfinger") == 0) && mChassis) {
         b2Vec2 curV = mChassis->GetLinearVelocity();
         b2Vec2 worldAcc = (dt > 1e-4f) ? (1.0f / dt) * (curV - mPrevAntennaVel) : b2Vec2(0.0f, 0.0f);
         mPrevAntennaVel = curV;
@@ -1620,13 +1622,13 @@ void PlayerCar::Render(float alpha) {
 
     bool isHippie = (strcmp(cid, "hippievan") == 0);
 
-    // 2c. Flexible 4-segment whip antenna BEHIND chassis (Jeep, Race Car & Monster Truck, 1:1 with 0x0c811a)
+    // 2c. Flexible 4-segment whip antenna BEHIND chassis (Jeep, Race Car, Monster Truck & Screw Finger)
     bool isMonsterTruck = (strcmp(cid, "monster_truck") == 0);
-    if ((isJeep || isRaceCar || isMonsterTruck) && mTexExtraDetail.GetWidth() > 0) {
-        b2Vec2 anchorLocal(-1.00f, 0.175f);
-        float segLen = 0.35f;
+    if ((isJeep || isRaceCar || isMonsterTruck || isScrew) && mTexExtraDetail.GetWidth() > 0) {
+        b2Vec2 anchorLocal = isScrew ? b2Vec2(-1.55f, 0.48f) : b2Vec2(-1.00f, 0.175f);
+        float segLen = isScrew ? 0.30f : 0.35f;
         float segW = 0.15f;
-        float segH = 0.385f;
+        float segH = isScrew ? 0.34f : 0.385f;
         b2Vec2 curBase = chassisPos + b2Mul(chassisRot, anchorLocal);
         for (int s = 0; s < 4; ++s) {
             float segAng = chassisAngle + mAntennaSegAng[s];
@@ -1684,14 +1686,31 @@ void PlayerCar::Render(float alpha) {
         }
     }
 
-    // 5. Rear & Front Wheels (Screwfinger spiral, standard/3-wheel)
+    // 5. Rear & Front Wheels (Screwfinger pontoon: drillcover_bg -> screw -> drillcover over hull, standard/3-wheel)
     if (isScrew && mRearWheel && mFrontWheel) {
         b2Vec2 span = frontPos - rearPos;
         float trkAngle = atan2f(span.y, span.x);
+        b2Rot trkRot(trkAngle);
         b2Vec2 mid = 0.5f * (rearPos + frontPos);
+        for (int i = 0; i < mPartCount; ++i) {
+            CarAttachment& p = mParts[i];
+            if (!p.detached && p.layer == LAYER_OVER_WHEELS && !p.breakable && p.tex.GetWidth() > 0) {
+                b2Vec2 bgPos = mid + b2Mul(trkRot, b2Vec2(-0.22f, 0.16f));
+                Renderer2D::DrawSprite(&p.tex, bgPos.x, bgPos.y, p.width, p.height, trkAngle);
+            }
+        }
         int frame = ((int)floorf(-rearAngle * 4.5f)) & 7;
         if (mTexScrewFrames[frame].GetWidth() > 0) {
-            Renderer2D::DrawSprite(&mTexScrewFrames[frame], mid.x, mid.y, 3.15f, 0.68f, trkAngle);
+            b2Vec2 screwPos = mid + b2Mul(trkRot, b2Vec2(0.0f, -0.02f));
+            Renderer2D::DrawSprite(&mTexScrewFrames[frame], screwPos.x, screwPos.y, 4.45f, 0.68f, trkAngle);
+        }
+        for (int i = 0; i < mPartCount; ++i) {
+            CarAttachment& p = mParts[i];
+            Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
+            if (!p.detached && p.layer == LAYER_OVER_WHEELS && p.breakable && drawTex->GetWidth() > 0) {
+                b2Vec2 covPos = mid + b2Mul(trkRot, b2Vec2(0.06f, 0.16f));
+                Renderer2D::DrawSprite(drawTex, covPos.x, covPos.y, p.width, p.height, trkAngle);
+            }
         }
     } else {
         bool isTractor = (strcmp(cid, "tractor") == 0);
@@ -1752,13 +1771,15 @@ void PlayerCar::Render(float alpha) {
     }
 
     // 6. Over-wheel fenders/arches, open-cockpit driver, and detached Box2D debris
-    for (int i = 0; i < mPartCount; ++i) {
-        CarAttachment& p = mParts[i];
-        Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
-        if (drawTex->GetWidth() <= 0) continue;
-        if (!p.detached && p.layer == LAYER_OVER_WHEELS) {
-            b2Vec2 partWorld = chassisPos + b2Mul(chassisRot, b2Vec2(p.localX, p.localY));
-            Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
+    if (!isScrew) {
+        for (int i = 0; i < mPartCount; ++i) {
+            CarAttachment& p = mParts[i];
+            Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
+            if (drawTex->GetWidth() <= 0) continue;
+            if (!p.detached && p.layer == LAYER_OVER_WHEELS) {
+                b2Vec2 partWorld = chassisPos + b2Mul(chassisRot, b2Vec2(p.localX, p.localY));
+                Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
+            }
         }
     }
     mDriver.Render(alpha, chassisPos, chassisAngle, true, false);

@@ -60,10 +60,15 @@ DriverRig::DriverRig()
         mPassengers[i].worldPos.SetZero();
         mPassengers[i].prevPos.SetZero();
         mPassengers[i].worldVel.SetZero();
+        mPassengers[i].prevTorsoPos.SetZero();
         mPassengers[i].prevAngle = 0.0f;
         mPassengers[i].prevHeadAngle = 0.0f;
+        mPassengers[i].prevTorsoAngle = 0.0f;
+        mPassengers[i].torsoBody = NULL;
         mPassengers[i].headBody = NULL;
+        mPassengers[i].hipJoint = NULL;
         mPassengers[i].neckJoint = NULL;
+        mPassengers[i].torsoDistJoint = NULL;
         mPassengers[i].distJoint = NULL;
     }
 }
@@ -81,13 +86,25 @@ void DriverRig::Destroy() {
         if (mHippieTorsoDistJoint) { mWorld->DestroyJoint(mHippieTorsoDistJoint); mHippieTorsoDistJoint = NULL; }
         if (mHippieTorsoJoint)     { mWorld->DestroyJoint(mHippieTorsoJoint);     mHippieTorsoJoint = NULL; }
         for (int i = 0; i < MAX_PASSENGERS; ++i) {
+            if (mPassengers[i].torsoDistJoint) {
+                mWorld->DestroyJoint(mPassengers[i].torsoDistJoint);
+                mPassengers[i].torsoDistJoint = NULL;
+            }
             if (mPassengers[i].distJoint) {
                 mWorld->DestroyJoint(mPassengers[i].distJoint);
                 mPassengers[i].distJoint = NULL;
             }
+            if (mPassengers[i].hipJoint) {
+                mWorld->DestroyJoint(mPassengers[i].hipJoint);
+                mPassengers[i].hipJoint = NULL;
+            }
             if (mPassengers[i].neckJoint) {
                 mWorld->DestroyJoint(mPassengers[i].neckJoint);
                 mPassengers[i].neckJoint = NULL;
+            }
+            if (mPassengers[i].torsoBody) {
+                mWorld->DestroyBody(mPassengers[i].torsoBody);
+                mPassengers[i].torsoBody = NULL;
             }
             if (mPassengers[i].headBody) {
                 mWorld->DestroyBody(mPassengers[i].headBody);
@@ -187,15 +204,60 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
             ps.worldPos = passOrigin + b2Vec2(0.0f, 0.90f);
             ps.prevPos = ps.worldPos;
             ps.worldVel.SetZero();
+            ps.prevTorsoPos = passOrigin + b2Vec2(0.0f, 0.30f);
             ps.prevAngle = kPi;
             ps.prevHeadAngle = kPi;
+            ps.prevTorsoAngle = kPi;
             if (!ps.texHead.LoadPNG(headPaths[i])) ps.texHead.LoadPNG("assets/driver-head.png");
             ps.texTorso.LoadPNG("assets/driver-body.png");
             if (mWorld && mChassis) {
+                b2BodyDef tbd;
+                tbd.type = b2_dynamicBody;
+                tbd.position = passOrigin + b2Vec2(0.0f, 0.30f);
+                tbd.angle = kPi;
+                tbd.angularDamping = 2.0f;
+                ps.torsoBody = mWorld->CreateBody(&tbd);
+                if (ps.torsoBody) {
+                    b2CircleShape tcs;
+                    tcs.m_radius = 0.30f;
+                    b2FixtureDef tfd;
+                    tfd.shape = &tcs;
+                    tfd.density = 1.0f;
+                    tfd.friction = 0.0f;
+                    tfd.restitution = 0.33f;
+                    tfd.filter.categoryBits = CAT_DEBRIS;
+                    tfd.filter.maskBits = CAT_OBSTACLE;
+                    ps.torsoBody->CreateFixture(&tfd);
+
+                    b2RevoluteJointDef hjd;
+                    hjd.bodyA = mChassis;
+                    hjd.bodyB = ps.torsoBody;
+                    hjd.localAnchorA = mChassis->GetLocalPoint(passOrigin);
+                    hjd.localAnchorB.Set(0.0f, 0.30f);
+                    hjd.referenceAngle = kPi;
+                    hjd.collideConnected = false;
+                    hjd.enableLimit = true;
+                    hjd.lowerAngle = -0.3f;
+                    hjd.upperAngle =  0.3f;
+                    ps.hipJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&hjd);
+
+                    b2DistanceJointDef tdjd;
+                    tdjd.bodyA = mChassis;
+                    tdjd.bodyB = ps.torsoBody;
+                    tdjd.localAnchorA = mChassis->GetLocalPoint(ps.torsoBody->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
+                    tdjd.localAnchorB.Set(-0.15f, 0.40f);
+                    tdjd.length = 0.20f;
+                    tdjd.frequencyHz = 10.1f;
+                    tdjd.dampingRatio = 1.2f;
+                    tdjd.collideConnected = false;
+                    ps.torsoDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&tdjd);
+                }
+
                 b2BodyDef pbd;
                 pbd.type = b2_dynamicBody;
                 pbd.position = passOrigin + b2Vec2(0.0f, 0.90f);
                 pbd.angle = kPi;
+                pbd.angularDamping = 2.0f;
                 ps.headBody = mWorld->CreateBody(&pbd);
                 if (ps.headBody) {
                     b2CircleShape pcs;
@@ -210,11 +272,19 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
                     ps.headBody->CreateFixture(&pfd);
 
                     b2RevoluteJointDef pjd;
-                    pjd.bodyA = mChassis;
-                    pjd.bodyB = ps.headBody;
-                    pjd.localAnchorA = mChassis->GetLocalPoint(passOrigin + b2Vec2(0.0f, 0.60f));
-                    pjd.localAnchorB.Set(0.0f, 0.30f);
-                    pjd.referenceAngle = kPi;
+                    if (ps.torsoBody) {
+                        pjd.bodyA = ps.torsoBody;
+                        pjd.bodyB = ps.headBody;
+                        pjd.localAnchorA.Set(0.0f, -0.30f);
+                        pjd.localAnchorB.Set(0.0f, 0.30f);
+                        pjd.referenceAngle = 0.0f;
+                    } else {
+                        pjd.bodyA = mChassis;
+                        pjd.bodyB = ps.headBody;
+                        pjd.localAnchorA = mChassis->GetLocalPoint(passOrigin + b2Vec2(0.0f, 0.60f));
+                        pjd.localAnchorB.Set(0.0f, 0.30f);
+                        pjd.referenceAngle = kPi;
+                    }
                     pjd.collideConnected = false;
                     pjd.enableLimit = true;
                     pjd.lowerAngle = -0.3f;
@@ -222,13 +292,21 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
                     ps.neckJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&pjd);
 
                     b2DistanceJointDef djd;
-                    djd.bodyA = mChassis;
-                    djd.bodyB = ps.headBody;
-                    djd.localAnchorA = mChassis->GetLocalPoint(ps.headBody->GetWorldPoint(b2Vec2(-0.15f, 0.30f)));
-                    djd.localAnchorB.Set(-0.15f, 0.30f);
-                    djd.length = 0.0f;
+                    if (ps.torsoBody) {
+                        djd.bodyA = ps.torsoBody;
+                        djd.bodyB = ps.headBody;
+                        djd.localAnchorA.Set(-0.15f, -0.40f);
+                        djd.localAnchorB.Set(-0.15f, 0.40f);
+                        djd.length = 0.20f;
+                    } else {
+                        djd.bodyA = mChassis;
+                        djd.bodyB = ps.headBody;
+                        djd.localAnchorA = mChassis->GetLocalPoint(ps.headBody->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
+                        djd.localAnchorB.Set(-0.15f, 0.40f);
+                        djd.length = 0.20f;
+                    }
                     djd.frequencyHz = 8.08f;
-                    djd.dampingRatio = 8.0f;
+                    djd.dampingRatio = 1.2f;
                     djd.collideConnected = false;
                     ps.distJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
                 }
@@ -442,22 +520,24 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
             }
         }
 
-        // Slot 1: Second passenger (1 dynamic Box2D body from 0x0ea82e, chassis-rel (-1.03, +0.49))
+        // Slot 1: Second passenger (2 dynamic Box2D bodies: torso + head, matching Driver & Pass 0)
         PassengerSlot& ps1 = mPassengers[1];
         ps1.active = true;
         ps1.neckBroken = false;
         ps1.localX = -1.03f;
         ps1.localY = 0.49f;
         ps1.scale = 1.0f;
-        ps1.angle = 0.0f;
+        ps1.angle = kPi;
         ps1.angVel = 0.0f;
         ps1.headAngle = kPi;
         ps1.headAngVel = 0.0f;
         ps1.worldPos = startPos + b2Vec2(ps1.localX, ps1.localY + 0.90f);
         ps1.prevPos = ps1.worldPos;
         ps1.worldVel.SetZero();
-        ps1.prevAngle = 0.0f;
+        ps1.prevTorsoPos = startPos + b2Vec2(ps1.localX, ps1.localY + 0.30f);
+        ps1.prevAngle = kPi;
         ps1.prevHeadAngle = kPi;
+        ps1.prevTorsoAngle = kPi;
         if (!ps1.texHead.LoadPNG("assets/passanger1-head.png")) {
             ps1.texHead.LoadPNG("assets/driver-head.png");
         }
@@ -467,6 +547,51 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
 
         if (mWorld && mChassis) {
             b2Vec2 pass1Origin = startPos + b2Vec2(ps1.localX, ps1.localY);
+
+            b2BodyDef tbd;
+            tbd.type = b2_dynamicBody;
+            tbd.position = pass1Origin + b2Vec2(0.0f, 0.30f);
+            tbd.angle = kPi;
+            tbd.angularDamping = 2.0f;
+            ps1.torsoBody = mWorld->CreateBody(&tbd);
+
+            if (ps1.torsoBody) {
+                b2CircleShape torsoShape;
+                torsoShape.m_radius = 0.30f;
+                b2FixtureDef tfd;
+                tfd.shape = &torsoShape;
+                tfd.density = 0.5f;
+                tfd.friction = 0.0f;
+                tfd.restitution = 0.01f;
+                tfd.filter.categoryBits = CAT_TORSO;
+                tfd.filter.maskBits = CAT_OBSTACLE;
+                ps1.torsoBody->CreateFixture(&tfd);
+
+                b2RevoluteJointDef tjd;
+                tjd.bodyA = mChassis;
+                tjd.bodyB = ps1.torsoBody;
+                tjd.localAnchorA = mChassis->GetLocalPoint(pass1Origin);
+                tjd.localAnchorB.Set(0.0f, 0.30f);
+                tjd.referenceAngle = kPi;
+                tjd.collideConnected = false;
+                tjd.enableLimit = true;
+                tjd.lowerAngle = -0.3f;
+                tjd.upperAngle =  0.3f;
+                tjd.enableMotor = false;
+                ps1.hipJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&tjd);
+
+                b2DistanceJointDef tdjd;
+                tdjd.bodyA = mChassis;
+                tdjd.bodyB = ps1.torsoBody;
+                tdjd.localAnchorA = mChassis->GetLocalPoint(ps1.torsoBody->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
+                tdjd.localAnchorB.Set(-0.15f, 0.40f);
+                tdjd.length = 0.20f;
+                tdjd.frequencyHz = 10.1f;
+                tdjd.dampingRatio = 1.2f;
+                tdjd.collideConnected = false;
+                ps1.torsoDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&tdjd);
+            }
+
             b2BodyDef hbd;
             hbd.type = b2_dynamicBody;
             hbd.position = pass1Origin + b2Vec2(0.0f, 0.90f);
@@ -486,11 +611,17 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
             ps1.headBody->CreateFixture(&hfd);
 
             b2RevoluteJointDef njd;
-            njd.bodyA = mChassis;
+            njd.bodyA = ps1.torsoBody ? ps1.torsoBody : mChassis;
             njd.bodyB = ps1.headBody;
-            njd.localAnchorA = mChassis->GetLocalPoint(pass1Origin + b2Vec2(0.0f, 0.60f));
-            njd.localAnchorB.Set(0.0f, 0.30f);
-            njd.referenceAngle = kPi;
+            if (ps1.torsoBody) {
+                njd.localAnchorA.Set(0.0f, -0.30f);
+                njd.localAnchorB.Set(0.0f, 0.30f);
+                njd.referenceAngle = 0.0f;
+            } else {
+                njd.localAnchorA = mChassis->GetLocalPoint(pass1Origin + b2Vec2(0.0f, 0.60f));
+                njd.localAnchorB.Set(0.0f, 0.30f);
+                njd.referenceAngle = kPi;
+            }
             njd.collideConnected = false;
             njd.enableLimit = true;
             njd.lowerAngle = -0.3f;
@@ -499,10 +630,15 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
             ps1.neckJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&njd);
 
             b2DistanceJointDef djd;
-            djd.bodyA = mChassis;
+            djd.bodyA = ps1.torsoBody ? ps1.torsoBody : mChassis;
             djd.bodyB = ps1.headBody;
-            djd.localAnchorA = mChassis->GetLocalPoint(ps1.headBody->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
-            djd.localAnchorB.Set(-0.15f, 0.40f);
+            if (ps1.torsoBody) {
+                djd.localAnchorA.Set(-0.15f, -0.40f);
+                djd.localAnchorB.Set(-0.15f, 0.40f);
+            } else {
+                djd.localAnchorA = mChassis->GetLocalPoint(ps1.headBody->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
+                djd.localAnchorB.Set(-0.15f, 0.40f);
+            }
             djd.length = 0.20f;
             djd.frequencyHz = 8.08f;
             djd.dampingRatio = 1.2f;
@@ -555,9 +691,10 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger) {
         const float kPi = 3.14159265f;
         const float r = mIsHippie ? 0.285f : 0.30f;
+        b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (startPos + b2Vec2(0.10f, -0.15f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))));
+            : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -1189,6 +1326,10 @@ void DriverRig::CapturePreviousTransforms() {
                 mPassengers[i].prevPos = mPassengers[i].worldPos;
                 mPassengers[i].prevHeadAngle = mPassengers[i].headAngle;
             }
+            if (mPassengers[i].torsoBody) {
+                mPassengers[i].prevTorsoPos = mPassengers[i].torsoBody->GetPosition();
+                mPassengers[i].prevTorsoAngle = mPassengers[i].torsoBody->GetAngle();
+            }
             mPassengers[i].prevAngle = mPassengers[i].angle;
         }
     }
@@ -1363,9 +1504,16 @@ void DriverRig::BreakPassengerNecks() {
         if (!ps.active || ps.neckBroken) continue;
         ps.neckBroken = true;
         if (mIsTouristBus || mIsHippie) {
+            if (mWorld && ps.torsoDistJoint) {
+                mWorld->DestroyJoint(ps.torsoDistJoint);
+                ps.torsoDistJoint = NULL;
+            }
             if (mWorld && ps.distJoint) {
                 mWorld->DestroyJoint(ps.distJoint);
                 ps.distJoint = NULL;
+            }
+            if (ps.hipJoint) {
+                ps.hipJoint->SetLimits(-1.22173f, 1.0472f);
             }
             if (ps.neckJoint) {
                 ps.neckJoint->SetLimits(-1.22173f, 1.0472f);
@@ -1374,6 +1522,9 @@ void DriverRig::BreakPassengerNecks() {
             if (ps.neckJoint) {
                 ps.neckJoint->SetLimits(-1.85f, 1.85f);
             }
+        }
+        if (ps.torsoBody) {
+            ps.torsoBody->SetAngularDamping(0.45f);
         }
         if (ps.headBody) {
             ps.headBody->SetAngularDamping(0.45f);
@@ -1730,8 +1881,13 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                 const float kPi = 3.14159265f;
                 b2Rot cRot(chassisAngle);
                 if (ps.texTorso.GetWidth() > 0) {
-                    b2Vec2 tPos = chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f));
-                    Renderer2D::DrawSprite(&ps.texTorso, tPos.x, tPos.y, 0.42f, 0.798f, chassisAngle);
+                    b2Vec2 tPos = ps.torsoBody
+                        ? ((1.0f - alpha) * ps.prevTorsoPos + alpha * ps.torsoBody->GetPosition())
+                        : (chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f)));
+                    float tDrawAng = ps.torsoBody
+                        ? (LerpAngleRig(ps.prevTorsoAngle, ps.torsoBody->GetAngle(), alpha) + kPi)
+                        : chassisAngle;
+                    Renderer2D::DrawSprite(&ps.texTorso, tPos.x, tPos.y, 0.42f, 0.798f, tDrawAng);
                 }
                 if (ps.texHead.GetWidth() > 0) {
                     b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
@@ -1745,19 +1901,27 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
             } else if (mIsTouristBus) {
                 const float kPi = 3.14159265f;
                 b2Rot cRot(chassisAngle);
+                b2Vec2 tPos = ps.torsoBody
+                    ? ((1.0f - alpha) * ps.prevTorsoPos + alpha * ps.torsoBody->GetPosition())
+                    : (chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f)));
+                float tAng = ps.torsoBody
+                    ? LerpAngleRig(ps.prevTorsoAngle, ps.torsoBody->GetAngle(), alpha)
+                    : (chassisAngle + kPi);
                 if (ps.texTorso.GetWidth() > 0) {
                     float tw = 0.969f, th = 0.969f;
                     float texW = (float)ps.texTorso.GetWidth();
                     float texH = (float)ps.texTorso.GetHeight();
-                    b2Vec2 bodyCenter = chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f));
+                    float tDrawAng = ps.torsoBody ? (tAng + kPi) : chassisAngle;
                     b2Vec2 localOff(37.0f * (tw / texW), -9.0f * (th / texH));
-                    b2Vec2 drawBodyPos = bodyCenter + b2Mul(cRot, localOff);
-                    Renderer2D::DrawSprite(&ps.texTorso, drawBodyPos.x, drawBodyPos.y, tw, th, chassisAngle);
+                    b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(tDrawAng), localOff);
+                    Renderer2D::DrawSprite(&ps.texTorso, drawBodyPos.x, drawBodyPos.y, tw, th, tDrawAng);
                 }
                 if (ps.headBody && ps.texHead.GetWidth() > 0) {
                     float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
                     float headDrawAng = hAng + kPi;
-                    b2Vec2 neckAnchor = chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.60f));
+                    b2Vec2 neckAnchor = ps.torsoBody
+                        ? (tPos + b2Mul(b2Rot(tAng), b2Vec2(0.0f, -0.30f)))
+                        : (chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.60f)));
                     b2Vec2 headCenter = neckAnchor + b2Mul(b2Rot(hAng), b2Vec2(0.0f, -0.30f));
                     Renderer2D::DrawSprite(&ps.texHead, headCenter.x, headCenter.y, 0.96f, 0.96f, headDrawAng);
                 }

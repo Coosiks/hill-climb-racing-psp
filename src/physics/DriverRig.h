@@ -35,10 +35,15 @@ struct PassengerSlot {
     b2Vec2 worldPos;
     b2Vec2 prevPos;
     b2Vec2 worldVel;
+    b2Vec2 prevTorsoPos;
     float prevAngle;
     float prevHeadAngle;
+    float prevTorsoAngle;
+    b2Body* torsoBody;
     b2Body* headBody;
+    b2RevoluteJoint* hipJoint;
     b2RevoluteJoint* neckJoint;
+    b2DistanceJoint* torsoDistJoint;
     b2DistanceJoint* distJoint;
     Texture texHead;
     Texture texTorso;
