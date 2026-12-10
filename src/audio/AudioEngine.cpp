@@ -109,7 +109,8 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             unsigned int frac = voices[v].posFP & 0xFFFF;
             int s0 = (sfx.channels == 1) ? sfx.samples[idx0] : sfx.samples[idx0 * 2];
             int s1 = (sfx.channels == 1) ? sfx.samples[idx1] : sfx.samples[idx1 * 2];
-            int sfxSample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * sfxVol) >> 8;
+            int voiceVol = (voices[v].sfxIndex == SFX_SIREN) ? ((sfxVol * 102) >> 8) : sfxVol;
+            int sfxSample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * voiceVol) >> 8;
             int left = outputBuffer[i * 2 + 0] + sfxSample;
             int right = outputBuffer[i * 2 + 1] + sfxSample;
             if (left > 32767) left = 32767; else if (left < -32768) left = -32768;
@@ -592,7 +593,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "quadbike",      "assets/audio/engine" },
         { "touristbus",    "assets/audio/engine-diesel" },
         { "onewheeler",    "assets/audio/engine-diesel-turbo" },
-        { "screwfinger",   "assets/audio/engine-rallycar" }
+        { "screwfinger",   "assets/audio/engine-rallycar" },
+        { "policecar",     "assets/audio/engine-police" }
     };
 
     const char* targetBase = "assets/audio/engine";

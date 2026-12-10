@@ -276,7 +276,7 @@ int main(int argc, char** argv) {
 
     bool vehiclesLoaded = Config::LoadVehicles("config/vehicles.cfg");
     TEST_CHECK(vehiclesLoaded, "Failed to load config/vehicles.cfg");
-    TEST_CHECK(Config::VehicleCount == 10, "Config::VehicleCount must be exactly 10");
+    TEST_CHECK(Config::VehicleCount == 11, "Config::VehicleCount must be exactly 11");
 
     // Ensure mock assets if running in clean CI environment without APK
     EnsureMockEnvironment();
@@ -409,7 +409,7 @@ int main(int argc, char** argv) {
 
     printf("  Vehicle textures verified: %d (missing: %d)\n", verifiedVehicleTextures, missingVehicleTextures);
     TEST_CHECK(missingVehicleTextures == 0, "Zero missing vehicle textures allowed");
-    printf("  [PASS] Sub-test A: 100%% asset integrity verified across 10 stages and 10 vehicles.\n\n");
+    printf("  [PASS] Sub-test A: 100%% asset integrity verified across 10 stages and 11 vehicles.\n\n");
 
     // -------------------------------------------------------------------------
     // Sub-test B: Music Normalization & 10-Stage Playback (H17b)

@@ -688,13 +688,14 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         return;
     }
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger) {
+    const bool isPoliceCar = (strcmp(cid, "policecar") == 0);
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar) {
         const float kPi = 3.14159265f;
         const float r = mIsHippie ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))));
+            : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f)))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -710,7 +711,7 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         tfd.shape = &torsoShape;
         tfd.density = 0.5f;
         tfd.friction = 0.0f;
-        tfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger) ? 0.01f : 0.33f;
+        tfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar) ? 0.01f : 0.33f;
         tfd.filter.categoryBits = CAT_TORSO;
         tfd.filter.maskBits = CAT_OBSTACLE;
         mTorso->CreateFixture(&tfd);
@@ -751,7 +752,7 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         hfd.shape = &headShape;
         hfd.density = 0.5f;
         hfd.friction = 0.0f;
-        hfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger) ? 0.01f : 0.33f;
+        hfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar) ? 0.01f : 0.33f;
         hfd.filter.categoryBits = CAT_DRIVER;
         hfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
         mHead->CreateFixture(&hfd);
@@ -1428,7 +1429,7 @@ void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Te
 
     UpdatePassengers(dt, chassisAccel, terrain);
 
-    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger) {
+    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
         return;
     }
 
@@ -1536,7 +1537,7 @@ void DriverRig::Kill(const b2Vec2& chassisVel) {
     if (mIsDead) return;
     mIsDead = true;
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
         if (mWorld) {
             if (mHeadDistJoint)         { mWorld->DestroyJoint(mHeadDistJoint);         mHeadDistJoint = NULL; }
             if (mTorsoDistJoint)        { mWorld->DestroyJoint(mTorsoDistJoint);        mTorsoDistJoint = NULL; }
@@ -1963,7 +1964,7 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
         return;
     }
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
         const float kPi = 3.14159265f;
         const float r = mIsHippie ? 0.285f : 0.30f;
         if (mTorso && mTexBody.GetWidth() > 0) {

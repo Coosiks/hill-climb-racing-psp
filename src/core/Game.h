@@ -102,6 +102,7 @@ struct GarageState {
 
     int selectedUpgradeSlot;
     int maxUpgradeLevel;
+    int maxUpgradeLevels[4];
     const char* upgradeNames[4];
     int upgradeLevels[4];
     int upgradeCosts[4];
@@ -274,6 +275,7 @@ private:
     float mSplashSfxTimer;
     float mCrashSfxTimer;
     float mSirenTimer;
+    float mSirenDebounceTimer;
     float mLowFuelBeepTimer;
     bool mWasOverheated;
     float mHudRpmSmooth;
@@ -714,10 +716,11 @@ inline void Game::RenderGarageOverlay(const GarageState& g, Font& font, const Ga
             } else {
                 Renderer2D::DrawFilledRect(bx, by, 88.0f, 26.0f, 0xFF202020);
             }
-            snprintf(strBuf, sizeof(strBuf), "LVL %d/%d", g.upgradeLevels[i], g.maxUpgradeLevel);
+            int slotMax = (g.maxUpgradeLevels[i] > 0) ? g.maxUpgradeLevels[i] : g.maxUpgradeLevel;
+            snprintf(strBuf, sizeof(strBuf), "LVL %d/%d", g.upgradeLevels[i], slotMax);
             font.DrawTextCenteredShadowed(strBuf, cx + cw * 0.5f, by + 4.0f, 0.26f, 0xFFFFFFFF, 0xCC000000, 1.0f);
 
-            float pct = (g.maxUpgradeLevel > 0) ? ((float)g.upgradeLevels[i] / (float)g.maxUpgradeLevel) : 0.0f;
+            float pct = (slotMax > 0) ? ((float)g.upgradeLevels[i] / (float)slotMax) : 0.0f;
             if (pct < 0.0f) pct = 0.0f;
             if (pct > 1.0f) pct = 1.0f;
             Renderer2D::DrawFilledRect(bx + 4.0f, by + 20.0f, 80.0f, 3.0f, 0x88000000);
@@ -729,7 +732,7 @@ inline void Game::RenderGarageOverlay(const GarageState& g, Font& font, const Ga
             float py = cy + 127.0f;
             if (!g.vehicleUnlocked) {
                 font.DrawTextCenteredShadowed("LOCKED", cx + cw * 0.5f, py, 0.27f, 0xFF6060FF, 0xCC000000, 1.2f);
-            } else if (g.upgradeLevels[i] >= g.maxUpgradeLevel) {
+            } else if (g.upgradeLevels[i] >= slotMax) {
                 font.DrawTextCenteredShadowed("MAX", cx + cw * 0.5f, py, 0.30f, 0xFF40E030, 0xCC000000, 1.2f);
             } else {
                 int cost = g.upgradeCosts[i];

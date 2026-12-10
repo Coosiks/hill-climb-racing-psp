@@ -90,7 +90,15 @@ VehicleConfig Config::VehicleJeep = {
     0.0f,                       // hover_thrust
     0.0f,                       // thruster_g_mult
     0.0f,                       // thruster_boost_per_level
-    0.0f                        // thruster_fuel_drain
+    0.0f,                       // thruster_fuel_drain
+    20,                         // max_level_engine
+    20,                         // max_level_suspension
+    20,                         // max_level_tires
+    20,                         // max_level_4th
+    1000,                       // base_cost_engine
+    1000,                       // base_cost_suspension
+    1000,                       // base_cost_tires
+    1000                        // base_cost_4th
 };
 
 VehicleConfig Config::Vehicles[MAX_CONFIG_VEHICLES] = { Config::VehicleJeep };
@@ -204,6 +212,8 @@ bool Config::LoadVehicles(const char* filepath) {
     bool hasRearRadius = false;
     bool hasFrontTex = false;
     bool hasRearTex = false;
+    bool hasMaxLvl[4] = { false, false, false, false };
+    bool hasBaseCost[4] = { false, false, false, false };
 
     while (fgets(line, sizeof(line), f)) {
         Trim(line);
@@ -217,6 +227,7 @@ bool Config::LoadVehicles(const char* filepath) {
                 hasRearRadius = false;
                 hasFrontTex = false;
                 hasRearTex = false;
+                for (int s = 0; s < 4; ++s) { hasMaxLvl[s] = false; hasBaseCost[s] = false; }
                 if (!hasSeenSection) {
                     hasSeenSection = true;
                     currentVehicle = 0;
@@ -246,8 +257,28 @@ bool Config::LoadVehicles(const char* filepath) {
                 if (strcmp(key, "id") == 0) CopyCfgStr(v.id, val);
                 else if (strcmp(key, "name") == 0) CopyCfgStr(v.name, val);
                 else if (strcmp(key, "unlock_cost") == 0) v.unlock_cost = atoi(val);
-                else if (strcmp(key, "base_upgrade_cost") == 0) v.base_upgrade_cost = atoi(val);
-                else if (strcmp(key, "max_upgrade_level") == 0) v.max_upgrade_level = atoi(val);
+                else if (strcmp(key, "base_upgrade_cost") == 0) {
+                    v.base_upgrade_cost = atoi(val);
+                    if (!hasBaseCost[0]) v.base_cost_engine = v.base_upgrade_cost;
+                    if (!hasBaseCost[1]) v.base_cost_suspension = v.base_upgrade_cost;
+                    if (!hasBaseCost[2]) v.base_cost_tires = v.base_upgrade_cost;
+                    if (!hasBaseCost[3]) v.base_cost_4th = v.base_upgrade_cost;
+                }
+                else if (strcmp(key, "max_upgrade_level") == 0) {
+                    v.max_upgrade_level = atoi(val);
+                    if (!hasMaxLvl[0]) v.max_level_engine = v.max_upgrade_level;
+                    if (!hasMaxLvl[1]) v.max_level_suspension = v.max_upgrade_level;
+                    if (!hasMaxLvl[2]) v.max_level_tires = v.max_upgrade_level;
+                    if (!hasMaxLvl[3]) v.max_level_4th = v.max_upgrade_level;
+                }
+                else if (strcmp(key, "max_level_engine") == 0) { v.max_level_engine = atoi(val); hasMaxLvl[0] = true; }
+                else if (strcmp(key, "max_level_suspension") == 0) { v.max_level_suspension = atoi(val); hasMaxLvl[1] = true; }
+                else if (strcmp(key, "max_level_tires") == 0) { v.max_level_tires = atoi(val); hasMaxLvl[2] = true; }
+                else if (strcmp(key, "max_level_4th") == 0) { v.max_level_4th = atoi(val); hasMaxLvl[3] = true; }
+                else if (strcmp(key, "base_cost_engine") == 0) { v.base_cost_engine = atoi(val); hasBaseCost[0] = true; }
+                else if (strcmp(key, "base_cost_suspension") == 0) { v.base_cost_suspension = atoi(val); hasBaseCost[1] = true; }
+                else if (strcmp(key, "base_cost_tires") == 0) { v.base_cost_tires = atoi(val); hasBaseCost[2] = true; }
+                else if (strcmp(key, "base_cost_4th") == 0) { v.base_cost_4th = atoi(val); hasBaseCost[3] = true; }
                 else if (strcmp(key, "upgrade_mult_fuel") == 0 || strcmp(key, "upg_mult_fuel") == 0) v.upg_mult_fuel = (float)atof(val);
                 else if (strcmp(key, "chassis_density") == 0) v.chassis_density = (float)atof(val);
                 else if (strcmp(key, "chassis_friction") == 0) v.chassis_friction = (float)atof(val);
@@ -467,6 +498,34 @@ const VehicleConfig* Config::FindVehicleByHash(uint32_t idHash) {
         }
     }
     return NULL;
+}
+
+int Config::GetVehicleMaxUpgradeLevel(const VehicleConfig* v, int slot) {
+    if (!v) return 20;
+    int val = 0;
+    switch (slot) {
+        case 0: val = v->max_level_engine; break;
+        case 1: val = v->max_level_suspension; break;
+        case 2: val = v->max_level_tires; break;
+        case 3: val = v->max_level_4th; break;
+        default: break;
+    }
+    if (val > 0) return val;
+    return (v->max_upgrade_level > 0) ? v->max_upgrade_level : 20;
+}
+
+int Config::GetVehicleBaseUpgradeCost(const VehicleConfig* v, int slot) {
+    if (!v) return 1000;
+    int val = 0;
+    switch (slot) {
+        case 0: val = v->base_cost_engine; break;
+        case 1: val = v->base_cost_suspension; break;
+        case 2: val = v->base_cost_tires; break;
+        case 3: val = v->base_cost_4th; break;
+        default: break;
+    }
+    if (val > 0) return val;
+    return (v->base_upgrade_cost > 0) ? v->base_upgrade_cost : 1000;
 }
 
 const StageConfig* Config::GetStage(int index) {

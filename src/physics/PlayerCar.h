@@ -38,6 +38,9 @@ public:
     float GetInterpolatedAngle(float alpha) const;
     float GetSpeedKmH() const;
     float GetEngineRev() const { return mEngineRev; }
+    float GetBoostGauge() const { return mIsPoliceCar ? (0.755f * mPoliceTurbo) : -1.0f; }
+    void SetSirenActive(bool active) { mSirenActive = active; }
+    bool IsSirenActive() const { return mSirenActive; }
     float GetFuel() const { return mFuel; }
     float GetMaxFuel() const { return mMaxFuel; }
     float GetFuelConsumptionMultiplier() const;
@@ -81,8 +84,16 @@ public:
     b2Body* GetFrontWheelBody() const { return mFrontWheel; }
     int GetExtraWheelCount() const { return mExtraWheelCount; }
     const Texture& GetChassisTexture() const { return mTexChassis; }
-    int GetPartCount() const { return mPartCount; }
+    int GetPartCount() const { return mIsPoliceCar ? 5 : mPartCount; }
     bool GetPartMetrics(int idx, float* outW, float* outH, int* outTexW, int* outTexH) const {
+        if (mIsPoliceCar) {
+            if (idx < 0 || idx >= 5) return false;
+            if (outW) *outW = mPoliceParts[idx].width;
+            if (outH) *outH = mPoliceParts[idx].height;
+            if (outTexW) *outTexW = mPoliceParts[idx].tex.GetWidth();
+            if (outTexH) *outTexH = mPoliceParts[idx].tex.GetHeight();
+            return true;
+        }
         if (idx < 0 || idx >= mPartCount) return false;
         if (outW) *outW = mParts[idx].width;
         if (outH) *outH = mParts[idx].height;
@@ -232,6 +243,35 @@ private:
     Texture mTexTractorExhaust;
     b2Vec2 mPrevExhaustPos;
     float mPrevExhaustAngle;
+
+    struct PolicePart {
+        b2Body* body;
+        b2Joint* joint;
+        Texture tex;
+        float width;
+        float height;
+        bool isHood;
+        bool isRoof;
+        bool isLamp;
+        bool pendingDetach;
+        bool detached;
+        float fadeTimer;
+        b2Vec2 prevPos;
+        float prevAngle;
+        int crashSfx;
+    };
+    bool mIsPoliceCar;
+    float mPoliceTurbo;
+    bool mSirenActive;
+    float mPoliceLightPhase;
+    bool mPoliceLightDirPos;
+    float mPoliceCrashTimer;
+    Texture mTexPoliceLight;
+    PolicePart mPoliceParts[5];
+
+    void InitPoliceParts(const b2Vec2& startPos);
+    void UpdatePoliceParts(float dt);
+    void DetachPolicePart(int idx);
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
 #endif

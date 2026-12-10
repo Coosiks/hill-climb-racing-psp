@@ -90,6 +90,14 @@ struct VehicleConfig {
     float thruster_g_mult;
     float thruster_boost_per_level;
     float thruster_fuel_drain;
+    int max_level_engine;
+    int max_level_suspension;
+    int max_level_tires;
+    int max_level_4th;
+    int base_cost_engine;
+    int base_cost_suspension;
+    int base_cost_tires;
+    int base_cost_4th;
 };
 
 struct StageConfig {
@@ -136,6 +144,8 @@ public:
     static const VehicleConfig* GetVehicle(int index);
     static const VehicleConfig* FindVehicleById(const char* id);
     static const VehicleConfig* FindVehicleByHash(uint32_t idHash);
+    static int GetVehicleMaxUpgradeLevel(const VehicleConfig* v, int slot);
+    static int GetVehicleBaseUpgradeCost(const VehicleConfig* v, int slot);
 
     static const StageConfig* GetStage(int index);
     static const StageConfig* FindStageById(const char* id);

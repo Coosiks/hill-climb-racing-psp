@@ -38,6 +38,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mSpecialAnimPhase(0.0f), mPrevAntennaVel(0.0f, 0.0f), mAntennaAccSmooth(0.0f),
       mTractorExhaustBody(NULL), mTractorExhaustJoint(NULL),
       mPrevExhaustPos(0.0f, 0.0f), mPrevExhaustAngle(0.0f),
+      mIsPoliceCar(false), mPoliceTurbo(0.0f), mSirenActive(false),
+      mPoliceLightPhase(0.0f), mPoliceLightDirPos(true), mPoliceCrashTimer(0.0f),
       mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
@@ -79,12 +81,28 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mDebris[i].partIndex = -1;
         mDebris[i].active = false;
     }
+    for (int i = 0; i < 5; ++i) {
+        mPoliceParts[i].body = NULL;
+        mPoliceParts[i].joint = NULL;
+        mPoliceParts[i].width = 0.0f;
+        mPoliceParts[i].height = 0.0f;
+        mPoliceParts[i].isHood = false;
+        mPoliceParts[i].isRoof = false;
+        mPoliceParts[i].isLamp = false;
+        mPoliceParts[i].pendingDetach = false;
+        mPoliceParts[i].detached = false;
+        mPoliceParts[i].fadeTimer = 0.0f;
+        mPoliceParts[i].prevPos.SetZero();
+        mPoliceParts[i].prevAngle = 0.0f;
+        mPoliceParts[i].crashSfx = SFX_CRASH2;
+    }
 
     // Load textures
 #if defined(__PSP__)
     u32 t0 = sceKernelGetSystemTimeLow();
 #endif
     const char* cid = (mConfig && mConfig->id[0]) ? mConfig->id : "jeep";
+    mIsPoliceCar = (strcmp(cid, "policecar") == 0);
     const char* bodyTex = (mConfig && mConfig->body_texture[0]) ? mConfig->body_texture : "assets/Car.png";
     const char* rearTireTex = (mConfig && mConfig->rear_wheel_texture[0]) ? mConfig->rear_wheel_texture :
                               ((mConfig && mConfig->wheel_texture[0]) ? mConfig->wheel_texture : "assets/Tire.png");
@@ -94,6 +112,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     mTexChassis.LoadPNG(bodyTex);
     mTexTire.LoadPNG(rearTireTex);
     mTexFrontTire.LoadPNG(frontTireTex);
+
+    if (mIsPoliceCar) {
+        mTexPoliceLight.LoadPNG("assets/car-police-light.png");
+    }
 
     if (strcmp(cid, "screwfinger") == 0) {
         char fpath[64];
@@ -106,7 +128,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     }
 
-    InitAttachments();
+    if (!mIsPoliceCar) {
+        InitAttachments();
+    }
 #if defined(__PSP__)
     u32 t1 = sceKernelGetSystemTimeLow();
     printf("[PERF_ASSETS] PlayerCar textures loaded in %u us (%.2f ms)\n", (unsigned int)(t1 - t0), (float)(t1 - t0) / 1000.0f);
@@ -116,6 +140,11 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     b2BodyDef bd;
     bd.type = b2_dynamicBody;
     bd.position = startPos;
+    if (mIsPoliceCar) {
+        bd.linearDamping = 0.0f;
+        bd.angularDamping = 0.0f;
+        bd.bullet = true;
+    }
     mChassis = mWorld->CreateBody(&bd);
 
     int vertexCount = mConfig->chassis_vertex_count;
@@ -170,6 +199,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     } else if (strcmp(cid, "tractor") == 0) {
         int dropLvl = (mAWDLevel > 1) ? (mAWDLevel - 1) : 0;
         newComY = origCenter.y - 0.035f * (float)dropLvl;
+    } else if (mIsPoliceCar) {
+        int cappedSusp = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
+        newComY = origCenter.y - 0.045f * (float)cappedSusp;
     } else {
         float comDropPerLvl = 0.015f;
         int cappedCoMLvl = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
@@ -235,6 +267,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     rwfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
 
     // Rear Wheel
+    if (mIsPoliceCar) {
+        bd.bullet = false;
+    }
     b2Vec2 rearPos = startPos + b2Vec2(mConfig->rear_wheel_offset[0], mConfig->rear_wheel_offset[1]);
     bd.position = rearPos;
     mRearWheel = mWorld->CreateBody(&bd);
@@ -261,7 +296,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     // 3. Create Wheel Joints (soft bouncy stock lvl 0, progressively firmer up to lvl 15)
     int cappedFreqLvl = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
-    float springFreq = (strcmp(cid, "motocross") == 0)
+    float springFreq = mIsPoliceCar
+        ? 3.50f
+        : ((strcmp(cid, "motocross") == 0)
         ? 3.5f
         : ((strcmp(cid, "quadbike") == 0)
             ? 3.25f
@@ -271,16 +308,18 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
                     ? 5.50f
                     : ((isJeepVeh || isMonsterTruckVeh)
                         ? 3.0f
-                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl))))));
+                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl)))))));
     int cappedDampLvl = (mSuspensionLevel > 14) ? 14 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
     float dampMult = (strcmp(cid, "onewheeler") == 0) ? 1.15f : 1.11f;
-    float springDamp = isHippieVeh
+    float springDamp = mIsPoliceCar
+        ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel > 0) ? mSuspensionLevel : 0))))
+        : (isHippieVeh
         ? (0.20f * powf(1.103f, (float)((mSuspensionLevel > 20) ? 20 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel))))
         : ((isMonsterTruckVeh || isRaceCarVeh)
             ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 0) ? mSuspensionLevel : 0)))
             : ((strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 || isTouristBusVeh || isJeepVeh)
                 ? (0.2f * powf(1.11f, (float)cappedDampLvl))
-                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f)));
+                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f))));
     b2Vec2 axis(0.0f, 1.0f); // Upwards
     bool bigTravel  = (strcmp(cid, "monster_truck") == 0);
     bool bikeTravel = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0);
@@ -290,7 +329,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     float lowerLim = bigTravel ? -0.38f : (bikeTravel ? -0.22f : (busTravel ? -0.22f : (lowSlung ? -0.28f : (screwTravel ? -0.50f : -0.38f))));
     float upperLim = bigTravel ?  0.58f : (bikeTravel ?  0.34f : (busTravel ?  0.34f : (lowSlung ?  0.34f : (screwTravel ?  0.50f :  0.52f))));
 
-    float initMotorCap = (mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f;
+    float initMotorCap = mIsPoliceCar ? 500.0f : ((mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f);
 
     // Rear Wheel Joint
     b2WheelJointDef jd;
@@ -300,7 +339,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     jd.maxMotorTorque = initMotorCap;
     jd.motorSpeed = 0.0f;
     jd.enableMotor = (mConfig->drive_type == 0 || mConfig->drive_type == 2);
-    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh);
+    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar);
     jd.lowerTranslation = lowerLim;
     jd.upperTranslation = upperLim;
     mRearJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -319,7 +358,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         jd.motorSpeed = 0.0f;
         bool frontMotor = (mConfig->drive_type == 1) || (mConfig->drive_type == 2 && (mConfig->fourth_upgrade_type != 0 || mAWDLevel > 0));
         jd.enableMotor = frontMotor;
-        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh);
+        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar);
         jd.lowerTranslation = lowerLim;
         jd.upperTranslation = upperLim;
         mFrontJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -367,9 +406,13 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         }
     }
 
-    // 4. Create Driver Rig & static pre-allocated DebrisPool (inactive until impact/crash)
+    // 4. Create Driver Rig & static pre-allocated DebrisPool (or PoliceCar 5 real Box2D parts)
     mDriver.Init(mWorld, mChassis, mConfig, startPos);
-    InitDebrisPool();
+    if (mIsPoliceCar) {
+        InitPoliceParts(startPos);
+    } else {
+        InitDebrisPool();
+    }
 
     mLastAngle = mChassis->GetAngle();
     if (isTractorVeh && mChassis && mWorld) {
@@ -574,8 +617,187 @@ void PlayerCar::DetachPart(int partIndex, const b2Vec2& impulseDir, float extraS
     }
 }
 
+void PlayerCar::InitPoliceParts(const b2Vec2& startPos) {
+    if (!mWorld || !mChassis) return;
+
+    struct PartSpec {
+        const char* texPath;
+        float lx, ly, w, h;
+        float density;
+        bool isHood, isRoof, isLamp, bullet;
+        int crashSfx;
+    };
+    const PartSpec specs[5] = {
+        { "assets/car-policecar-hood.png",      2.37f, 0.65f, 2.41509f, 0.301887f, 0.55f, true,  false, false, true,  SFX_CRASH2 },
+        { "assets/car-policecar-roof.png",     -0.40f, 0.96f, 3.93846f, 0.984615f, 0.15f, false, true,  false, true,  SFX_CRASH2 },
+        { "assets/car-policecar-lamp.png",      0.00f, 1.53f, 0.492308f,0.492308f, 0.25f, false, false, true,  true,  SFX_CRASH2 },
+        { "assets/car-policecar-frontdoor.png", 0.62f, 0.40f, 1.96923f, 1.96923f,  0.25f, false, false, false, false, SFX_CRASH  },
+        { "assets/car-policecar-reardoor.png", -0.92f, 0.41f, 1.69231f, 1.69231f,  0.25f, false, false, false, false, SFX_CRASH2 }
+    };
+
+    for (int i = 0; i < 5; ++i) {
+        PolicePart& p = mPoliceParts[i];
+        p.tex.LoadPNG(specs[i].texPath);
+        p.width = specs[i].w;
+        p.height = specs[i].h;
+        p.isHood = specs[i].isHood;
+        p.isRoof = specs[i].isRoof;
+        p.isLamp = specs[i].isLamp;
+        p.pendingDetach = false;
+        p.detached = false;
+        p.fadeTimer = 0.0f;
+        p.crashSfx = specs[i].crashSfx;
+
+        b2BodyDef pbd;
+        pbd.type = b2_dynamicBody;
+        pbd.position = startPos + b2Vec2(specs[i].lx, specs[i].ly);
+        pbd.bullet = specs[i].bullet;
+        p.body = mWorld->CreateBody(&pbd);
+        if (!p.body) continue;
+
+        b2PolygonShape poly;
+        if (i == 0) {
+            poly.SetAsBox(0.90f, 0.02f);
+        } else if (i == 1) {
+            b2Vec2 rv[4] = { b2Vec2(-2.0f, -0.3f), b2Vec2(2.0f, -0.3f), b2Vec2(1.0f, 0.3f), b2Vec2(-1.0f, 0.3f) };
+            poly.Set(rv, 4);
+        } else if (i == 2) {
+            poly.SetAsBox(0.20f, 0.20f);
+        } else if (i == 3) {
+            b2Vec2 fv[4] = { b2Vec2(-0.8f, -0.5f), b2Vec2(0.7f, -0.5f), b2Vec2(0.2f, 0.5f), b2Vec2(-0.8f, 0.5f) };
+            poly.Set(fv, 4);
+        } else {
+            b2Vec2 bv[4] = { b2Vec2(-0.4f, -0.5f), b2Vec2(0.15f, -0.5f), b2Vec2(0.15f, 0.5f), b2Vec2(-0.4f, 0.5f) };
+            poly.Set(bv, 4);
+        }
+
+        b2FixtureDef pfd;
+        pfd.shape = &poly;
+        pfd.density = specs[i].density;
+        pfd.friction = 0.20f;
+        pfd.restitution = 0.0f;
+        pfd.filter.categoryBits = CAT_CHASSIS;
+        pfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+        p.body->CreateFixture(&pfd);
+
+        p.prevPos = p.body->GetPosition();
+        p.prevAngle = p.body->GetAngle();
+
+        if (i == 0) {
+            b2RevoluteJointDef rjd;
+            rjd.Initialize(mChassis, p.body, startPos + b2Vec2(1.37f, 0.65f));
+            rjd.collideConnected = false;
+            rjd.enableLimit = true;
+            rjd.lowerAngle = -0.03f;
+            rjd.upperAngle = 0.03f;
+            p.joint = mWorld->CreateJoint(&rjd);
+        } else if (i == 2) {
+            b2Body* roofBody = mPoliceParts[1].body ? mPoliceParts[1].body : mChassis;
+            b2WeldJointDef wjd;
+            wjd.Initialize(roofBody, p.body, mChassis->GetWorldCenter());
+            wjd.collideConnected = false;
+            p.joint = mWorld->CreateJoint(&wjd);
+        } else {
+            b2WeldJointDef wjd;
+            wjd.Initialize(mChassis, p.body, mChassis->GetWorldCenter());
+            wjd.collideConnected = false;
+            p.joint = mWorld->CreateJoint(&wjd);
+        }
+    }
+}
+
+void PlayerCar::DetachPolicePart(int idx) {
+    if (idx < 0 || idx >= 5) return;
+    PolicePart& p = mPoliceParts[idx];
+    if (p.detached) return;
+    if (p.joint && mWorld) {
+        mWorld->DestroyJoint(p.joint);
+        p.joint = NULL;
+    }
+    p.detached = true;
+    p.pendingDetach = false;
+    p.fadeTimer = 6.0f;
+    if (p.body) {
+        for (b2Fixture* f = p.body->GetFixtureList(); f; f = f->GetNext()) {
+            b2Filter flt = f->GetFilterData();
+            flt.categoryBits = CAT_DEBRIS;
+            flt.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            f->SetFilterData(flt);
+        }
+    }
+    if (mPoliceCrashTimer <= 0.0f) {
+        AudioEngine::PlaySFX((SoundEffect)p.crashSfx);
+        mPoliceCrashTimer = 1.0f;
+    }
+}
+
+void PlayerCar::UpdatePoliceParts(float dt) {
+    if (!mIsPoliceCar || !mChassis || !mWorld) return;
+    if (mPoliceCrashTimer > 0.0f) {
+        mPoliceCrashTimer -= dt;
+        if (mPoliceCrashTimer < 0.0f) mPoliceCrashTimer = 0.0f;
+    }
+
+    float invDt = (dt > 1e-4f) ? (1.0f / dt) : 60.0f;
+    for (int i = 0; i < 5; ++i) {
+        PolicePart& p = mPoliceParts[i];
+        if (!p.body) continue;
+
+        if (!p.detached && !p.pendingDetach && p.joint) {
+            bool touchingTerrain = false;
+            for (b2ContactEdge* ce = p.body->GetContactList(); ce; ce = ce->next) {
+                if (ce->contact && ce->contact->IsTouching()) {
+                    b2Fixture* fA = ce->contact->GetFixtureA();
+                    b2Fixture* fB = ce->contact->GetFixtureB();
+                    if (!fA->IsSensor() && !fB->IsSensor()) {
+                        b2Fixture* other = (fA->GetBody() == p.body) ? fB : fA;
+                        if ((other->GetFilterData().categoryBits & (CAT_TERRAIN | CAT_OBSTACLE)) != 0) {
+                            touchingTerrain = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (touchingTerrain && p.joint->GetReactionForce(invDt).Length() * dt > 0.5f) {
+                p.pendingDetach = true;
+            }
+        }
+    }
+
+    if (mPoliceParts[1].pendingDetach || mPoliceParts[1].detached) {
+        mPoliceParts[2].pendingDetach = true;
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        PolicePart& p = mPoliceParts[i];
+        if (!p.body) continue;
+        if (p.pendingDetach && !p.detached) {
+            if (p.isHood && p.joint) {
+                b2RevoluteJoint* rj = (b2RevoluteJoint*)p.joint;
+                if (rj->GetReactionForce(invDt).Length() < 0.1f) {
+                    rj->SetLimits(0.03f, 1.0f);
+                }
+                if (p.body->GetPosition().y - mChassis->GetPosition().y > 1.1f) {
+                    DetachPolicePart(i);
+                }
+            } else {
+                DetachPolicePart(i);
+            }
+        } else if (p.detached && p.fadeTimer > 0.0f) {
+            p.fadeTimer -= dt;
+            if (p.fadeTimer < 0.0f) p.fadeTimer = 0.0f;
+        }
+    }
+}
+
 void PlayerCar::DetachBreakableParts() {
     if (!mChassis) return;
+    if (mIsPoliceCar) {
+        for (int i = 0; i < 5; ++i) {
+            DetachPolicePart(i);
+        }
+        return;
+    }
     for (int i = 0; i < mPartCount; ++i) {
         if (mParts[i].breakable && !mParts[i].detached) {
             DetachPart(i, b2Vec2((i % 2 == 0) ? 0.4f : -0.4f, 1.0f), 1.8f);
@@ -584,7 +806,8 @@ void PlayerCar::DetachBreakableParts() {
 }
 
 void PlayerCar::OnImpact(float normalImpulse, const b2Vec2& worldPoint) {
-    if (normalImpulse < 5.5f) return;
+    float minImp = mIsPoliceCar ? 0.5f : 5.5f;
+    if (normalImpulse <= minImp) return;
     if (!mHasPendingImpact || normalImpulse > mPendingImpactImpulse) {
         mHasPendingImpact = true;
         mPendingImpactImpulse = normalImpulse;
@@ -598,6 +821,25 @@ void PlayerCar::ProcessPendingImpact() {
     b2Vec2 pt = mPendingImpactPoint;
     mHasPendingImpact = false;
     mPendingImpactImpulse = 0.0f;
+
+    if (mIsPoliceCar) {
+        if (imp > 0.5f) {
+            int bestIdx = -1;
+            float bestDistSq = 1e9f;
+            for (int i = 0; i < 5; ++i) {
+                if (mPoliceParts[i].detached || mPoliceParts[i].pendingDetach || !mPoliceParts[i].body) continue;
+                float d2 = b2DistanceSquared(mPoliceParts[i].body->GetPosition(), pt);
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx >= 0 && bestDistSq < 12.0f) {
+                mPoliceParts[bestIdx].pendingDetach = true;
+            }
+        }
+        return;
+    }
 
     b2Vec2 cPos = mChassis->GetPosition();
     float cAng = mChassis->GetAngle();
@@ -678,10 +920,32 @@ void PlayerCar::CapturePreviousTransforms() {
         mPrevExhaustPos = mTractorExhaustBody->GetPosition();
         mPrevExhaustAngle = mTractorExhaustBody->GetAngle();
     }
+    if (mIsPoliceCar) {
+        for (int i = 0; i < 5; ++i) {
+            if (mPoliceParts[i].body) {
+                mPoliceParts[i].prevPos = mPoliceParts[i].body->GetPosition();
+                mPoliceParts[i].prevAngle = mPoliceParts[i].body->GetAngle();
+            }
+        }
+    }
 }
 
 PlayerCar::~PlayerCar() {
     mDriver.Destroy();
+    if (mIsPoliceCar && mWorld) {
+        for (int i = 0; i < 5; ++i) {
+            if (mPoliceParts[i].joint) {
+                mWorld->DestroyJoint(mPoliceParts[i].joint);
+                mPoliceParts[i].joint = NULL;
+            }
+        }
+        for (int i = 0; i < 5; ++i) {
+            if (mPoliceParts[i].body) {
+                mWorld->DestroyBody(mPoliceParts[i].body);
+                mPoliceParts[i].body = NULL;
+            }
+        }
+    }
     if (mTractorExhaustJoint && mWorld) {
         mWorld->DestroyJoint(mTractorExhaustJoint);
         mTractorExhaustJoint = NULL;
@@ -746,6 +1010,9 @@ float PlayerCar::GetSpeedKmH() const {
 void PlayerCar::Kill() {
     if (!mIsDead) {
         mIsDead = true;
+        if (mIsPoliceCar) {
+            mSirenActive = false;
+        }
         DetachBreakableParts();
         b2Vec2 cVel = mChassis ? mChassis->GetLinearVelocity() : b2Vec2(0.0f, 0.0f);
         mDriver.Kill(cVel);
@@ -875,6 +1142,9 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
     } else if (strcmp(cid, "screwfinger") == 0) {
         if (lvl > 20) lvl = 20;
         mult = 1.54f - (float)lvl * (0.9f / 21.0f);
+    } else if (mIsPoliceCar) {
+        if (lvl > 20) lvl = 20;
+        mult = 1.5f - (float)lvl * (1.1f / 26.0f);
     }
     if (mult < 0.25f) mult = 0.25f;
     return mult;
@@ -882,6 +1152,18 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
 
 void PlayerCar::Update(float dt) {
     ProcessPendingImpact();
+    UpdatePoliceParts(dt);
+
+    if (mIsPoliceCar && mSirenActive && !mIsDead && IsEmergencyLampIntact()) {
+        mPoliceLightPhase += (mPoliceLightDirPos ? 11.6f : -11.6f) * dt;
+        if (mPoliceLightPhase > 1.0f) {
+            mPoliceLightDirPos = false;
+        } else if (mPoliceLightPhase < -1.0f) {
+            mPoliceLightDirPos = true;
+        }
+    } else if (!mSirenActive || mIsDead) {
+        mPoliceLightPhase = 0.0f;
+    }
 
     // Update detached breakable sprites (Box2D debris pool slots or ballistic fallback)
     float detachGravY = mWorld ? mWorld->GetGravity().y : -10.0f;
@@ -960,20 +1242,33 @@ void PlayerCar::Update(float dt) {
     }
 
     // 1. Original mTurbo ramp (libgame.so [esi+0xf4])
-    int capTurboLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
-    float maxTurbo = 0.5f * powf(1.12f, (float)capTurboLvl);
-    int capRateLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
-    float baseTurboRate = 1.0f;
-    if (mConfig) {
-        if (strcmp(mConfig->id, "motocross") == 0 || strcmp(mConfig->id, "quadbike") == 0) baseTurboRate = 2.0f;
-        else if (strcmp(mConfig->id, "monster_truck") == 0 || strcmp(mConfig->id, "race_car") == 0) baseTurboRate = 2.5f;
-        else if (strcmp(mConfig->id, "tractor") == 0 || strcmp(mConfig->id, "hippievan") == 0 || strcmp(mConfig->id, "touristbus") == 0) baseTurboRate = 0.3f;
-    }
-    float turboRate = baseTurboRate * powf(1.10f, (float)capRateLvl);
-    if (mThrottleActive && !mOutOfFuel) {
-        mTurbo = clampf(mTurbo + (0.75f * mTurbo + 0.35f) * turboRate * dt, 0.0f, maxTurbo);
+    if (mIsPoliceCar) {
+        int engLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        float maxPolTurbo = 0.5f * powf(1.15f, (float)engLvl);
+        int rateLvl = (engLvl > 1) ? (engLvl - 1) : 0;
+        float polTurboRate = 0.3f * powf(1.10f, (float)rateLvl);
+        if (mThrottleActive && !mOutOfFuel) {
+            mPoliceTurbo = clampf(mPoliceTurbo + (0.75f * mPoliceTurbo + 0.35f) * polTurboRate / 60.0f, 0.0f, maxPolTurbo);
+        } else {
+            mPoliceTurbo = clampf(mPoliceTurbo - (0.05f + 1.45f * mPoliceTurbo) * dt, 0.0f, maxPolTurbo);
+        }
+        mTurbo = mPoliceTurbo;
     } else {
-        mTurbo = clampf(mTurbo - (4.0f * mTurbo * dt + dt), 0.0f, maxTurbo);
+        int capTurboLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        float maxTurbo = 0.5f * powf(1.12f, (float)capTurboLvl);
+        int capRateLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        float baseTurboRate = 1.0f;
+        if (mConfig) {
+            if (strcmp(mConfig->id, "motocross") == 0 || strcmp(mConfig->id, "quadbike") == 0) baseTurboRate = 2.0f;
+            else if (strcmp(mConfig->id, "monster_truck") == 0 || strcmp(mConfig->id, "race_car") == 0) baseTurboRate = 2.5f;
+            else if (strcmp(mConfig->id, "tractor") == 0 || strcmp(mConfig->id, "hippievan") == 0 || strcmp(mConfig->id, "touristbus") == 0) baseTurboRate = 0.3f;
+        }
+        float turboRate = baseTurboRate * powf(1.10f, (float)capRateLvl);
+        if (mThrottleActive && !mOutOfFuel) {
+            mTurbo = clampf(mTurbo + (0.75f * mTurbo + 0.35f) * turboRate * dt, 0.0f, maxTurbo);
+        } else {
+            mTurbo = clampf(mTurbo - (4.0f * mTurbo * dt + dt), 0.0f, maxTurbo);
+        }
     }
 
     // 2. Air time and contacts check (hoverGrounded excludes flat hovercraft glide from free AIR TIME coins - BUG-046)
@@ -1085,7 +1380,69 @@ void PlayerCar::Update(float dt) {
     bool isMotocrossVeh = (mConfig && strcmp(mConfig->id, "motocross") == 0);
     bool isQuadVeh = (mConfig && strcmp(mConfig->id, "quadbike") == 0);
     bool isBikeQuad = isMotocrossVeh || isQuadVeh;
-    if (mThrottleActive && !mOutOfFuel) {
+    if (mIsPoliceCar) {
+        int engLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        maxSpeed = 21.0f * powf(1.05f, (float)engLvl);
+        engineTorque = 20.0f;
+        if (mThrottleActive && !mOutOfFuel) {
+            float wRear = fabsf(mRearWheel->GetAngularVelocity());
+            float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+            float rearRatio = clampf(maxSpeed - wRear, 0.0f, 1.0f);
+            float frontRatio = clampf(maxSpeed - wFront, 0.0f, 1.0f);
+            float airMult = (mAirFrames > 0) ? 0.25f : 1.0f;
+            float rearTrq = engineTorque * 0.5f * rearRatio * (0.25f + 2.0f * mPoliceTurbo) * airMult;
+            float frontTrq = engineTorque * 0.5f * frontRatio * (0.50f + 2.0f * mPoliceTurbo) * airMult;
+            mRearJoint->SetMotorSpeed(-maxSpeed);
+            mRearJoint->SetMaxMotorTorque(rearTrq);
+            mRearJoint->EnableMotor(true);
+            if (mFrontJoint) {
+                mFrontJoint->SetMotorSpeed(-maxSpeed);
+                mFrontJoint->SetMaxMotorTorque(frontTrq);
+                mFrontJoint->EnableMotor(true);
+            }
+            if (mAirFrames > 5 && mChassis) {
+                float airScale = clampf(1.0f - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
+                mChassis->ApplyTorque(100.0f * airScale, true);
+            }
+        } else if (mBrakeActive && !mOutOfFuel) {
+            float vx = mChassis->GetLinearVelocity().x;
+            if (vx > 2.5f) {
+                float brkTrq = (mAirFrames <= 5) ? 20.0f : 1.0f;
+                mRearJoint->SetMotorSpeed(0.0f);
+                mRearJoint->SetMaxMotorTorque(brkTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(0.0f);
+                    mFrontJoint->SetMaxMotorTorque(brkTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            } else {
+                float wRear = fabsf(mRearWheel->GetAngularVelocity());
+                float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+                float rearRatio = clampf(maxSpeed - wRear, 0.0f, 1.0f);
+                float frontRatio = powf(clampf(maxSpeed - wFront, 0.0f, 1.0f), 4.05f);
+                float rearTrq = engineTorque * 0.5f * rearRatio * (0.3f + 0.7f * mPoliceTurbo);
+                float frontTrq = engineTorque * 0.5f * frontRatio * (0.5f + 0.5f * mPoliceTurbo);
+                mRearJoint->SetMotorSpeed(maxSpeed);
+                mRearJoint->SetMaxMotorTorque(rearTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(maxSpeed);
+                    mFrontJoint->SetMaxMotorTorque(frontTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            }
+            if (mAirFrames > 0 && mChassis) {
+                float airScale = clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
+                mChassis->ApplyTorque(100.0f * airScale, true);
+            }
+        } else {
+            mRearJoint->EnableMotor(false);
+            if (mFrontJoint) {
+                mFrontJoint->EnableMotor(false);
+            }
+        }
+    } else if (mThrottleActive && !mOutOfFuel) {
         if (isBikeQuad) {
             float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
             float rearRatio = clampf(maxSpeed - rearOmega, 0.0f, 1.0f);
@@ -1439,6 +1796,9 @@ float PlayerCar::GetAirPitchTorque() const {
 }
 
 bool PlayerCar::IsEmergencyLampIntact() const {
+    if (mIsPoliceCar) {
+        return !mPoliceParts[2].detached;
+    }
     for (int i = 0; i < mPartCount; ++i) {
         if (mParts[i].isLamp && mParts[i].detached) {
             return false;
@@ -1676,13 +2036,37 @@ void PlayerCar::Render(float alpha) {
 #ifdef HCR_HEADLESS_SNAPSHOT
     if (!mHideFrontAttachments)
 #endif
-    for (int i = 0; i < mPartCount; ++i) {
-        CarAttachment& p = mParts[i];
-        Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
-        if (drawTex->GetWidth() <= 0) continue;
-        if (!p.detached && p.layer == LAYER_FRONT_CHASSIS) {
-            b2Vec2 partWorld = chassisPos + b2Mul(chassisRot, b2Vec2(p.localX, p.localY));
-            Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
+    {
+        if (mIsPoliceCar) {
+            for (int i = 0; i < 5; ++i) {
+                PolicePart& p = mPoliceParts[i];
+                if (!p.detached && p.body && p.tex.GetWidth() > 0) {
+                    b2Vec2 pPos = (1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition();
+                    float pAng = LerpAngle(p.prevAngle, p.body->GetAngle(), alpha);
+                    Renderer2D::DrawSprite(&p.tex, pPos.x, pPos.y, p.width, p.height, pAng);
+                }
+            }
+            if (mSirenActive && !mIsDead && IsEmergencyLampIntact() && mTexPoliceLight.GetWidth() > 0) {
+                float glowSize = 1.96923f * fabsf(1.2f * mPoliceLightPhase);
+                if (glowSize > 0.005f) {
+                    const float kPi = 3.14159265f;
+                    bool redRight = (mPoliceLightPhase > 0.0f);
+                    b2Vec2 lampAnchor = chassisPos + b2Mul(chassisRot, b2Vec2(-0.09231f, 1.63077f));
+                    b2Vec2 centerOff = b2Mul(chassisRot, b2Vec2(redRight ? (0.5f * glowSize) : (-0.5f * glowSize), 0.0f));
+                    b2Vec2 drawPos = lampAnchor + centerOff;
+                    Renderer2D::DrawSprite(&mTexPoliceLight, drawPos.x, drawPos.y, glowSize, glowSize,
+                                           redRight ? (chassisAngle + kPi) : chassisAngle, 0xC8FFFFFF);
+                }
+            }
+        }
+        for (int i = 0; i < mPartCount; ++i) {
+            CarAttachment& p = mParts[i];
+            Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
+            if (drawTex->GetWidth() <= 0) continue;
+            if (!p.detached && p.layer == LAYER_FRONT_CHASSIS) {
+                b2Vec2 partWorld = chassisPos + b2Mul(chassisRot, b2Vec2(p.localX, p.localY));
+                Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
+            }
         }
     }
 
@@ -1784,6 +2168,19 @@ void PlayerCar::Render(float alpha) {
     }
     mDriver.Render(alpha, chassisPos, chassisAngle, true, false);
     mDriver.Render(alpha, chassisPos, chassisAngle, false, true, true);
+    if (mIsPoliceCar) {
+        for (int i = 0; i < 5; ++i) {
+            PolicePart& p = mPoliceParts[i];
+            if (p.detached && p.fadeTimer > 0.0f && p.body && p.tex.GetWidth() > 0) {
+                b2Vec2 pPos = (1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition();
+                float pAng = LerpAngle(p.prevAngle, p.body->GetAngle(), alpha);
+                float fade = (p.fadeTimer < 2.0f) ? clampf(p.fadeTimer * 0.5f, 0.0f, 1.0f) : 1.0f;
+                unsigned int a = (unsigned int)(fade * 255.0f);
+                unsigned int col = (a << 24) | 0x00FFFFFFu;
+                Renderer2D::DrawSprite(&p.tex, pPos.x, pPos.y, p.width, p.height, pAng, col);
+            }
+        }
+    }
     for (int i = 0; i < mPartCount; ++i) {
         CarAttachment& p = mParts[i];
         Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;

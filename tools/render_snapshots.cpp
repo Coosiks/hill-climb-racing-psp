@@ -800,14 +800,13 @@ static bool RenderUiGarageSnapshots() {
     g.vehiclePrevUnlocked = false; // screwfinger locked
     g.vehicleNextUnlocked = true;  // motocross unlocked
     g.vehicleUnlockCost = veh ? veh->unlock_cost : 0;
-    g.vehicleCount = (Config::VehicleCount > 16) ? 16 : (Config::VehicleCount > 0 ? Config::VehicleCount : 10);
+    g.vehicleCount = (Config::VehicleCount > 16) ? 16 : (Config::VehicleCount > 0 ? Config::VehicleCount : 11);
     g.currentVehicle = 0;
     g.vehicleUnlockedList[0] = true; // jeep
     g.vehicleUnlockedList[1] = true; // motocross
 
     g.selectedUpgradeSlot = 0;
     g.maxUpgradeLevel = veh ? veh->max_upgrade_level : 20;
-    int baseCost = veh ? veh->base_upgrade_cost : 1000;
     g.upgradeNames[0] = "ENGINE";
     g.upgradeNames[1] = "SUSPENSION";
     g.upgradeNames[2] = "TIRES";
@@ -815,7 +814,8 @@ static bool RenderUiGarageSnapshots() {
     const int lvls[4] = { 4, 3, 5, 2 };
     for (int i = 0; i < 4; ++i) {
         g.upgradeLevels[i] = lvls[i];
-        g.upgradeCosts[i] = GetUpgradeCost(lvls[i], baseCost);
+        g.maxUpgradeLevels[i] = Config::GetVehicleMaxUpgradeLevel(veh, i);
+        g.upgradeCosts[i] = GetUpgradeCost(lvls[i], Config::GetVehicleBaseUpgradeCost(veh, i));
     }
 
     Renderer2D::Init();
@@ -1084,13 +1084,14 @@ int main(int argc, char** argv) {
     if (modeVehicles) {
         float vz = (zoom > 0.0f) ? zoom : 1.6f;
         const int sheetW = 960;
-        const int sheetH = 1360;
+        const int vehCount = Config::VehicleCount;
+        const int sheetH = ((vehCount + 1) / 2) * 272;
         uint8_t* sheetClean = (uint8_t*)calloc(1, (size_t)sheetW * sheetH * 4);
         uint8_t* sheetDebug = (uint8_t*)calloc(1, (size_t)sheetW * sheetH * 4);
 
         printf("Vehicle        | Chassis (x, y)   | Angle       | Wheels                          | Driver Head       | Bodies | Output\n");
         printf("----------------------------------------------------------------------------------------------------------------------------------------\n");
-        for (int i = 0; i < Config::VehicleCount && i < 10; ++i) {
+        for (int i = 0; i < vehCount; ++i) {
             RenderVehicleSnapshot(Config::Vehicles[i], frames, vz, throttle, lvl, sheetClean, sheetDebug, i);
         }
         WritePNG_RGBA("snapshots/all_10_vehicles.png", sheetClean, sheetW, sheetH);

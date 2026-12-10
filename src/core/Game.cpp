@@ -105,7 +105,7 @@ Game::Game()
       mMilestoneTimer(0.0f), mMilestoneCoins(0),
       mOutOfFuelStopTimer(0.0f), mOutOfFuelFallbackTimer(0.0f), mGameOverTimer(0.0f),
       mThrusterSfxTimer(0.0f), mSplashSfxTimer(0.0f), mCrashSfxTimer(0.0f),
-      mSirenTimer(0.0f), mLowFuelBeepTimer(0.0f), mWasOverheated(false),
+      mSirenTimer(0.0f), mSirenDebounceTimer(0.0f), mLowFuelBeepTimer(0.0f), mWasOverheated(false),
       mHudRpmSmooth(0.0f), mHudBoostSmooth(0.0f), mHudTime(0.0f),
       mCameraX(0.0f), mCameraY(0.0f), mCameraZoom(1.0f),
       mLastTime(0.0), mAccumulator(0.0f), mRenderAlpha(1.0f),
@@ -477,6 +477,7 @@ void Game::StartRace() {
     mSplashSfxTimer = 0.0f;
     mCrashSfxTimer = 0.0f;
     mSirenTimer = 0.0f;
+    mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
     mWasOverheated = false;
     mHudRpmSmooth = 0.0f;
@@ -533,6 +534,7 @@ void Game::EndRace() {
     mSplashSfxTimer = 0.0f;
     mCrashSfxTimer = 0.0f;
     mSirenTimer = 0.0f;
+    mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
     mWasOverheated = false;
     ParticleSystem::Reset();
@@ -573,6 +575,14 @@ void Game::OnCoinCollected(int value) {
     mRaceCollectedCoins += earned;
     mSessionCoins += earned;
     AudioEngine::PlaySFX(SFX_COIN);
+    if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+        if (mSirenDebounceTimer <= 0.0f) {
+            mSirenTimer = 2.85f;
+            mSirenDebounceTimer = 0.5f;
+            mCar->SetSirenActive(true);
+            AudioEngine::PlaySFX(SFX_SIREN);
+        }
+    }
 }
 
 void Game::OnFuelCollected() {
@@ -583,7 +593,16 @@ void Game::OnFuelCollected() {
         mCar->AddFuel(maxF);
     }
     mLowFuelBeepTimer = 0.0f;
-    AudioEngine::PlaySFX(SFX_REFUEL);
+    if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+        if (mSirenDebounceTimer <= 0.0f) {
+            mSirenTimer = 2.85f;
+            mSirenDebounceTimer = 0.5f;
+            mCar->SetSirenActive(true);
+            AudioEngine::PlaySFX(SFX_SIREN);
+        }
+    } else {
+        AudioEngine::PlaySFX(SFX_REFUEL);
+    }
 }
 
 void Game::OnChassisImpact(float normalImpulse, const b2Vec2& worldPoint) {
@@ -844,8 +863,8 @@ void Game::UpdateGarage() {
                 AudioEngine::PlaySFX(SFX_CLICK);
             } else {
                 int curLevel = PlayerInfo::GetVehicleUpgrade(vHash, slotToUpgrade);
-                int maxLevel = Config::Vehicles[mCurrentVehicle].max_upgrade_level;
-                int cost = GetUpgradeCost(curLevel, Config::Vehicles[mCurrentVehicle].base_upgrade_cost);
+                int maxLevel = Config::GetVehicleMaxUpgradeLevel(&Config::Vehicles[mCurrentVehicle], slotToUpgrade);
+                int cost = GetUpgradeCost(curLevel, Config::GetVehicleBaseUpgradeCost(&Config::Vehicles[mCurrentVehicle], slotToUpgrade));
                 if (PlayerInfo::GetCoins() >= cost && curLevel < maxLevel) {
                     PlayerInfo::AddCoins(-cost);
                     PlayerInfo::SetVehicleUpgrade(vHash, slotToUpgrade, curLevel + 1);
@@ -911,7 +930,6 @@ void Game::RenderGarage() {
     g.selectedUpgradeSlot = mSelectedUpgradeSlot;
     const VehicleConfig* vConfig = Config::GetVehicle(curV);
     g.maxUpgradeLevel = vConfig ? vConfig->max_upgrade_level : 20;
-    int baseCost = vConfig ? vConfig->base_upgrade_cost : 1000;
 
     const char* fourthName = "4WD";
     Texture* fourthTex = &mTexUpgAWD;
@@ -933,7 +951,9 @@ void Game::RenderGarage() {
     g.upgradeNames[3] = fourthName;
     for (int i = 0; i < 4; ++i) {
         g.upgradeLevels[i] = PlayerInfo::GetVehicleUpgrade(vHash, i);
-        g.upgradeCosts[i] = GetUpgradeCost(g.upgradeLevels[i], baseCost);
+        g.maxUpgradeLevels[i] = Config::GetVehicleMaxUpgradeLevel(vConfig, i);
+        int slotBaseCost = Config::GetVehicleBaseUpgradeCost(vConfig, i);
+        g.upgradeCosts[i] = GetUpgradeCost(g.upgradeLevels[i], slotBaseCost);
     }
 
     GarageTextures tex = {};
@@ -1124,7 +1144,17 @@ void Game::UpdatePhysicsStep(float dt) {
     if (mThrusterSfxTimer > 0.0f) mThrusterSfxTimer -= dt;
     if (mSplashSfxTimer > 0.0f) mSplashSfxTimer -= dt;
     if (mCrashSfxTimer > 0.0f) mCrashSfxTimer -= dt;
-    if (mSirenTimer > 0.0f) mSirenTimer -= dt;
+    if (mSirenTimer > 0.0f) {
+        mSirenTimer -= dt;
+        if (mSirenTimer < 0.0f) mSirenTimer = 0.0f;
+    }
+    if (mSirenDebounceTimer > 0.0f) {
+        mSirenDebounceTimer -= dt;
+        if (mSirenDebounceTimer < 0.0f) mSirenDebounceTimer = 0.0f;
+    }
+    if (mCar) {
+        mCar->SetSirenActive(mSirenTimer > 0.0f);
+    }
     if (mLowFuelBeepTimer > 0.0f) mLowFuelBeepTimer -= dt;
     if (mCar && !mCar->IsDriverDead()) {
         float maxF = (mCar->GetMaxFuel() > 0.0f) ? mCar->GetMaxFuel() : Config::Physics.max_fuel;
@@ -1233,13 +1263,17 @@ void Game::UpdatePlaying(float frameTime) {
 
         float targetBoost = 0.0f;
         if (carActive) {
-            float speedNorm = mCar->GetSpeedKmH() / 70.0f;
-            if (speedNorm < 0.0f) speedNorm = 0.0f;
-            if (speedNorm > 1.0f) speedNorm = 1.0f;
-            if (mCar->IsThrottleActive() || mCar->IsThrusterActive()) {
-                targetBoost = 0.30f + 0.70f * speedNorm;
+            if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+                targetBoost = mCar->GetBoostGauge();
             } else {
-                targetBoost = 0.25f * speedNorm;
+                float speedNorm = mCar->GetSpeedKmH() / 70.0f;
+                if (speedNorm < 0.0f) speedNorm = 0.0f;
+                if (speedNorm > 1.0f) speedNorm = 1.0f;
+                if (mCar->IsThrottleActive() || mCar->IsThrusterActive()) {
+                    targetBoost = 0.30f + 0.70f * speedNorm;
+                } else {
+                    targetBoost = 0.25f * speedNorm;
+                }
             }
         }
         float hudAlpha = 1.0f - powf(0.82f, frameTime * 60.0f);

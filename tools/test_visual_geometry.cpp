@@ -37,10 +37,10 @@ static void GetPngOpaqueMetrics(const char* path, float* outBottomFrac, float* o
 
 int main() {
     printf("=================================================================\n");
-    printf("   HCR Audit Test: Visual Geometry & Proportions (All 10 Veh)    \n");
+    printf("   HCR Audit Test: Visual Geometry & Proportions (All 11 Veh)    \n");
     printf("=================================================================\n\n");
 
-    if (!Config::LoadAll("") || Config::VehicleCount != 10) {
+    if (!Config::LoadAll("") || Config::VehicleCount != 11) {
         fprintf(stderr, "FAIL: Config::LoadAll failed (VehicleCount=%d)\n", Config::VehicleCount);
         return 1;
     }
@@ -60,7 +60,11 @@ int main() {
         GetPngOpaqueMetrics(vc.body_texture, &opaqueBotFrac, &opaqueAsp);
 
         for (int pass = 0; pass < 2; ++pass) {
-            int lvl = (pass == 0) ? 0 : 20;
+            int lvl = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 0);
+            int l0 = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 0);
+            int l1 = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 1);
+            int l2 = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 2);
+            int l3 = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 3);
             b2World world(b2Vec2(0.0f, -10.0f));
 
             b2BodyDef gbd;
@@ -79,7 +83,7 @@ int main() {
             float minWheelOffY = fminf(vc.rear_wheel_offset[1], vc.front_wheel_offset[1]);
             float startY = -(minWheelOffY - fmaxf(rearR, frontR)) + 0.15f;
 
-            PlayerCar car(&world, b2Vec2(0.0f, startY), lvl, lvl, lvl, lvl, &vc);
+            PlayerCar car(&world, b2Vec2(0.0f, startY), l0, l1, l2, l3, &vc);
             for (int step = 0; step < 90; ++step) {
                 car.Idle();
                 car.Update(FIXED_TIMESTEP);

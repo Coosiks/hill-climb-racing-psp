@@ -192,6 +192,8 @@ int main() {
     int prevUncovered = uncoveredKeys;
     const char* vehicleKeys[] = {
         "name", "unlock_cost", "base_upgrade_cost", "max_upgrade_level", "upgrade_mult_fuel",
+        "max_level_engine", "max_level_suspension", "max_level_tires", "max_level_4th",
+        "base_cost_engine", "base_cost_suspension", "base_cost_tires", "base_cost_4th",
         "chassis_density", "chassis_friction", "chassis_restitution", "chassis_vertex_count",
         "v0", "v1", "v2", "v3", "v4", "v5",
         "wheel_radius", "wheel_density", "wheel_base_friction", "wheel_restitution",
@@ -217,6 +219,14 @@ int main() {
         else if (strcmp(vehicleKeys[i], "unlock_cost") == 0) fprintf(tf, "unlock_cost = 5000\n");
         else if (strcmp(vehicleKeys[i], "base_upgrade_cost") == 0) fprintf(tf, "base_upgrade_cost = 2500\n");
         else if (strcmp(vehicleKeys[i], "max_upgrade_level") == 0) fprintf(tf, "max_upgrade_level = 25\n");
+        else if (strcmp(vehicleKeys[i], "max_level_engine") == 0) fprintf(tf, "max_level_engine = 15\n");
+        else if (strcmp(vehicleKeys[i], "max_level_suspension") == 0) fprintf(tf, "max_level_suspension = 16\n");
+        else if (strcmp(vehicleKeys[i], "max_level_tires") == 0) fprintf(tf, "max_level_tires = 25\n");
+        else if (strcmp(vehicleKeys[i], "max_level_4th") == 0) fprintf(tf, "max_level_4th = 18\n");
+        else if (strcmp(vehicleKeys[i], "base_cost_engine") == 0) fprintf(tf, "base_cost_engine = 1400\n");
+        else if (strcmp(vehicleKeys[i], "base_cost_suspension") == 0) fprintf(tf, "base_cost_suspension = 1250\n");
+        else if (strcmp(vehicleKeys[i], "base_cost_tires") == 0) fprintf(tf, "base_cost_tires = 1100\n");
+        else if (strcmp(vehicleKeys[i], "base_cost_4th") == 0) fprintf(tf, "base_cost_4th = 1300\n");
         else if (strcmp(vehicleKeys[i], "upgrade_mult_fuel") == 0) fprintf(tf, "upgrade_mult_fuel = 1.07\n");
         else if (strcmp(vehicleKeys[i], "chassis_density") == 0) fprintf(tf, "chassis_density = 2.45\n");
         else if (strcmp(vehicleKeys[i], "chassis_friction") == 0) fprintf(tf, "chassis_friction = 0.38\n");
@@ -281,6 +291,14 @@ int main() {
         else if (strcmp(vehicleKeys[i], "unlock_cost") == 0) ok = (Config::VehicleJeep.unlock_cost == 5000);
         else if (strcmp(vehicleKeys[i], "base_upgrade_cost") == 0) ok = (Config::VehicleJeep.base_upgrade_cost == 2500);
         else if (strcmp(vehicleKeys[i], "max_upgrade_level") == 0) ok = (Config::VehicleJeep.max_upgrade_level == 25);
+        else if (strcmp(vehicleKeys[i], "max_level_engine") == 0) ok = (Config::VehicleJeep.max_level_engine == 15);
+        else if (strcmp(vehicleKeys[i], "max_level_suspension") == 0) ok = (Config::VehicleJeep.max_level_suspension == 16);
+        else if (strcmp(vehicleKeys[i], "max_level_tires") == 0) ok = (Config::VehicleJeep.max_level_tires == 25);
+        else if (strcmp(vehicleKeys[i], "max_level_4th") == 0) ok = (Config::VehicleJeep.max_level_4th == 18);
+        else if (strcmp(vehicleKeys[i], "base_cost_engine") == 0) ok = (Config::VehicleJeep.base_cost_engine == 1400);
+        else if (strcmp(vehicleKeys[i], "base_cost_suspension") == 0) ok = (Config::VehicleJeep.base_cost_suspension == 1250);
+        else if (strcmp(vehicleKeys[i], "base_cost_tires") == 0) ok = (Config::VehicleJeep.base_cost_tires == 1100);
+        else if (strcmp(vehicleKeys[i], "base_cost_4th") == 0) ok = (Config::VehicleJeep.base_cost_4th == 1300);
         else if (strcmp(vehicleKeys[i], "upgrade_mult_fuel") == 0) ok = feq(Config::VehicleJeep.upg_mult_fuel, 1.07f);
         else if (strcmp(vehicleKeys[i], "chassis_density") == 0) ok = feq(Config::VehicleJeep.chassis_density, 2.45f);
         else if (strcmp(vehicleKeys[i], "chassis_friction") == 0) ok = feq(Config::VehicleJeep.chassis_friction, 0.38f);
@@ -423,7 +441,7 @@ int main() {
 
     printf("\nTotal config keys tested: %d | Uncovered keys: %d\n", totalKeysCovered, uncoveredKeys);
     TEST_CHECK(uncoveredKeys == 0, "All keys must be covered");
-    TEST_CHECK(totalKeysCovered == 103, "All 103 config keys must be covered (23 physics + 58 vehicles + 22 stages)");
+    TEST_CHECK(totalKeysCovered == 111, "All 111 config keys must be covered (23 physics + 66 vehicles + 22 stages)");
 
     // ----------------------------------------------------
     // Sub-test 3: Dynamic Behavior Change Without Recompile

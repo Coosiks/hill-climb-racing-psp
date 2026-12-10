@@ -131,7 +131,7 @@ int main() {
     const int base = RunDrop(Config::VehicleJeep, 0, "suspension_droptest.csv");
     Config::LoadAll();
     const VehicleConfig* jeep = Config::FindVehicleById("jeep");
-    if (!jeep || Config::VehicleCount != 10) return 1;
+    if (!jeep || Config::VehicleCount != 11) return 1;
     const int cfgDrop = RunDrop(*jeep, 0, "suspension_droptest_cfg.csv");
     if (base != 0 || cfgDrop != 0) return 1;
 
