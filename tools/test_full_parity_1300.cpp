@@ -161,40 +161,40 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    // 2. Vehicles verification (11 vehicles)
+    // 2. Vehicles verification (12 vehicles)
     bool loadedVehicles = Config::LoadVehicles("config/vehicles.cfg");
     if (!loadedVehicles) loadedVehicles = Config::LoadVehicles("data/vehicles.cfg");
     TEST_CHECK(loadedVehicles, "Failed to load vehicles.cfg");
-    TEST_CHECK(Config::VehicleCount == 11, "Config::VehicleCount must be strictly 11");
+    TEST_CHECK(Config::VehicleCount == 12, "Config::VehicleCount must be strictly 12");
 
-    const char* expectedVehIds[11] = {
+    const char* expectedVehIds[12] = {
         "jeep", "motocross", "monster_truck", "race_car",
         "tractor", "hippievan", "quadbike", "touristbus",
-        "onewheeler", "screwfinger", "policecar"
+        "onewheeler", "screwfinger", "policecar", "ambulance"
     };
 
-    int expectedVehCosts[11] = {
+    int expectedVehCosts[12] = {
         0, 75000, 100000, 250000,
         100000, 120000, 175000, 200000,
-        150000, 300000, 350000
+        150000, 300000, 350000, 400000
     };
 
-    const uint32_t expectedVehHashes[11] = {
+    const uint32_t expectedVehHashes[12] = {
         0x64809865u, 0xC7D0636Cu, 0x73E941F5u, 0x135E4961u,
         0x592F7EF8u, 0x62C00991u, 0xFDEB8743u, 0x0A87F33Du,
-        0xA0F5B831u, 0xB61B2D9Eu, 0x15BBA1FBu
+        0xA0F5B831u, 0xB61B2D9Eu, 0x15BBA1FBu, 0x8FF9071Du
     };
 
-    int expectedFourthSlots[11] = {
+    int expectedFourthSlots[12] = {
         0, 2, 0, 3, // jeep (4WD), motocross (AIR), monster (4WD), race_car (DOWNFORCE)
         4, 5, 0, 0, // tractor (STABILITY), hippievan (BOOST), quadbike (4WD), touristbus (4WD)
-        4, 0, 1     // onewheeler (STABILITY), screwfinger (4WD), policecar (FUEL)
+        4, 0, 1, 1  // onewheeler (STABILITY), screwfinger (4WD), policecar (FUEL), ambulance (FUEL)
     };
 
-    uint32_t vehHashes[11];
+    uint32_t vehHashes[12];
     b2World massWorld(b2Vec2(0.0f, -9.8f));
 
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 12; ++i) {
         const VehicleConfig& vc = Config::Vehicles[i];
         TEST_CHECK(strcmp(vc.id, expectedVehIds[i]) == 0, "Vehicle ID matches expected");
         TEST_CHECK(vc.unlock_cost == expectedVehCosts[i], "Vehicle unlock cost matches 1.30.0 provenance");
@@ -215,13 +215,13 @@ int main(int argc, char** argv) {
         }
     }
 
-    for (int i = 0; i < 11; ++i) {
-        for (int j = i + 1; j < 11; ++j) {
+    for (int i = 0; i < 12; ++i) {
+        for (int j = i + 1; j < 12; ++j) {
             TEST_CHECK(vehHashes[i] != vehHashes[j], "Vehicle hashes must be strictly unique");
         }
     }
 
-    printf("  [PASS] Sub-test A: 10 stages, 11 vehicles, 100%% price parity & heightfields bit-exact!\n\n");
+    printf("  [PASS] Sub-test A: 10 stages, 12 vehicles, 100%% price parity & heightfields bit-exact!\n\n");
 
     // -------------------------------------------------------------
     // Sub-test B: Standard Physics Mode Check (Mode 0)
@@ -242,20 +242,20 @@ int main(int argc, char** argv) {
     // -------------------------------------------------------------
     // Sub-test C: Full Save Profile Parity Roundtrip (10 Stages, 11 Vehicles)
     // -------------------------------------------------------------
-    printf("[Sub-test C] Verifying full save profile roundtrip (10 stages, 11 vehicles)...\n");
+    printf("[Sub-test C] Verifying full save profile roundtrip (10 stages, 12 vehicles)...\n");
 
     const char* sandboxBase = "test_full_parity_sandbox";
     CleanupTestFiles(sandboxBase);
 
     PlayerInfo::Reset();
     PlayerInfo::SetCoins(50000000); // 50M coins
-    uint32_t sLastVeh   = PlayerInfo::HashId("policecar");
+    uint32_t sLastVeh   = PlayerInfo::HashId("ambulance");
     uint32_t sLastStage = PlayerInfo::HashId("mudpool");
     PlayerInfo::SetSelectedVehicleIdHash(sLastVeh);
     PlayerInfo::SetSelectedStageIdHash(sLastStage);
 
-    // Populate all 11 vehicles and 10 stages
-    for (int i = 0; i < 11; ++i) {
+    // Populate all 12 vehicles and 10 stages
+    for (int i = 0; i < 12; ++i) {
         uint32_t vh = PlayerInfo::HashId(expectedVehIds[i]);
         PlayerInfo::UnlockVehicle(vh);
         PlayerInfo::SetVehicleUpgrade(vh, 0, (i % 20) + 1);
@@ -272,7 +272,7 @@ int main(int argc, char** argv) {
     }
 
     bool saved = PlayerInfo::Save(sandboxBase, true);
-    TEST_CHECK(saved, "Failed to save full 10 stages + 11 vehicles profile");
+    TEST_CHECK(saved, "Failed to save full 10 stages + 12 vehicles profile");
 
     // Reset state
     PlayerInfo::Reset();
@@ -281,15 +281,15 @@ int main(int argc, char** argv) {
 
     // Reload state
     bool loadedSave = PlayerInfo::Load(sandboxBase);
-    TEST_CHECK(loadedSave, "Failed to load full 10 stages + 11 vehicles profile");
+    TEST_CHECK(loadedSave, "Failed to load full 10 stages + 12 vehicles profile");
 
     TEST_CHECK(PlayerInfo::GetCoins() == 50000000, "Reloaded coins match 50,000,000");
-    TEST_CHECK(PlayerInfo::GetSelectedVehicleIdHash() == sLastVeh, "Reloaded selected vehicle == policecar");
+    TEST_CHECK(PlayerInfo::GetSelectedVehicleIdHash() == sLastVeh, "Reloaded selected vehicle == ambulance");
     TEST_CHECK(PlayerInfo::GetSelectedStageIdHash() == sLastStage, "Reloaded selected stage == mudpool");
 
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 12; ++i) {
         uint32_t vh = PlayerInfo::HashId(expectedVehIds[i]);
-        TEST_CHECK(PlayerInfo::IsVehicleUnlocked(vh), "All 11 vehicles must remain unlocked");
+        TEST_CHECK(PlayerInfo::IsVehicleUnlocked(vh), "All 12 vehicles must remain unlocked");
         TEST_CHECK(PlayerInfo::GetVehicleUpgrade(vh, 0) == ((i % 20) + 1), "Slot 0 level roundtripped");
         TEST_CHECK(PlayerInfo::GetVehicleUpgrade(vh, 1) == (((i + 4) % 20) + 1), "Slot 1 level roundtripped");
         TEST_CHECK(PlayerInfo::GetVehicleUpgrade(vh, 2) == (((i + 8) % 20) + 1), "Slot 2 level roundtripped");
@@ -308,7 +308,7 @@ int main(int argc, char** argv) {
     TEST_CHECK(sizeof(SaveHeader) == 16, "sizeof(SaveHeader) must remain strictly 16 bytes");
 
     CleanupTestFiles(sandboxBase);
-    printf("  [PASS] Sub-test C: Full 10 stages + 11 vehicles save profile roundtrip verified!\n\n");
+    printf("  [PASS] Sub-test C: Full 10 stages + 12 vehicles save profile roundtrip verified!\n\n");
 
     printf("=================================================================\n");
     printf("   ALL 3 SUB-TESTS PASSED (TEST 22 FULLY VERIFIED)\n");

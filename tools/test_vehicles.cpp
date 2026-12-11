@@ -27,25 +27,25 @@ int main() {
     // ----------------------------------------------------
     // Sub-test A: Config Parsing & 24 Vehicles Registry
     // ----------------------------------------------------
-    printf("[Sub-test A] Checking 11 vehicles configuration and hashes...\n");
+    printf("[Sub-test A] Checking 12 vehicles configuration and hashes...\n");
     bool loaded = Config::LoadVehicles("config/vehicles.cfg");
     if (!loaded) loaded = Config::LoadVehicles("data/vehicles.cfg");
     TEST_CHECK(loaded, "Failed to load vehicles.cfg");
-    TEST_CHECK(Config::VehicleCount == 11, "Config::VehicleCount must be 11");
+    TEST_CHECK(Config::VehicleCount == 12, "Config::VehicleCount must be 12");
 
-    const char* expectedIds[11] = {
+    const char* expectedIds[12] = {
         "jeep", "motocross", "monster_truck", "race_car",
         "tractor", "hippievan", "quadbike", "touristbus",
-        "onewheeler", "screwfinger", "policecar"
+        "onewheeler", "screwfinger", "policecar", "ambulance"
     };
-    int expectedCosts[11] = {
+    int expectedCosts[12] = {
         0, 75000, 100000, 250000,
         100000, 120000, 175000, 200000,
-        150000, 300000, 350000
+        150000, 300000, 350000, 400000
     };
-    uint32_t hashes[11];
+    uint32_t hashes[12];
 
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 12; ++i) {
         const VehicleConfig& v = Config::Vehicles[i];
         TEST_CHECK(strcmp(v.id, expectedIds[i]) == 0, "Vehicle ID matches expected");
         TEST_CHECK(v.unlock_cost == expectedCosts[i], "Vehicle unlock cost matches expected");
@@ -53,9 +53,9 @@ int main() {
         printf("  Vehicle [%2d]: %-14s (hash 0x%08X, cost %7d)\n", i, v.id, hashes[i], v.unlock_cost);
     }
 
-    // Verify all 11 hashes are strictly unique
-    for (int i = 0; i < 11; ++i) {
-        for (int j = i + 1; j < 11; ++j) {
+    // Verify all 12 hashes are strictly unique
+    for (int i = 0; i < 12; ++i) {
+        for (int j = i + 1; j < 12; ++j) {
             TEST_CHECK(hashes[i] != hashes[j], "Vehicle hashes must be unique");
         }
     }
@@ -75,6 +75,8 @@ int main() {
     TEST_CHECK(strcmp(Config::Vehicles[7].wheel_texture, "assets/car-monster-tire.png") == 0, "Touristbus wheel texture");
     TEST_CHECK(strcmp(Config::Vehicles[10].body_texture, "assets/car-policecar-chassis.png") == 0, "Policecar body texture");
     TEST_CHECK(strcmp(Config::Vehicles[10].wheel_texture, "assets/car-policecar-tire.png") == 0, "Policecar wheel texture");
+    TEST_CHECK(strcmp(Config::Vehicles[11].body_texture, "assets/car-ambulance-chassis.png") == 0, "Ambulance body texture");
+    TEST_CHECK(strcmp(Config::Vehicles[11].wheel_texture, "assets/car-ambulance-tire.png") == 0, "Ambulance wheel texture");
     printf("  [PASS] Sub-test A: %d vehicles parsed, unique hashes and textures verified!\n\n", Config::VehicleCount);
 
     // ----------------------------------------------------

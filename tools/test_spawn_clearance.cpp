@@ -19,7 +19,7 @@ static bool FiniteBody(const b2Body* body) {
 int main() {
     Config::LoadAll();
     if (Config::StageCount != 10) return 1;
-    if (Config::VehicleCount != 11) return 1;
+    if (Config::VehicleCount != 12) return 1;
     PlayerInfo::Reset();
     int failures = 0;
     Game game;

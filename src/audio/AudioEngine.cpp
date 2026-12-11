@@ -109,7 +109,7 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             unsigned int frac = voices[v].posFP & 0xFFFF;
             int s0 = (sfx.channels == 1) ? sfx.samples[idx0] : sfx.samples[idx0 * 2];
             int s1 = (sfx.channels == 1) ? sfx.samples[idx1] : sfx.samples[idx1 * 2];
-            int voiceVol = (voices[v].sfxIndex == SFX_SIREN) ? ((sfxVol * 102) >> 8) : sfxVol;
+            int voiceVol = (voices[v].sfxIndex == SFX_SIREN || voices[v].sfxIndex == SFX_AMBULANCE_SIREN) ? ((sfxVol * 102) >> 8) : sfxVol;
             int sfxSample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * voiceVol) >> 8;
             int left = outputBuffer[i * 2 + 0] + sfxSample;
             int right = outputBuffer[i * 2 + 1] + sfxSample;
@@ -439,6 +439,7 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/purchase",        &mSfxBuffers[SFX_PURCHASE]);
     LoadAudioFile("assets/audio/engine-overheat", &mSfxBuffers[SFX_OVERHEAT]);
     LoadAudioFile("assets/audio/police-siren",    &mSfxBuffers[SFX_SIREN]);
+    LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
 
     mAudioRunning = true;
@@ -528,6 +529,7 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/purchase",        &mSfxBuffers[SFX_PURCHASE]);
     LoadAudioFile("assets/audio/engine-overheat", &mSfxBuffers[SFX_OVERHEAT]);
     LoadAudioFile("assets/audio/police-siren",    &mSfxBuffers[SFX_SIREN]);
+    LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
 
     SDL_AudioSpec want, have;
@@ -594,7 +596,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "touristbus",    "assets/audio/engine-diesel" },
         { "onewheeler",    "assets/audio/engine-diesel-turbo" },
         { "screwfinger",   "assets/audio/engine-rallycar" },
-        { "policecar",     "assets/audio/engine-police" }
+        { "policecar",     "assets/audio/engine-police" },
+        { "ambulance",     "assets/audio/engine-ambulance5" }
     };
 
     const char* targetBase = "assets/audio/engine";

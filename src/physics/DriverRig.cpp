@@ -34,7 +34,7 @@ static void Solve2BoneIK(const b2Vec2& root, const b2Vec2& target, float l1, flo
 
 DriverRig::DriverRig()
     : mWorld(NULL), mChassis(NULL), mConfig(NULL),
-      mSeatType(SEAT_CAR), mIsHippie(false), mIsTouristBus(false), mIsTractor(false), mIsJeep(false), mIsMonsterTruck(false), mIsRaceCar(false), mIsScrewFinger(false), mUseBikeRagdoll(false), mIsOneWheeler(false), mIsDead(false),
+      mSeatType(SEAT_CAR), mIsHippie(false), mIsAmbulance(false), mIsTouristBus(false), mIsTractor(false), mIsJeep(false), mIsMonsterTruck(false), mIsRaceCar(false), mIsScrewFinger(false), mUseBikeRagdoll(false), mIsOneWheeler(false), mIsDead(false),
       mTorso(NULL), mHead(NULL),
       mUpperArm(NULL), mLowerArm(NULL), mUpperLeg(NULL), mLowerLeg(NULL), mShoe(NULL),
       mHipJoint(NULL), mNeckJoint(NULL), mTorsoDistJoint(NULL), mHeadDistJoint(NULL),
@@ -138,6 +138,7 @@ void DriverRig::Destroy() {
     mUseBikeRagdoll = false;
     mIsOneWheeler = false;
     mIsHippie = false;
+    mIsAmbulance = false;
     mIsTouristBus = false;
     mIsTractor = false;
     mIsJeep = false;
@@ -649,6 +650,7 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
         mPassengerCount = 2;
     } else {
         mIsHippie = false;
+    mIsAmbulance = false;
     }
 }
 
@@ -689,13 +691,14 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     }
 
     const bool isPoliceCar = (strcmp(cid, "policecar") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar) {
+    mIsAmbulance = (strcmp(cid, "ambulance") == 0);
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance) {
         const float kPi = 3.14159265f;
-        const float r = mIsHippie ? 0.285f : 0.30f;
+        const float r = (mIsHippie || mIsAmbulance) ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f)))))));
+            : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -711,7 +714,7 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         tfd.shape = &torsoShape;
         tfd.density = 0.5f;
         tfd.friction = 0.0f;
-        tfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar) ? 0.01f : 0.33f;
+        tfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar || mIsAmbulance) ? 0.01f : 0.33f;
         tfd.filter.categoryBits = CAT_TORSO;
         tfd.filter.maskBits = CAT_OBSTACLE;
         mTorso->CreateFixture(&tfd);
@@ -747,12 +750,12 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         mHead = mWorld->CreateBody(&hbd);
 
         b2CircleShape headShape;
-        headShape.m_radius = r;
+        headShape.m_radius = mIsAmbulance ? 0.3135f : r;
         b2FixtureDef hfd;
         hfd.shape = &headShape;
         hfd.density = 0.5f;
         hfd.friction = 0.0f;
-        hfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar) ? 0.01f : 0.33f;
+        hfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar || mIsAmbulance) ? 0.01f : 0.33f;
         hfd.filter.categoryBits = CAT_DRIVER;
         hfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
         mHead->CreateFixture(&hfd);
@@ -1429,7 +1432,7 @@ void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Te
 
     UpdatePassengers(dt, chassisAccel, terrain);
 
-    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
+    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
         return;
     }
 
@@ -1537,7 +1540,7 @@ void DriverRig::Kill(const b2Vec2& chassisVel) {
     if (mIsDead) return;
     mIsDead = true;
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
         if (mWorld) {
             if (mHeadDistJoint)         { mWorld->DestroyJoint(mHeadDistJoint);         mHeadDistJoint = NULL; }
             if (mTorsoDistJoint)        { mWorld->DestroyJoint(mTorsoDistJoint);        mTorsoDistJoint = NULL; }
@@ -1964,18 +1967,18 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
         return;
     }
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && strcmp(mConfig->id, "policecar") == 0)) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
         const float kPi = 3.14159265f;
-        const float r = mIsHippie ? 0.285f : 0.30f;
+        const float r = (mIsHippie || mIsAmbulance) ? 0.285f : 0.30f;
         if (mTorso && mTexBody.GetWidth() > 0) {
             b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
             float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
             float drawAng = tAng + kPi;
-            float tw = mIsHippie ? 0.7871f : 0.969f;
-            float th = mIsHippie ? 0.7871f : 0.969f;
+            float tw = (mIsHippie || mIsAmbulance) ? 0.7871f : 0.969f;
+            float th = (mIsHippie || mIsAmbulance) ? 0.7871f : 0.969f;
             float texW = (float)mTexBody.GetWidth();
             float texH = (float)mTexBody.GetHeight();
-            float yOff = mIsHippie ? 10.0f : -9.0f;
+            float yOff = (mIsHippie || mIsAmbulance) ? 10.0f : -9.0f;
             b2Vec2 localOff(37.0f * (tw / texW), yOff * (th / texH));
             b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(drawAng), localOff);
             Renderer2D::DrawSprite(&mTexBody, drawBodyPos.x, drawBodyPos.y, tw, th, drawAng);
@@ -1987,7 +1990,7 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
             float headDrawAng = hAng + kPi;
             b2Vec2 neckAnchor = tPos + b2Mul(b2Rot(tAng), b2Vec2(0.0f, -r));
             b2Vec2 headCenter = neckAnchor + b2Mul(b2Rot(hAng), b2Vec2(0.0f, -r));
-            float hw = mIsHippie ? 0.8208f : 0.96f;
+            float hw = (mIsHippie || mIsAmbulance) ? 0.8208f : 0.96f;
             Renderer2D::DrawSprite(&mTexHead, headCenter.x, headCenter.y, hw, hw, headDrawAng);
         }
         return;

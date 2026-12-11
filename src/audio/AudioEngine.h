@@ -25,6 +25,7 @@ enum SoundEffect {
     SFX_PURCHASE,
     SFX_OVERHEAT,
     SFX_SIREN,
+    SFX_AMBULANCE_SIREN,
     SFX_BEEP,
     SFX_COUNT
 };

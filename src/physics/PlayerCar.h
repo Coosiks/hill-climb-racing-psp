@@ -84,7 +84,7 @@ public:
     b2Body* GetFrontWheelBody() const { return mFrontWheel; }
     int GetExtraWheelCount() const { return mExtraWheelCount; }
     const Texture& GetChassisTexture() const { return mTexChassis; }
-    int GetPartCount() const { return mIsPoliceCar ? 5 : mPartCount; }
+    int GetPartCount() const { return mIsPoliceCar ? 5 : (mIsAmbulance ? 7 : mPartCount); }
     bool GetPartMetrics(int idx, float* outW, float* outH, int* outTexW, int* outTexH) const {
         if (mIsPoliceCar) {
             if (idx < 0 || idx >= 5) return false;
@@ -92,6 +92,14 @@ public:
             if (outH) *outH = mPoliceParts[idx].height;
             if (outTexW) *outTexW = mPoliceParts[idx].tex.GetWidth();
             if (outTexH) *outTexH = mPoliceParts[idx].tex.GetHeight();
+            return true;
+        }
+        if (mIsAmbulance) {
+            if (idx < 0 || idx >= 7) return false;
+            if (outW) *outW = mAmbParts[idx].width;
+            if (outH) *outH = mAmbParts[idx].height;
+            if (outTexW) *outTexW = mAmbParts[idx].tex.GetWidth();
+            if (outTexH) *outTexH = mAmbParts[idx].tex.GetHeight();
             return true;
         }
         if (idx < 0 || idx >= mPartCount) return false;
@@ -272,6 +280,45 @@ private:
     void InitPoliceParts(const b2Vec2& startPos);
     void UpdatePoliceParts(float dt);
     void DetachPolicePart(int idx);
+
+    struct AmbPart {
+        b2Body* body;
+        b2Joint* joint;
+        Texture tex;
+        float width;
+        float height;
+        bool isBackDoor;
+        bool isStretcher;
+        bool isRoof;
+        bool isLamp;
+        bool doorOpened;
+        bool pendingDetach;
+        bool detached;
+        float fadeTimer;
+        b2Vec2 prevPos;
+        float prevAngle;
+        int crashSfx;
+    };
+    struct AmbPatientPart {
+        b2Body* body;
+        b2Joint* joint;
+        b2Joint* distJoint;
+        Texture tex;
+        float width;
+        float height;
+        float drawAngleOffset;
+        b2Vec2 prevPos;
+        float prevAngle;
+    };
+    bool mIsAmbulance;
+    float mAmbCrashTimer;
+    AmbPart mAmbParts[7];
+    AmbPatientPart mAmbPatient[5];
+
+    void InitAmbulanceParts(const b2Vec2& startPos);
+    void InitAmbulancePatient(const b2Vec2& chassisPos);
+    void UpdateAmbulanceParts(float dt);
+    void DetachAmbulancePart(int idx);
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
 #endif

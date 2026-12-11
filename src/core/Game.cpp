@@ -575,12 +575,21 @@ void Game::OnCoinCollected(int value) {
     mRaceCollectedCoins += earned;
     mSessionCoins += earned;
     AudioEngine::PlaySFX(SFX_COIN);
-    if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
-        if (mSirenDebounceTimer <= 0.0f) {
-            mSirenTimer = 2.85f;
-            mSirenDebounceTimer = 0.5f;
-            mCar->SetSirenActive(true);
-            AudioEngine::PlaySFX(SFX_SIREN);
+    if (mCar && mCar->GetConfig()) {
+        if (strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+            if (mSirenDebounceTimer <= 0.0f) {
+                mSirenTimer = 2.85f;
+                mSirenDebounceTimer = 0.5f;
+                mCar->SetSirenActive(true);
+                AudioEngine::PlaySFX(SFX_SIREN);
+            }
+        } else if (strcmp(mCar->GetConfig()->id, "ambulance") == 0) {
+            if (mSirenDebounceTimer <= 0.0f) {
+                mSirenTimer = 5.0f;
+                mSirenDebounceTimer = 0.5f;
+                mCar->SetSirenActive(true);
+                AudioEngine::PlaySFX(SFX_AMBULANCE_SIREN);
+            }
         }
     }
 }
@@ -599,6 +608,13 @@ void Game::OnFuelCollected() {
             mSirenDebounceTimer = 0.5f;
             mCar->SetSirenActive(true);
             AudioEngine::PlaySFX(SFX_SIREN);
+        }
+    } else if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "ambulance") == 0) {
+        if (mSirenDebounceTimer <= 0.0f) {
+            mSirenTimer = 5.0f;
+            mSirenDebounceTimer = 0.5f;
+            mCar->SetSirenActive(true);
+            AudioEngine::PlaySFX(SFX_AMBULANCE_SIREN);
         }
     } else {
         AudioEngine::PlaySFX(SFX_REFUEL);

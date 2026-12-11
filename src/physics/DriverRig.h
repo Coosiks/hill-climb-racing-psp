@@ -87,6 +87,7 @@ private:
     const VehicleConfig* mConfig;
     DriverSeatType mSeatType;
     bool mIsHippie;
+    bool mIsAmbulance;
     bool mIsTouristBus;
     bool mIsTractor;
     bool mIsJeep;
