@@ -18,9 +18,14 @@
 
 SoundBuffer AudioEngine::mSfxBuffers[SFX_COUNT] = { {0} };
 SoundBuffer AudioEngine::mEngineBuffer = { 0 };
+SoundBuffer AudioEngine::mTurboBuffer = { 0 };
 float AudioEngine::mTargetPitch = 1.0f;
 float AudioEngine::mEnginePitch = 1.0f;
+float AudioEngine::mEngineGain = 1.0f;
 bool AudioEngine::mEngineActive = false;
+float AudioEngine::mTurboPitch = 1.0f;
+float AudioEngine::mTurboGain = 0.0f;
+bool AudioEngine::mTurboActive = false;
 bool AudioEngine::mPaused = false;
 float AudioEngine::mMusicVolume = 1.0f;
 float AudioEngine::mSFXVolume = 1.0f;
@@ -37,12 +42,15 @@ struct SfxVoice {
 #define MAX_SFX_VOICES 6
 static SfxVoice sSfxVoices[MAX_SFX_VOICES] = { {0} };
 static uint64_t sSharedEnginePosFP = 0;
+static uint64_t sSharedTurboPosFP = 0;
+static bool sEngineIsElectric = false;
 
 static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
-                               const SoundBuffer& engBuf, float engPitch, bool engActive,
+                               const SoundBuffer& engBuf, float engPitch, float engGain, bool engActive,
+                               const SoundBuffer& turboBuf, float turboPitch, float turboGain, bool turboActive,
                                const SoundBuffer* sfxBuffers, float sfxVolume,
                                volatile int* qBuf, volatile int& qHead, volatile int& qTail,
-                               SfxVoice* voices, uint64_t& enginePosFP) {
+                               SfxVoice* voices, uint64_t& enginePosFP, uint64_t& turboPosFP) {
     // Drain pending SFX trigger queue into active voices (round-robin reuse if full)
     while (qTail != qHead) {
         __sync_synchronize();
@@ -70,14 +78,15 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
     // 1. Mix Engine loop with linear interpolation
     if (engActive && engBuf.samples && engBuf.sampleCount > 1) {
         float pitch = engPitch;
-        if (pitch < 0.50f) pitch = 0.50f;
+        float minPitch = sEngineIsElectric ? 0.30f : 0.50f;
+        if (pitch < minPitch) pitch = minPitch;
         if (pitch > 2.00f) pitch = 2.00f;
         float rateRatio = (engBuf.sampleRate > 0) ? ((float)engBuf.sampleRate / 44100.0f) : 1.0f;
         unsigned int stepFP = (unsigned int)(pitch * rateRatio * 65536.0f);
         uint64_t maxPosFP = (uint64_t)(engBuf.sampleCount) << 16;
         const short* engSamples = engBuf.samples;
         int engChannels = engBuf.channels;
-        int volFactor = (int)(sfxVolume * 180.0f);
+        int volFactor = (int)(sfxVolume * 180.0f * engGain);
 
         for (int i = 0; i < samplesCount; ++i) {
             int idx0 = (int)(enginePosFP >> 16);
@@ -87,11 +96,45 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             int s0 = (engChannels == 1) ? engSamples[idx0] : engSamples[idx0 * 2];
             int s1 = (engChannels == 1) ? engSamples[idx1] : engSamples[idx1 * 2];
             int interp = s0 + (((s1 - s0) * (int)frac) >> 16);
-            short sample = (short)((interp * volFactor) >> 8);
+            int mixed = (interp * volFactor) >> 8;
+            if (mixed > 32767) mixed = 32767;
+            else if (mixed < -32768) mixed = -32768;
+            short sample = (short)mixed;
             outputBuffer[i * 2 + 0] = sample;
             outputBuffer[i * 2 + 1] = sample;
             enginePosFP += stepFP;
             if (enginePosFP >= maxPosFP) enginePosFP -= maxPosFP;
+        }
+    }
+
+    // 1b. Mix secondary looped turbo/electric motor channel (zero runtime allocs)
+    if (turboActive && turboBuf.samples && turboBuf.sampleCount > 1 && turboGain > 0.001f) {
+        float tPitch = turboPitch;
+        if (tPitch < 0.50f) tPitch = 0.50f;
+        if (tPitch > 4.00f) tPitch = 4.00f;
+        float rateRatio = (turboBuf.sampleRate > 0) ? ((float)turboBuf.sampleRate / 44100.0f) : 0.5f;
+        unsigned int stepFP = (unsigned int)(tPitch * rateRatio * 65536.0f);
+        uint64_t maxPosFP = (uint64_t)(turboBuf.sampleCount) << 16;
+        const short* tSamples = turboBuf.samples;
+        int tChannels = turboBuf.channels;
+        int tVol = (int)(sfxVolume * 256.0f * turboGain);
+
+        for (int i = 0; i < samplesCount; ++i) {
+            int idx0 = (int)(turboPosFP >> 16);
+            if (idx0 >= turboBuf.sampleCount) idx0 %= turboBuf.sampleCount;
+            int idx1 = (idx0 + 1 < turboBuf.sampleCount) ? (idx0 + 1) : 0;
+            unsigned int frac = turboPosFP & 0xFFFF;
+            int s0 = (tChannels == 1) ? tSamples[idx0] : tSamples[idx0 * 2];
+            int s1 = (tChannels == 1) ? tSamples[idx1] : tSamples[idx1 * 2];
+            int sample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * tVol) >> 8;
+            int left = outputBuffer[i * 2 + 0] + sample;
+            int right = outputBuffer[i * 2 + 1] + sample;
+            if (left > 32767) left = 32767; else if (left < -32768) left = -32768;
+            if (right > 32767) right = 32767; else if (right < -32768) right = -32768;
+            outputBuffer[i * 2 + 0] = (short)left;
+            outputBuffer[i * 2 + 1] = (short)right;
+            turboPosFP += stepFP;
+            if (turboPosFP >= maxPosFP) turboPosFP -= maxPosFP;
         }
     }
 
@@ -370,11 +413,13 @@ int AudioEngine::AudioThread(SceSize args, void* argp) {
         __sync_synchronize();
         if (!sAudioSwappingEngine) {
             bool activeEng = mEngineActive && !mPaused;
+            bool activeTurbo = mTurboActive && !mPaused;
             MixEngineAndVoices(outputBuffer, AUDIO_BUF_SAMPLES,
-                               mEngineBuffer, mEnginePitch, activeEng,
+                               mEngineBuffer, mEnginePitch, mEngineGain, activeEng,
+                               mTurboBuffer, mTurboPitch, mTurboGain, activeTurbo,
                                mSfxBuffers, mSFXVolume,
                                mSfxQueue, mSfxQueueHead, mSfxQueueTail,
-                               sSfxVoices, sSharedEnginePosFP);
+                               sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
         }
         sAudioInEngineMix = false;
         __sync_synchronize();
@@ -407,6 +452,7 @@ bool AudioEngine::Init() {
     mPaused = false;
     mEnginePitch = 1.0f;
     mTargetPitch = 1.0f;
+    mEngineGain = 1.0f;
     mMusicVolume = 1.0f;
     mSFXVolume = 1.0f;
 
@@ -464,6 +510,10 @@ void AudioEngine::Shutdown() {
         free(mEngineBuffer.samples);
         mEngineBuffer.samples = NULL;
     }
+    if (mTurboBuffer.samples) {
+        free(mTurboBuffer.samples);
+        mTurboBuffer.samples = NULL;
+    }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (mSfxBuffers[i].samples) {
             free(mSfxBuffers[i].samples);
@@ -481,11 +531,13 @@ void AudioEngine::AudioCallback(void* userdata, Uint8* stream, int len) {
     memset(outputBuffer, 0, len);
 
     bool activeEng = mEngineActive && !mPaused;
+    bool activeTurbo = mTurboActive && !mPaused;
     MixEngineAndVoices(outputBuffer, samplesCount,
-                       mEngineBuffer, mEnginePitch, activeEng,
+                       mEngineBuffer, mEnginePitch, mEngineGain, activeEng,
+                       mTurboBuffer, mTurboPitch, mTurboGain, activeTurbo,
                        mSfxBuffers, mSFXVolume,
                        mSfxQueue, mSfxQueueHead, mSfxQueueTail,
-                       sSfxVoices, sSharedEnginePosFP);
+                       sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
 
     // 3. Mix Streaming Music Channel (T-132, H17c lock-free SPSC with linear interpolation)
     if (!mPaused && sMusicPlaying && mMusicVolume > 0.001f) {
@@ -498,6 +550,7 @@ bool AudioEngine::Init() {
     mPaused = false;
     mEnginePitch = 1.0f;
     mTargetPitch = 1.0f;
+    mEngineGain = 1.0f;
     mMusicVolume = 1.0f;
     mSFXVolume = 1.0f;
 
@@ -559,6 +612,10 @@ void AudioEngine::Shutdown() {
         free(mEngineBuffer.samples);
         mEngineBuffer.samples = NULL;
     }
+    if (mTurboBuffer.samples) {
+        free(mTurboBuffer.samples);
+        mTurboBuffer.samples = NULL;
+    }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (mSfxBuffers[i].samples) {
             free(mSfxBuffers[i].samples);
@@ -597,7 +654,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "onewheeler",    "assets/audio/engine-diesel-turbo" },
         { "screwfinger",   "assets/audio/engine-rallycar" },
         { "policecar",     "assets/audio/engine-police" },
-        { "ambulance",     "assets/audio/engine-ambulance5" }
+        { "ambulance",     "assets/audio/engine-ambulance5" },
+        { "electric",      "assets/audio/engine-electric" }
     };
 
     const char* targetBase = "assets/audio/engine";
@@ -610,7 +668,11 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         }
     }
 
-    if (strstr(targetBase, "diesel")) {
+    bool isElectric = (vehicleId && strcmp(vehicleId, "electric") == 0);
+    if (isElectric) {
+        sEnginePitchMin = 0.37f;
+        sEnginePitchRange = 0.15f;
+    } else if (strstr(targetBase, "diesel")) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.55f;
     } else if (strstr(targetBase, "supercharger")) {
@@ -627,6 +689,11 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     }
     if (!nextBuf.samples || nextBuf.sampleCount <= 0) return;
 
+    SoundBuffer nextTurboBuf = { 0 };
+    if (isElectric) {
+        LoadAudioFile("assets/audio/turbo-electric3", &nextTurboBuf);
+    }
+
 #if defined(__PSP__)
     sAudioSwappingEngine = true;
     __sync_synchronize();
@@ -634,29 +701,53 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         sceKernelDelayThread(500);
     }
     short* oldSamples = mEngineBuffer.samples;
+    short* oldTurboSamples = mTurboBuffer.samples;
     mEngineBuffer = nextBuf;
+    mTurboBuffer = nextTurboBuf;
     sSharedEnginePosFP = 0;
+    sSharedTurboPosFP = 0;
+    sEngineIsElectric = isElectric;
+    mTurboActive = false;
+    mTurboGain = 0.0f;
+    mTurboPitch = 1.0f;
+    mEngineGain = 1.0f;
+    mEnginePitch = sEnginePitchMin;
+    mTargetPitch = sEnginePitchMin;
     __sync_synchronize();
     sAudioSwappingEngine = false;
     if (oldSamples) free(oldSamples);
+    if (oldTurboSamples) free(oldTurboSamples);
 #else
     if (mAudioDevice > 0) SDL_LockAudioDevice(mAudioDevice);
     short* oldSamples = mEngineBuffer.samples;
+    short* oldTurboSamples = mTurboBuffer.samples;
     mEngineBuffer = nextBuf;
+    mTurboBuffer = nextTurboBuf;
     sSharedEnginePosFP = 0;
+    sSharedTurboPosFP = 0;
+    sEngineIsElectric = isElectric;
+    mTurboActive = false;
+    mTurboGain = 0.0f;
+    mTurboPitch = 1.0f;
+    mEngineGain = 1.0f;
+    mEnginePitch = sEnginePitchMin;
+    mTargetPitch = sEnginePitchMin;
     if (mAudioDevice > 0) SDL_UnlockAudioDevice(mAudioDevice);
     if (oldSamples) free(oldSamples);
+    if (oldTurboSamples) free(oldTurboSamples);
 #endif
 }
 
 void AudioEngine::UpdateEngineSound(float rev, bool active, float dt) {
     mEngineActive = active;
+    mEngineGain = 1.0f;
+    float minPitch = sEngineIsElectric ? 0.37f : 0.50f;
     if (!active) {
-        mTargetPitch = 0.50f;
+        mTargetPitch = minPitch;
     } else {
         float clampedRev = (rev < 0.0f) ? 0.0f : ((rev > 1.0f) ? 1.0f : rev);
         float p = sEnginePitchMin + clampedRev * sEnginePitchRange;
-        if (p < 0.50f) p = 0.50f;
+        if (p < minPitch) p = minPitch;
         if (p > 2.00f) p = 2.00f;
         mTargetPitch = p;
     }
@@ -664,8 +755,36 @@ void AudioEngine::UpdateEngineSound(float rev, bool active, float dt) {
     // Smooth lerp
     float lerpSpeed = 8.0f;
     mEnginePitch += (mTargetPitch - mEnginePitch) * (lerpSpeed * dt);
-    if (mEnginePitch < 0.50f) mEnginePitch = 0.50f;
+    if (mEnginePitch < minPitch) mEnginePitch = minPitch;
     if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
+}
+
+void AudioEngine::UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt) {
+    mEngineActive = active;
+    float t = (throttleSmooth < 0.0f) ? 0.0f : ((throttleSmooth > 1.0f) ? 1.0f : throttleSmooth);
+    if (!active) {
+        mTargetPitch = 0.37f;
+        mEngineGain = 0.5f;
+    } else {
+        mTargetPitch = 0.37f + 0.15f * t;
+        float g = 0.5f + 0.05f * (wheelRpm - t);
+        if (g < 0.5f) g = 0.5f;
+        if (g > 2.0f) g = 2.0f;
+        mEngineGain = g;
+    }
+
+    float lerpSpeed = 8.0f;
+    mEnginePitch += (mTargetPitch - mEnginePitch) * (lerpSpeed * dt);
+    if (mEnginePitch < 0.37f) mEnginePitch = 0.37f;
+    if (mEnginePitch > 0.52f) mEnginePitch = 0.52f;
+}
+
+void AudioEngine::UpdateTurboSound(float boostRatio, bool active) {
+    float r = (boostRatio < 0.0f) ? 0.0f : ((boostRatio > 3.0f) ? 3.0f : boostRatio);
+    float r3 = r * r * r;
+    mTurboGain = active ? (0.4f * r3) : 0.0f;
+    mTurboPitch = 1.0f + r3;
+    mTurboActive = active && (r3 >= 0.01f) && (mTurboGain > 0.001f);
 }
 
 void AudioEngine::PauseAll() {

@@ -41,6 +41,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mIsPoliceCar(false), mPoliceTurbo(0.0f), mSirenActive(false),
       mPoliceLightPhase(0.0f), mPoliceLightDirPos(true), mPoliceCrashTimer(0.0f),
       mIsAmbulance(false), mAmbCrashTimer(0.0f),
+      mIsElectric(false), mElectricBoost(0.0f), mElectricThrottleSmooth(0.0f), mElectricCrashTimer(0.0f), mElectricTireRadius(0.50f),
       mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
@@ -124,6 +125,22 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mAmbPatient[i].prevPos.SetZero();
         mAmbPatient[i].prevAngle = 0.0f;
     }
+    mElectricBoost = 0.0f;
+    mElectricThrottleSmooth = 0.0f;
+    mElectricCrashTimer = 0.0f;
+    mElectricTireRadius = 0.50f;
+    for (int i = 0; i < 3; ++i) {
+        mElectricParts[i].body = NULL;
+        mElectricParts[i].joint = NULL;
+        mElectricParts[i].width = 0.0f;
+        mElectricParts[i].height = 0.0f;
+        mElectricParts[i].breakable = false;
+        mElectricParts[i].pendingDetach = false;
+        mElectricParts[i].detached = false;
+        mElectricParts[i].fadeTimer = 0.0f;
+        mElectricParts[i].prevPos.SetZero();
+        mElectricParts[i].prevAngle = 0.0f;
+    }
 
     // Load textures
 #if defined(__PSP__)
@@ -132,6 +149,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     const char* cid = (mConfig && mConfig->id[0]) ? mConfig->id : "jeep";
     mIsPoliceCar = (strcmp(cid, "policecar") == 0);
     mIsAmbulance = (strcmp(cid, "ambulance") == 0);
+    mIsElectric = (strcmp(cid, "electric") == 0);
     const char* bodyTex = (mConfig && mConfig->body_texture[0]) ? mConfig->body_texture : "assets/Car.png";
     const char* rearTireTex = (mConfig && mConfig->rear_wheel_texture[0]) ? mConfig->rear_wheel_texture :
                               ((mConfig && mConfig->wheel_texture[0]) ? mConfig->wheel_texture : "assets/Tire.png");
@@ -157,7 +175,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     }
 
-    if (!mIsPoliceCar && !mIsAmbulance) {
+    if (!mIsPoliceCar && !mIsAmbulance && !mIsElectric) {
         InitAttachments();
     }
 #if defined(__PSP__)
@@ -173,6 +191,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         bd.linearDamping = 0.0f;
         bd.angularDamping = 0.0f;
         bd.bullet = true;
+    } else if (mIsElectric) {
+        bd.angularDamping = 2.0f;
     }
     mChassis = mWorld->CreateBody(&bd);
 
@@ -234,6 +254,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     } else if (mIsAmbulance) {
         int cappedSusp = (mSuspensionLevel > 16) ? 16 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
         newComY = origCenter.y - 0.045f * (float)cappedSusp;
+    } else if (mIsElectric) {
+        int maxEng = (mEngineLevel > mAWDLevel) ? mEngineLevel : mAWDLevel;
+        int tier = (maxEng >= 18) ? 1 : 0;
+        newComY = origCenter.y - 0.40f * (float)tier;
     } else {
         float comDropPerLvl = 0.015f;
         int cappedCoMLvl = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
@@ -242,7 +266,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         newComY = origCenter.y - comDrop;
         if (newComY < minWheelY + 0.15f) newComY = minWheelY + 0.15f;
     }
-    md.center.Set(mIsAmbulance ? (origCenter.x + 2.0f) : origCenter.x, newComY);
+    float electricComShiftX = (mIsElectric && ((mEngineLevel > mAWDLevel ? mEngineLevel : mAWDLevel) >= 18)) ? 0.13f : 0.0f;
+    md.center.Set(mIsAmbulance ? (origCenter.x + 2.0f) : (origCenter.x + electricComShiftX), newComY);
     md.I = I_cm + md.mass * b2Dot(md.center, md.center);
     mChassis->SetMassData(&md);
 
@@ -264,7 +289,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     bool isMonsterTruckVeh = (mConfig && strcmp(cid, "monster_truck") == 0);
     bool isRaceCarVeh = (mConfig && strcmp(cid, "race_car") == 0);
 
-    float wheelFriction = isMotocrossVeh
+    float wheelFriction = mIsElectric
+        ? fmaxf(0.50f, 2.0f * (float)((mTireLevel > mEngineLevel) ? mTireLevel : mEngineLevel) / 18.0f)
+        : (isMotocrossVeh
         ? (1.85f * powf(1.115f, (float)mTireLevel))
         : (isTouristBusVeh
             ? (0.75f * powf(1.115f, (float)mTireLevel))
@@ -276,22 +303,24 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
                         ? (0.65f * powf(1.115f, (float)mTireLevel))
                         : (isRaceCarVeh
                             ? (1.25f * powf(1.115f, (float)mTireLevel))
-                            : (mConfig->wheel_base_friction * powf(mConfig->upg_mult_tires, mTireLevel)))))));
+                            : (mConfig->wheel_base_friction * powf(mConfig->upg_mult_tires, mTireLevel))))))));
     float rearFriction = wheelFriction;
     float frontFriction = wheelFriction;
     if (isMotocrossVeh) {
         frontFriction = 0.15f * wheelFriction;
     }
 
-    float rearRadius = (mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius;
-    float frontRadius = (mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius;
+    int elecTireLvl = (mTireLevel > 16) ? 16 : ((mTireLevel < 0) ? 0 : mTireLevel);
+    mElectricTireRadius = 0.50f + 0.026f * (float)elecTireLvl;
+    float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);
+    float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
 
     b2CircleShape rearWheelShape;
     rearWheelShape.m_radius = rearRadius;
 
     b2FixtureDef rwfd;
     rwfd.shape = &rearWheelShape;
-    rwfd.density = isTractorVeh ? 0.60f : mConfig->wheel_density;
+    rwfd.density = mIsElectric ? (0.15f - 0.006f * rearRadius) : (isTractorVeh ? 0.60f : mConfig->wheel_density);
     rwfd.friction = rearFriction;
     rwfd.restitution = isTractorVeh ? 0.0f : mConfig->wheel_restitution;
     rwfd.filter.categoryBits = CAT_WHEEL;
@@ -315,7 +344,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
         b2FixtureDef fwfd;
         fwfd.shape = &frontWheelShape;
-        fwfd.density = isTractorVeh ? 0.50f : mConfig->wheel_density;
+        fwfd.density = mIsElectric ? (0.15f - 0.006f * frontRadius) : (isTractorVeh ? 0.50f : mConfig->wheel_density);
         fwfd.friction = frontFriction;
         fwfd.restitution = isTractorVeh ? 0.0f : mConfig->wheel_restitution;
         fwfd.filter.categoryBits = CAT_WHEEL;
@@ -328,7 +357,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     // 3. Create Wheel Joints (soft bouncy stock lvl 0, progressively firmer up to lvl 15)
     int cappedFreqLvl = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
-    float springFreq = mIsAmbulance
+    float springFreq = mIsElectric
+        ? 8.0f
+        : (mIsAmbulance
         ? 4.50f
         : (mIsPoliceCar
         ? 3.50f
@@ -342,10 +373,12 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
                     ? 5.50f
                     : ((isJeepVeh || isMonsterTruckVeh)
                         ? 3.0f
-                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl))))))));
+                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl)))))))));
     int cappedDampLvl = (mSuspensionLevel > 14) ? 14 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
     float dampMult = (strcmp(cid, "onewheeler") == 0) ? 1.15f : 1.11f;
-    float springDamp = mIsAmbulance
+    float springDamp = mIsElectric
+        ? 2.0f
+        : (mIsAmbulance
         ? (0.20f * powf(1.103f, (float)((mSuspensionLevel > 16) ? 16 : ((mSuspensionLevel > 0) ? mSuspensionLevel : 0))))
         : (mIsPoliceCar
         ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel > 0) ? mSuspensionLevel : 0))))
@@ -355,7 +388,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 0) ? mSuspensionLevel : 0)))
             : ((strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 || isTouristBusVeh || isJeepVeh)
                 ? (0.2f * powf(1.11f, (float)cappedDampLvl))
-                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f)))));
+                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f))))));
     b2Vec2 axis(0.0f, 1.0f); // Upwards
     bool bigTravel  = (strcmp(cid, "monster_truck") == 0);
     bool bikeTravel = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0);
@@ -365,17 +398,18 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     float lowerLim = bigTravel ? -0.38f : (bikeTravel ? -0.22f : (busTravel ? -0.22f : (lowSlung ? -0.28f : (screwTravel ? -0.50f : -0.38f))));
     float upperLim = bigTravel ?  0.58f : (bikeTravel ?  0.34f : (busTravel ?  0.34f : (lowSlung ?  0.34f : (screwTravel ?  0.50f :  0.52f))));
 
-    float initMotorCap = (mIsPoliceCar || mIsAmbulance) ? 500.0f : ((mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f);
+    float initMotorCap = (mIsPoliceCar || mIsAmbulance || mIsElectric) ? 500.0f : ((mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f);
 
     // Rear Wheel Joint
     b2WheelJointDef jd;
-    jd.Initialize(mChassis, mRearWheel, mRearWheel->GetPosition(), axis);
+    b2Vec2 rearAxis = mIsElectric ? b2Vec2(0.30f, 1.0f) : axis;
+    jd.Initialize(mChassis, mRearWheel, mRearWheel->GetPosition(), rearAxis);
     jd.frequencyHz = isTractorVeh ? 6.0f : springFreq;
     jd.dampingRatio = isTractorVeh ? 0.50f : springDamp;
     jd.maxMotorTorque = initMotorCap;
     jd.motorSpeed = 0.0f;
     jd.enableMotor = (mConfig->drive_type == 0 || mConfig->drive_type == 2);
-    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance);
+    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric);
     jd.lowerTranslation = lowerLim;
     jd.upperTranslation = upperLim;
     mRearJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -386,15 +420,17 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         if (isMotocrossVeh) {
             frontAxis.Set(-0.45f, 1.0f);
             frontAxis.Normalize();
+        } else if (mIsElectric) {
+            frontAxis.Set(-0.30f, 1.0f);
         }
         jd.Initialize(mChassis, mFrontWheel, mFrontWheel->GetPosition(), frontAxis);
         jd.frequencyHz = isTractorVeh ? 5.0f : springFreq;
         jd.dampingRatio = isTractorVeh ? 1.35f : springDamp;
         jd.maxMotorTorque = initMotorCap;
         jd.motorSpeed = 0.0f;
-        bool frontMotor = (mConfig->drive_type == 1) || (mConfig->drive_type == 2 && (mConfig->fourth_upgrade_type != 0 || mAWDLevel > 0));
+        bool frontMotor = mIsElectric || (mConfig->drive_type == 1) || (mConfig->drive_type == 2 && (mConfig->fourth_upgrade_type != 0 || mAWDLevel > 0));
         jd.enableMotor = frontMotor;
-        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance);
+        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric);
         jd.lowerTranslation = lowerLim;
         jd.upperTranslation = upperLim;
         mFrontJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -449,6 +485,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     } else if (mIsAmbulance) {
         InitAmbulanceParts(startPos);
         InitAmbulancePatient(startPos);
+    } else if (mIsElectric) {
+        InitElectricParts(startPos);
     } else {
         InitDebrisPool();
     }
@@ -1164,6 +1202,144 @@ void PlayerCar::UpdateAmbulanceParts(float dt) {
     }
 }
 
+void PlayerCar::InitElectricParts(const b2Vec2& startPos) {
+    if (!mIsElectric || !mChassis || !mWorld) return;
+    mTexElectricGlowCore.LoadPNG("assets/circle-64.png");
+    mTexElectricGlowSoft.LoadPNG("assets/circle-64-soft.png");
+    int rearEngLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+    int frontEngLvl = (mAWDLevel > 18) ? 18 : ((mAWDLevel < 0) ? 0 : mAWDLevel);
+    int tiresLvl = (mTireLevel > 16) ? 16 : ((mTireLevel < 0) ? 0 : mTireLevel);
+
+    // [0] Breakable Roof: (-0.60, +0.80) relative to mChassis, 4-vert poly
+    {
+        ElectricPart& p = mElectricParts[0];
+        p.tex.LoadPNG("assets/car-electric-roof.png");
+        p.width = 2.84444f;
+        p.height = 1.42222f;
+        p.breakable = true;
+        b2BodyDef bd;
+        bd.type = b2_dynamicBody;
+        bd.position = startPos + b2Vec2(-0.60f, 0.80f);
+        p.body = mWorld->CreateBody(&bd);
+        if (p.body) {
+            b2Vec2 rverts[4];
+            rverts[0].Set(-0.8f, -0.6f);
+            rverts[1].Set( 1.5f, -0.6f);
+            rverts[2].Set( 0.9f,  0.1f);
+            rverts[3].Set(-0.3f,  0.4f);
+            b2PolygonShape rshape;
+            rshape.Set(rverts, 4);
+            b2FixtureDef rfd;
+            rfd.shape = &rshape;
+            rfd.density = 0.5f;
+            rfd.friction = 0.2f;
+            rfd.restitution = 0.0f;
+            rfd.filter.categoryBits = CAT_CHASSIS;
+            rfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+            p.body->CreateFixture(&rfd);
+            b2WeldJointDef wjd;
+            wjd.Initialize(mChassis, p.body, p.body->GetPosition());
+            wjd.collideConnected = false;
+            p.joint = mWorld->CreateJoint(&wjd);
+            p.prevPos = p.body->GetPosition();
+            p.prevAngle = p.body->GetAngle();
+        }
+    }
+
+    // [1] Rear Engine Pod & [2] Front Engine Pod
+    for (int idx = 1; idx <= 2; ++idx) {
+        ElectricPart& p = mElectricParts[idx];
+        int lvl = (idx == 1) ? rearEngLvl : frontEngLvl;
+        p.tex.LoadPNG("assets/car-electric-engine.png");
+        float sz = 128.0f / (220.0f - 4.8f * (float)lvl);
+        p.width = sz;
+        p.height = sz;
+        p.breakable = false;
+        float xOff = (idx == 1) ? (-1.30f - 0.004f * (float)lvl) : (1.30f + 0.004f * (float)lvl);
+        float yOff = -0.45f + 0.01f * (float)lvl;
+        b2BodyDef bd;
+        bd.type = b2_dynamicBody;
+        bd.position = startPos + b2Vec2(xOff, yOff);
+        p.body = mWorld->CreateBody(&bd);
+        if (p.body) {
+            b2PolygonShape eshape;
+            float hx = 0.50f + 0.05f * (float)tiresLvl;
+            float hy = 0.20f + 0.05f * (float)tiresLvl;
+            eshape.SetAsBox(hx, hy);
+            b2FixtureDef efd;
+            efd.shape = &eshape;
+            efd.density = 0.1f + 0.05f * (float)tiresLvl;
+            efd.friction = 0.2f;
+            efd.restitution = 0.0f;
+            efd.filter.categoryBits = CAT_CHASSIS;
+            efd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            p.body->CreateFixture(&efd);
+            b2WeldJointDef wjd;
+            wjd.Initialize(mChassis, p.body, p.body->GetPosition());
+            wjd.collideConnected = false;
+            p.joint = mWorld->CreateJoint(&wjd);
+            p.prevPos = p.body->GetPosition();
+            p.prevAngle = p.body->GetAngle();
+        }
+    }
+}
+
+void PlayerCar::DetachElectricRoof() {
+    ElectricPart& p = mElectricParts[0];
+    if (!p.body || p.detached) return;
+    p.pendingDetach = false;
+    p.detached = true;
+    p.fadeTimer = 6.0f;
+    if (p.joint && mWorld) {
+        mWorld->DestroyJoint(p.joint);
+        p.joint = NULL;
+    }
+    b2Vec2 cVel = mChassis ? mChassis->GetLinearVelocity() : b2Vec2(0.0f, 0.0f);
+    p.body->SetLinearVelocity(cVel + b2Vec2(-0.5f, 2.2f));
+    p.body->SetAngularVelocity(2.5f);
+    if (mElectricCrashTimer <= 0.0f) {
+        AudioEngine::PlaySFX(SFX_CRASH2);
+        mElectricCrashTimer = 1.0f;
+    }
+}
+
+void PlayerCar::UpdateElectricParts(float dt) {
+    if (!mIsElectric || !mChassis || !mWorld) return;
+    if (mElectricCrashTimer > 0.0f) {
+        mElectricCrashTimer -= dt;
+        if (mElectricCrashTimer < 0.0f) mElectricCrashTimer = 0.0f;
+    }
+    ElectricPart& roof = mElectricParts[0];
+    if (roof.body) {
+        if (!roof.detached && !roof.pendingDetach && roof.joint) {
+            bool touchingTerrain = false;
+            for (b2ContactEdge* ce = roof.body->GetContactList(); ce; ce = ce->next) {
+                if (ce->contact && ce->contact->IsTouching()) {
+                    b2Fixture* fA = ce->contact->GetFixtureA();
+                    b2Fixture* fB = ce->contact->GetFixtureB();
+                    if (!fA->IsSensor() && !fB->IsSensor()) {
+                        b2Fixture* other = (fA->GetBody() == roof.body) ? fB : fA;
+                        if ((other->GetFilterData().categoryBits & (CAT_TERRAIN | CAT_OBSTACLE)) != 0) {
+                            touchingTerrain = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            float invDt = (dt > 1e-4f) ? (1.0f / dt) : 60.0f;
+            if (touchingTerrain && roof.joint->GetReactionForce(invDt).Length() * dt > 0.5f) {
+                roof.pendingDetach = true;
+            }
+        }
+        if (roof.pendingDetach && !roof.detached) {
+            DetachElectricRoof();
+        } else if (roof.detached && roof.fadeTimer > 0.0f) {
+            roof.fadeTimer -= dt;
+            if (roof.fadeTimer < 0.0f) roof.fadeTimer = 0.0f;
+        }
+    }
+}
+
 void PlayerCar::DetachBreakableParts() {
     if (!mChassis) return;
     if (mIsPoliceCar) {
@@ -1178,6 +1354,10 @@ void PlayerCar::DetachBreakableParts() {
         }
         return;
     }
+    if (mIsElectric) {
+        DetachElectricRoof();
+        return;
+    }
     for (int i = 0; i < mPartCount; ++i) {
         if (mParts[i].breakable && !mParts[i].detached) {
             DetachPart(i, b2Vec2((i % 2 == 0) ? 0.4f : -0.4f, 1.0f), 1.8f);
@@ -1186,7 +1366,7 @@ void PlayerCar::DetachBreakableParts() {
 }
 
 void PlayerCar::OnImpact(float normalImpulse, const b2Vec2& worldPoint) {
-    float minImp = (mIsPoliceCar || mIsAmbulance) ? 0.5f : 5.5f;
+    float minImp = (mIsPoliceCar || mIsAmbulance || mIsElectric) ? 0.5f : 5.5f;
     if (normalImpulse <= minImp) return;
     if (!mHasPendingImpact || normalImpulse > mPendingImpactImpulse) {
         mHasPendingImpact = true;
@@ -1234,6 +1414,14 @@ void PlayerCar::ProcessPendingImpact() {
             }
             if (bestIdx >= 0 && bestDistSq < 12.0f) {
                 mAmbParts[bestIdx].pendingDetach = true;
+            }
+        }
+        return;
+    }
+    if (mIsElectric) {
+        if (imp > 0.5f && mElectricParts[0].body && !mElectricParts[0].detached && !mElectricParts[0].pendingDetach) {
+            if (b2DistanceSquared(mElectricParts[0].body->GetPosition(), pt) < 12.0f) {
+                mElectricParts[0].pendingDetach = true;
             }
         }
         return;
@@ -1340,6 +1528,14 @@ void PlayerCar::CapturePreviousTransforms() {
             }
         }
     }
+    if (mIsElectric) {
+        for (int i = 0; i < 3; ++i) {
+            if (mElectricParts[i].body) {
+                mElectricParts[i].prevPos = mElectricParts[i].body->GetPosition();
+                mElectricParts[i].prevAngle = mElectricParts[i].body->GetAngle();
+            }
+        }
+    }
 }
 
 PlayerCar::~PlayerCar() {
@@ -1385,6 +1581,20 @@ PlayerCar::~PlayerCar() {
             if (mAmbParts[i].body) {
                 mWorld->DestroyBody(mAmbParts[i].body);
                 mAmbParts[i].body = NULL;
+            }
+        }
+    }
+    if (mIsElectric && mWorld) {
+        for (int i = 0; i < 3; ++i) {
+            if (mElectricParts[i].joint) {
+                mWorld->DestroyJoint(mElectricParts[i].joint);
+                mElectricParts[i].joint = NULL;
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (mElectricParts[i].body) {
+                mWorld->DestroyBody(mElectricParts[i].body);
+                mElectricParts[i].body = NULL;
             }
         }
     }
@@ -1590,6 +1800,9 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
     } else if (mIsAmbulance) {
         if (lvl > 25) lvl = 25;
         mult = 1.5f - (float)lvl * (0.92f / 25.0f);
+    } else if (mIsElectric) {
+        if (lvl > 20) lvl = 20;
+        mult = 1.0f - (float)lvl * (0.35f / 21.0f);
     }
     if (mult < 0.25f) mult = 0.25f;
     return mult;
@@ -1599,6 +1812,7 @@ void PlayerCar::Update(float dt) {
     ProcessPendingImpact();
     UpdatePoliceParts(dt);
     UpdateAmbulanceParts(dt);
+    UpdateElectricParts(dt);
 
     if ((mIsPoliceCar || mIsAmbulance) && mSirenActive && !mIsDead && IsEmergencyLampIntact()) {
         mPoliceLightPhase += (mPoliceLightDirPos ? 11.6f : -11.6f) * dt;
@@ -1688,7 +1902,18 @@ void PlayerCar::Update(float dt) {
     }
 
     // 1. Original mTurbo ramp (libgame.so [esi+0xf4])
-    if (mIsPoliceCar) {
+    if (mIsElectric) {
+        int frontEngLvl = (mAWDLevel > 18) ? 18 : ((mAWDLevel < 0) ? 0 : mAWDLevel);
+        const float maxBoost = 5.0f;
+        int rateLvl = (frontEngLvl > 1) ? (frontEngLvl - 1) : 0;
+        float boostRate = 0.8f * powf(1.08f, (float)rateLvl);
+        if (mThrottleActive && !mOutOfFuel) {
+            mElectricBoost = clampf(mElectricBoost + ((0.75f * mElectricBoost + 0.35f) * boostRate) * dt, 0.0f, maxBoost);
+        } else {
+            mElectricBoost = clampf(mElectricBoost - (4.0f * mElectricBoost + 1.0f) * dt, 0.0f, maxBoost);
+        }
+        mTurbo = mElectricBoost;
+    } else if (mIsPoliceCar) {
         int engLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
         float maxPolTurbo = 0.5f * powf(1.15f, (float)engLvl);
         int rateLvl = (engLvl > 1) ? (engLvl - 1) : 0;
@@ -1943,6 +2168,79 @@ void PlayerCar::Update(float dt) {
             if (mAirFrames > 5 && mChassis) {
                 float airScale = clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
                 mChassis->ApplyTorque(90.0f * airScale, true);
+            }
+        } else {
+            mRearJoint->EnableMotor(false);
+            if (mFrontJoint) {
+                mFrontJoint->EnableMotor(false);
+            }
+        }
+    } else if (mIsElectric) {
+        int rearEngLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        int frontEngLvl = (mAWDLevel > 18) ? 18 : ((mAWDLevel < 0) ? 0 : mAWDLevel);
+        int tiresLvl = (mTireLevel > 16) ? 16 : ((mTireLevel < 0) ? 0 : mTireLevel);
+        float tireBonus = 20.0f * powf(1.0f - (float)tiresLvl / 18.0f, 2.0f);
+        float rearMaxSpeed = 4.0f * powf(1.11f, (float)rearEngLvl) + tireBonus;
+        float frontMaxSpeed = 4.0f * powf(1.11f, (float)frontEngLvl) + tireBonus;
+        maxSpeed = (rearMaxSpeed > frontMaxSpeed) ? rearMaxSpeed : frontMaxSpeed;
+        engineTorque = 50.0f;
+        if (mThrottleActive && !mOutOfFuel) {
+            float wRear = fabsf(mRearWheel->GetAngularVelocity());
+            float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+            float rearRatio = powf(clampf(rearMaxSpeed - wRear, 0.0f, 1.0f), 4.05f);
+            float frontRatio = powf(clampf(frontMaxSpeed - wFront, 0.0f, 1.0f), 4.05f);
+            float rearTrq = engineTorque * 0.5f * (rearRatio + mElectricBoost);
+            float frontTrq = engineTorque * 0.5f * (frontRatio + mElectricBoost);
+            mRearJoint->SetMotorSpeed(-rearMaxSpeed);
+            mRearJoint->SetMaxMotorTorque(rearTrq);
+            mRearJoint->EnableMotor(true);
+            if (mFrontJoint) {
+                mFrontJoint->SetMotorSpeed(-frontMaxSpeed);
+                mFrontJoint->SetMaxMotorTorque(frontTrq);
+                mFrontJoint->EnableMotor(true);
+            }
+            if (mAirFrames <= 5 && mElectricBoost >= 5.0f && mChassis) {
+                float cAng = mChassis->GetAngle();
+                b2Vec2 fwd(cosf(cAng), sinf(cAng));
+                mChassis->ApplyForceToCenter(10.0f * fwd, true);
+            }
+            if (mAirFrames > 5 && mChassis) {
+                float airScale = clampf((float)(mAirFrames - 5) * 0.0625f, 0.0f, 1.0f) *
+                                 clampf(1.0f - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
+                mChassis->ApplyTorque(210.0f * airScale, true);
+            }
+        } else if (mBrakeActive && !mOutOfFuel) {
+            float vx = mChassis->GetLinearVelocity().x;
+            if (vx > 2.5f) {
+                float brkTrq = (mAirFrames <= 5) ? 50.0f : 2.5f;
+                mRearJoint->SetMotorSpeed(0.0f);
+                mRearJoint->SetMaxMotorTorque(brkTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(0.0f);
+                    mFrontJoint->SetMaxMotorTorque(brkTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            } else {
+                float wRear = fabsf(mRearWheel->GetAngularVelocity());
+                float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+                float rearRatio = powf(clampf(rearMaxSpeed - wRear, 0.0f, 1.0f), 4.05f);
+                float frontRatio = powf(clampf(frontMaxSpeed - wFront, 0.0f, 1.0f), 4.05f);
+                float rearTrq = engineTorque * 0.5f * rearRatio;
+                float frontTrq = engineTorque * 0.5f * frontRatio;
+                mRearJoint->SetMotorSpeed(rearMaxSpeed);
+                mRearJoint->SetMaxMotorTorque(rearTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(frontMaxSpeed);
+                    mFrontJoint->SetMaxMotorTorque(frontTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            }
+            if (mAirFrames > 4 && mChassis) {
+                float airScale = clampf((float)(mAirFrames - 4) * 0.0625f, 0.0f, 1.0f) *
+                                 clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
+                mChassis->ApplyTorque(210.0f * airScale, true);
             }
         } else {
             mRearJoint->EnableMotor(false);
@@ -2208,7 +2506,7 @@ void PlayerCar::Update(float dt) {
         mOutOfFuel = true;
     }
 
-    // 5. Engine rev modulation for sound
+    // 5. Engine rev & electric throttle modulation for sound/RPM dial
     float targetRev = 0.0f;
     if (mThrottleActive && !mOutOfFuel) {
         float speed = fabsf(mRearWheel->GetAngularVelocity()) / maxSpeed;
@@ -2218,6 +2516,10 @@ void PlayerCar::Update(float dt) {
         targetRev = 0.25f;
     }
     mEngineRev += (targetRev - mEngineRev) * 10.0f * dt;
+    if (mIsElectric) {
+        float targetThrottle = (mThrottleActive && !mOutOfFuel) ? 1.0f : 0.0f;
+        mElectricThrottleSmooth += (targetThrottle - mElectricThrottleSmooth) * fminf(1.0f, 10.0f * dt);
+    }
 
     float atmoDensity = 1.0f;
     if (mTerrain) {
@@ -2446,6 +2748,25 @@ void PlayerCar::RenderSuspension(float alpha, const b2Vec2& chassisPos, float ch
     (void)rearPos; (void)frontPos; (void)hasRear; (void)hasFront;
 }
 
+static void DrawElectricWheelGlow(Texture* softTex, Texture* coreTex, const b2Vec2& pos, float radius, float charge) {
+    if (charge <= 0.02f) return;
+    unsigned int haloAlpha = (unsigned int)(180.0f * charge);
+    unsigned int coreAlpha = (unsigned int)(220.0f * charge);
+    if (haloAlpha > 255) haloAlpha = 255;
+    if (coreAlpha > 255) coreAlpha = 255;
+    // ABGR (0xAABBGGRR): high B, medium G, low R for crisp electric cyan-blue
+    unsigned int haloCol = (haloAlpha << 24) | (0xFFu << 16) | (150u << 8) | 30u;
+    unsigned int coreCol = (coreAlpha << 24) | (0xFFu << 16) | (225u << 8) | 140u;
+    if (softTex && softTex->GetWidth() > 0) {
+        float haloSz = 2.6f * radius * (0.7f + 0.5f * charge);
+        Renderer2D::DrawSprite(softTex, pos.x, pos.y, haloSz, haloSz, 0.0f, haloCol);
+    }
+    if (coreTex && coreTex->GetWidth() > 0) {
+        float coreSz = 1.8f * radius * (0.6f + 0.4f * charge);
+        Renderer2D::DrawSprite(coreTex, pos.x, pos.y, coreSz, coreSz, 0.0f, coreCol);
+    }
+}
+
 void PlayerCar::Render(float alpha) {
     if (!mChassis) return;
 
@@ -2520,12 +2841,12 @@ void PlayerCar::Render(float alpha) {
     bool wheelsBehindChassis = isHippie || isJeep || (strcmp(cid, "touristbus") == 0);
     if (wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
         if (mRearWheel) {
-            float rearRadius = (mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius;
+            float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);
             float diameter = rearRadius * 2.15f;
             Renderer2D::DrawSprite(&mTexTire, rearPos.x, rearPos.y, diameter, diameter, rearAngle);
         }
         if (mFrontWheel && !singleWheel) {
-            float frontRadius = (mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius;
+            float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
             float diameter = frontRadius * 2.15f;
             Renderer2D::DrawSprite(&mTexFrontTire, frontPos.x, frontPos.y, diameter, diameter, frontAngle);
         }
@@ -2549,6 +2870,16 @@ void PlayerCar::Render(float alpha) {
                 float pAng = LerpAngle(pt.prevAngle, pt.body->GetAngle(), alpha) + pt.drawAngleOffset;
                 Renderer2D::DrawSprite(&pt.tex, pPos.x, pPos.y, pt.width, pt.height, pAng);
             }
+        }
+    }
+
+    if (mIsElectric) {
+        ElectricPart& p = mElectricParts[0];
+        if (!p.detached && p.body && p.tex.GetWidth() > 0) {
+            b2Vec2 pPos = (1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition();
+            float pAng = LerpAngle(p.prevAngle, p.body->GetAngle(), alpha);
+            b2Vec2 drawPos = pPos + b2Mul(b2Rot(pAng), b2Vec2(0.444444f, -0.111111f));
+            Renderer2D::DrawSprite(&p.tex, drawPos.x, drawPos.y, p.width, p.height, pAng);
         }
     }
 
@@ -2609,6 +2940,16 @@ void PlayerCar::Render(float alpha) {
                 }
             }
         }
+        if (mIsElectric) {
+            for (int i = 1; i <= 2; ++i) {
+                ElectricPart& p = mElectricParts[i];
+                if (!p.detached && p.body && p.tex.GetWidth() > 0) {
+                    b2Vec2 pPos = (1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition();
+                    float pAng = LerpAngle(p.prevAngle, p.body->GetAngle(), alpha);
+                    Renderer2D::DrawSprite(&p.tex, pPos.x, pPos.y, p.width, p.height, pAng);
+                }
+            }
+        }
         for (int i = 0; i < mPartCount; ++i) {
             CarAttachment& p = mParts[i];
             Texture* drawTex = (p.useAltTex && p.altTex.GetWidth() > 0) ? &p.altTex : &p.tex;
@@ -2649,7 +2990,7 @@ void PlayerCar::Render(float alpha) {
     } else {
         bool isTractor = (strcmp(cid, "tractor") == 0);
         if (mRearWheel && !wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
-            float rearRadius = (mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius;
+            float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);
             if (isTractor) {
                 const float softR = 1.09f;
                 float rimScale[16];
@@ -2682,6 +3023,11 @@ void PlayerCar::Render(float alpha) {
                 }
                 Renderer2D::DrawSoftWheel(&mTexTire, rearPos.x, rearPos.y, softR, rearAngle, rimScale);
             } else {
+                if (mIsElectric) {
+                    float charge = GetElectricChargeRatio();
+                    if (mThrottleActive && !mOutOfFuel && charge < 0.15f) charge = 0.15f;
+                    DrawElectricWheelGlow(&mTexElectricGlowSoft, &mTexElectricGlowCore, rearPos, rearRadius, charge);
+                }
                 float diameter = rearRadius * 2.15f;
                 Renderer2D::DrawSprite(&mTexTire, rearPos.x, rearPos.y, diameter, diameter, rearAngle);
             }
@@ -2698,7 +3044,12 @@ void PlayerCar::Render(float alpha) {
         }
 
         if (mFrontWheel && !singleWheel && !wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
-            float frontRadius = (mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius;
+            float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
+            if (mIsElectric) {
+                float charge = GetElectricChargeRatio();
+                if (mThrottleActive && !mOutOfFuel && charge < 0.15f) charge = 0.15f;
+                DrawElectricWheelGlow(&mTexElectricGlowSoft, &mTexElectricGlowCore, frontPos, frontRadius, charge);
+            }
             float diameter = isTractor ? (frontRadius * 2.00f) : (frontRadius * 2.15f);
             Renderer2D::DrawSprite(&mTexFrontTire, frontPos.x, frontPos.y, diameter, diameter, frontAngle);
         }
@@ -2742,6 +3093,18 @@ void PlayerCar::Render(float alpha) {
                 unsigned int col = (a << 24) | 0x00FFFFFFu;
                 Renderer2D::DrawSprite(&p.tex, pPos.x, pPos.y, p.width, p.height, pAng, col);
             }
+        }
+    }
+    if (mIsElectric) {
+        ElectricPart& p = mElectricParts[0];
+        if (p.detached && p.fadeTimer > 0.0f && p.body && p.tex.GetWidth() > 0) {
+            b2Vec2 pPos = (1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition();
+            float pAng = LerpAngle(p.prevAngle, p.body->GetAngle(), alpha);
+            b2Vec2 drawPos = pPos + b2Mul(b2Rot(pAng), b2Vec2(0.444444f, -0.111111f));
+            float fade = (p.fadeTimer < 2.0f) ? clampf(p.fadeTimer * 0.5f, 0.0f, 1.0f) : 1.0f;
+            unsigned int a = (unsigned int)(fade * 255.0f);
+            unsigned int col = (a << 24) | 0x00FFFFFFu;
+            Renderer2D::DrawSprite(&p.tex, drawPos.x, drawPos.y, p.width, p.height, pAng, col);
         }
     }
     for (int i = 0; i < mPartCount; ++i) {

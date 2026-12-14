@@ -44,6 +44,8 @@ public:
 
     static void PlaySFX(SoundEffect sfx);
     static void UpdateEngineSound(float rev, bool active, float dt = 0.0166667f);
+    static void UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt = 0.0166667f);
+    static void UpdateTurboSound(float boostRatio, bool active);
     static void LoadVehicleEngine(const char* vehicleId);
 
     static void PauseAll();
@@ -80,10 +82,15 @@ public:
 private:
     static SoundBuffer mSfxBuffers[SFX_COUNT];
     static SoundBuffer mEngineBuffer;
+    static SoundBuffer mTurboBuffer;
 
     static float mTargetPitch;
     static float mEnginePitch;
+    static float mEngineGain;
     static bool mEngineActive;
+    static float mTurboPitch;
+    static float mTurboGain;
+    static bool mTurboActive;
     static bool mPaused;
     static float mMusicVolume;
     static float mSFXVolume;

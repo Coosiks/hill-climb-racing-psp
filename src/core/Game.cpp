@@ -230,6 +230,8 @@ bool Game::Init() {
     mTexProgressBar.LoadPNG("assets/progressbar.png");
     mTexMeterRpm.LoadPNG("assets/lowres-meter-rpm.png");
     mTexMeterBoost.LoadPNG("assets/lowres-meter-boost.png");
+    mTexMeterOverheat.LoadPNG("assets/lowres-meter-overheat.png");
+    mTexMeterOverheatElectric.LoadPNG("assets/meter-overheat-electric.png");
     mTexMeterNeedle.LoadPNG("assets/meter-needle.png");
 #if defined(__PSP__)
     mTexPedalGas.LoadPNG("assets/lowres-pedal-gas-normal.png");
@@ -252,6 +254,8 @@ bool Game::Init() {
     mTexUpgDownforce.LoadPNG("assets/MainMenuUpgradeDownforce.png");
     mTexUpgBoost.LoadPNG("assets/MainMenuUpgradeBoost.png");
     mTexUpgThruster.LoadPNG("assets/MainMenuUpgradeThruster.png");
+    mTexUpgBatteryCar.LoadPNG("assets/MainMenuUpgradeBatteryCar.png");
+    mTexUpgTiresSize.LoadPNG("assets/MainMenuUpgradeTiresSize.png");
 
     mTexMenuTitlebar.LoadPNG("assets/menu-titlebar.png");
     mTexButtonSmall.LoadPNG("assets/button-small.png");
@@ -504,7 +508,7 @@ void Game::StartRace() {
     AudioEngine::LoadVehicleEngine(vConfig ? vConfig->id : "jeep");
 
     const char* fIconPath = "assets/fuel-icon.png";
-    if (vConfig && strcmp(vConfig->id, "onewheeler") == 0) {
+    if (vConfig && (strcmp(vConfig->id, "onewheeler") == 0 || strcmp(vConfig->id, "electric") == 0)) {
         fIconPath = "assets/fuel-icon-battery.png";
     }
     if (!mTexFuelIcon.LoadPNG(fIconPath) && strcmp(fIconPath, "assets/fuel-icon.png") != 0) {
@@ -527,6 +531,7 @@ void Game::EndRace() {
     AudioEngine::StopMusic();
     AudioEngine::StopAllSFX();
     AudioEngine::UpdateEngineSound(0.0f, false);
+    AudioEngine::UpdateTurboSound(0.0f, false);
     mAccumulator = 0.0f;
     mMilestoneTimer = 0.0f;
     mMilestoneCoins = 0;
@@ -965,6 +970,12 @@ void Game::RenderGarage() {
     g.upgradeNames[1] = "SUSPENSION";
     g.upgradeNames[2] = "TIRES";
     g.upgradeNames[3] = fourthName;
+    if (vConfig && strcmp(vConfig->id, "electric") == 0) {
+        g.upgradeNames[0] = "ENGINE REAR";
+        g.upgradeNames[1] = "BATTERY";
+        g.upgradeNames[2] = "TIRE SIZE";
+        g.upgradeNames[3] = "ENGINE FRONT";
+    }
     for (int i = 0; i < 4; ++i) {
         g.upgradeLevels[i] = PlayerInfo::GetVehicleUpgrade(vHash, i);
         g.maxUpgradeLevels[i] = Config::GetVehicleMaxUpgradeLevel(vConfig, i);
@@ -995,6 +1006,11 @@ void Game::RenderGarage() {
     tex.upgIcons[1] = &mTexUpgSusp;
     tex.upgIcons[2] = &mTexUpgTires;
     tex.upgIcons[3] = fourthTex;
+    if (vConfig && strcmp(vConfig->id, "electric") == 0) {
+        tex.upgIcons[1] = (mTexUpgBatteryCar.GetWidth() > 0) ? &mTexUpgBatteryCar : &mTexUpgFuel;
+        tex.upgIcons[2] = (mTexUpgTiresSize.GetWidth() > 0) ? &mTexUpgTiresSize : &mTexUpgTires;
+        tex.upgIcons[3] = &mTexUpgEngine;
+    }
 
     Game::RenderGarageOverlay(g, mFont, tex);
 }
@@ -1269,7 +1285,15 @@ void Game::UpdatePlaying(float frameTime) {
     // Engine Audio, Music Stream & HUD Dial Smoothing
     if (mCar) {
         bool carActive = !mCar->IsDead() && !mCar->IsOutOfFuel();
-        AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
+        if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "electric") == 0) {
+            AudioEngine::UpdateElectricEngineSound(mCar->GetElectricThrottleSmooth(),
+                                                   mCar->GetElectricWheelRPM(),
+                                                   carActive, frameTime);
+            AudioEngine::UpdateTurboSound(mCar->GetElectricChargeRatio(), carActive);
+        } else {
+            AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
+            AudioEngine::UpdateTurboSound(0.0f, false);
+        }
         AudioEngine::UpdateMusicStream();
 
         mHudTime += frameTime;
@@ -1279,7 +1303,7 @@ void Game::UpdatePlaying(float frameTime) {
 
         float targetBoost = 0.0f;
         if (carActive) {
-            if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "electric") == 0)) {
                 targetBoost = mCar->GetBoostGauge();
             } else {
                 float speedNorm = mCar->GetSpeedKmH() / 70.0f;
@@ -1473,7 +1497,13 @@ void Game::RenderHUD() {
     tex.progressBg = &mTexProgressBg;
     tex.progressBar = &mTexProgressBar;
     tex.meterRpm = &mTexMeterRpm;
-    tex.meterBoost = &mTexMeterBoost;
+    bool isElectric = (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "electric") == 0);
+    tex.meterBoost = (isElectric && mTexMeterOverheat.GetWidth() > 0)
+        ? &mTexMeterOverheat
+        : &mTexMeterBoost;
+    tex.meterOverheatElectric = (isElectric && mTexMeterOverheatElectric.GetWidth() > 0)
+        ? &mTexMeterOverheatElectric
+        : NULL;
     tex.meterNeedle = &mTexMeterNeedle;
     tex.pedalGas = &mTexPedalGas;
     tex.pedalGasPressed = &mTexPedalGasPressed;
@@ -1599,6 +1629,7 @@ void Game::RenderPause() {
 
 void Game::UpdateGameOver(float frameTime) {
     AudioEngine::UpdateEngineSound(0.0f, false, Config::Physics.fixed_timestep);
+    AudioEngine::UpdateTurboSound(0.0f, false);
     AudioEngine::UpdateMusicStream();
 
     // Advance post-crash physics & flying detached parts with fixed-timestep accumulator

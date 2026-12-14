@@ -276,7 +276,7 @@ int main(int argc, char** argv) {
 
     bool vehiclesLoaded = Config::LoadVehicles("config/vehicles.cfg");
     TEST_CHECK(vehiclesLoaded, "Failed to load config/vehicles.cfg");
-    TEST_CHECK(Config::VehicleCount == 12, "Config::VehicleCount must be exactly 12");
+    TEST_CHECK(Config::VehicleCount == 13, "Config::VehicleCount must be exactly 13");
 
     // Ensure mock assets if running in clean CI environment without APK
     EnsureMockEnvironment();

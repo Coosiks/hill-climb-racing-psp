@@ -31,6 +31,7 @@ struct HudTextures {
     Texture* progressBar;
     Texture* meterRpm;
     Texture* meterBoost;
+    Texture* meterOverheatElectric;
     Texture* meterNeedle;
     Texture* pedalGas;
     Texture* pedalGasPressed;
@@ -306,6 +307,8 @@ private:
     Texture mTexProgressBar;
     Texture mTexMeterRpm;
     Texture mTexMeterBoost;
+    Texture mTexMeterOverheat;
+    Texture mTexMeterOverheatElectric;
     Texture mTexMeterNeedle;
     Texture mTexPedalGas;
     Texture mTexPedalGasPressed;
@@ -320,6 +323,8 @@ private:
     Texture mTexUpgDownforce;
     Texture mTexUpgBoost;
     Texture mTexUpgThruster;
+    Texture mTexUpgBatteryCar;
+    Texture mTexUpgTiresSize;
     Texture mTexStageCarousel[3];
     Texture mTexVehicleCarousel[3];
     Texture mTexMenuTitlebar;
@@ -494,6 +499,18 @@ inline void Game::RenderHUDOverlay(const HudState& hud, Font& font, const HudTex
 
     if (tex.meterBoost && tex.meterBoost->GetWidth() > 0) {
         Renderer2D::DrawSpriteScreen(tex.meterBoost, 244.0f, 208.0f, 58.0f, 58.0f);
+    }
+    if (tex.meterOverheatElectric && tex.meterOverheatElectric->GetWidth() > 0) {
+        unsigned int badgeAlpha = (unsigned int)(110.0f + 145.0f * boostVal);
+        if (badgeAlpha > 255) badgeAlpha = 255;
+        unsigned int badgeCol = (badgeAlpha << 24) | 0x00FFFFFFu;
+        if (boostVal > 0.70f) {
+            float pulse = 0.5f + 0.5f * sinf(hud.hudTime * 14.0f);
+            unsigned int r = (unsigned int)(100.0f + 155.0f * pulse);
+            unsigned int g = (unsigned int)(210.0f + 45.0f * pulse);
+            badgeCol = 0xFF000000u | (0xFFu << 16) | (g << 8) | r;
+        }
+        Renderer2D::DrawSpriteScreen(tex.meterOverheatElectric, 264.0f, 243.5f, 18.0f, 18.0f, badgeCol);
     }
     if (tex.meterNeedle && tex.meterNeedle->GetWidth() > 0) {
         float boostAngle = (-135.0f + 270.0f * boostVal) * kDegToRad;

@@ -76,7 +76,7 @@ int main() {
     printf("=================================================================\n\n");
 
     TEST_CHECK(Config::LoadAll(""), "Config::LoadAll must succeed");
-    TEST_CHECK(Config::VehicleCount == 12, "VehicleCount must be 12");
+    TEST_CHECK(Config::VehicleCount == 13, "VehicleCount must be 13");
     TEST_CHECK(Config::StageCount == STAGE_COUNT, "StageCount must be 10");
 
     int failures = 0;
@@ -84,7 +84,7 @@ int main() {
     // -----------------------------------------------------------------
     // Sub-test A: All 11 Vehicles Drive & Stability (lvl 0 & max lvl)
     // -----------------------------------------------------------------
-    printf("[Sub-test A] All 12 vehicles on countryside (240 steps @ 60Hz, lvl 0 & max lvl)...\n");
+    printf("[Sub-test A] All 13 vehicles on countryside (240 steps @ 60Hz, lvl 0 & max lvl)...\n");
     printf("  %-14s | %-5s | %-9s | %-8s | %-6s\n", "Vehicle", "Level", "Dist(m)", "PeakBdy", "Status");
     printf("  ----------------------------------------------------------\n");
 
@@ -295,6 +295,51 @@ int main() {
         game.EndRace();
         bool ok = finite && (peakBodies <= 55);
         printf("  forest+amb_l%-2d | %9.2f | %8d | %s\n", lvl, distX, peakBodies, ok ? "PASS" : "FAIL");
+        if (!ok) failures++;
+    }
+    int elecIdx = -1;
+    for (int v = 0; v < Config::VehicleCount; ++v) {
+        if (strcmp(Config::Vehicles[v].id, "electric") == 0) { elecIdx = v; break; }
+    }
+    TEST_CHECK(elecIdx >= 0, "electric must exist in Config::Vehicles");
+    for (int pass = 0; pass < 2; ++pass) {
+        const VehicleConfig& vc = Config::Vehicles[elecIdx];
+        int lvl = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, 0);
+        PlayerInfo::Reset();
+        PlayerInfo::UnlockStage(PlayerInfo::HashId("forest"));
+        uint32_t vh = PlayerInfo::HashId(vc.id);
+        PlayerInfo::UnlockVehicle(vh);
+        for (int s = 0; s < 4; ++s) {
+            int slotLvl = (pass == 0) ? 0 : Config::GetVehicleMaxUpgradeLevel(&vc, s);
+            PlayerInfo::SetVehicleUpgrade(vh, s, slotLvl);
+        }
+
+        Game game;
+        game.SetCurrentStage(STAGE_FOREST);
+        game.SetCurrentVehicle(elecIdx);
+        game.StartRace();
+
+        PlayerCar* car = game.GetCar();
+        b2World* world = game.GetPhysics() ? game.GetPhysics()->GetWorld() : NULL;
+        TEST_CHECK(car != NULL && world != NULL, "Game must spawn electric on forest");
+
+        int peakBodies = world->GetBodyCount();
+        bool finite = true;
+        System::ButtonsHeld = PSP_CTRL_RTRIGGER;
+        for (int step = 0; step < 600; ++step) {
+            if (car->GetFuel() < 20.0f) car->AddFuel(100.0f);
+            game.UpdatePhysicsStep(FIXED_TIMESTEP);
+            int bc = world->GetBodyCount();
+            if (bc > peakBodies) peakBodies = bc;
+            if (!AllBodiesFinite(world)) { finite = false; break; }
+            if (car->IsDead()) break;
+        }
+        System::ButtonsHeld = 0;
+
+        float distX = car->GetPosition().x;
+        game.EndRace();
+        bool ok = finite && (peakBodies <= 55);
+        printf("  forest+elec_l%-2d| %9.2f | %8d | %s\n", lvl, distX, peakBodies, ok ? "PASS" : "FAIL");
         if (!ok) failures++;
     }
     printf("  -> Sub-test B complete\n\n");

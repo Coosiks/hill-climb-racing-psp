@@ -1086,7 +1086,7 @@ float Terrain::GetBeltSpeedForFixture(const b2Fixture* fix) const {
 void Terrain::SetVehicleId(const char* vehicleId) {
     if (!vehicleId || !vehicleId[0]) return;
     const char* target = "assets/fuel-canister.png";
-    if (strcmp(vehicleId, "onewheeler") == 0) {
+    if (strcmp(vehicleId, "onewheeler") == 0 || strcmp(vehicleId, "electric") == 0) {
         target = "assets/fuel-battery.png";
     }
     if (strcmp(mFuelTexPath, target) == 0 && mTexFuel.GetWidth() > 0) {

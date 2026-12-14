@@ -88,6 +88,7 @@ private:
     DriverSeatType mSeatType;
     bool mIsHippie;
     bool mIsAmbulance;
+    bool mIsElectric;
     bool mIsTouristBus;
     bool mIsTractor;
     bool mIsJeep;

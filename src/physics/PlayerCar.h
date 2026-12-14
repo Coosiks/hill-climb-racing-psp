@@ -38,7 +38,26 @@ public:
     float GetInterpolatedAngle(float alpha) const;
     float GetSpeedKmH() const;
     float GetEngineRev() const { return mEngineRev; }
-    float GetBoostGauge() const { return mIsPoliceCar ? (0.755f * mPoliceTurbo) : -1.0f; }
+    float GetBoostGauge() const {
+        if (mIsPoliceCar) return 0.755f * mPoliceTurbo;
+        if (mIsElectric) {
+            float r = mElectricBoost / 5.0f;
+            return (r < 0.0f) ? 0.0f : ((r > 1.0f) ? 1.0f : r);
+        }
+        return -1.0f;
+    }
+    float GetElectricChargeRatio() const {
+        if (!mIsElectric) return 0.0f;
+        float r = mElectricBoost / 5.0f;
+        return (r < 0.0f) ? 0.0f : ((r > 1.0f) ? 1.0f : r);
+    }
+    float GetElectricThrottleSmooth() const { return mIsElectric ? mElectricThrottleSmooth : 0.0f; }
+    float GetElectricWheelRPM() const {
+        if (!mIsElectric) return 0.0f;
+        float rw = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
+        float fw = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+        return (rw > fw) ? rw : fw;
+    }
     void SetSirenActive(bool active) { mSirenActive = active; }
     bool IsSirenActive() const { return mSirenActive; }
     float GetFuel() const { return mFuel; }
@@ -84,7 +103,7 @@ public:
     b2Body* GetFrontWheelBody() const { return mFrontWheel; }
     int GetExtraWheelCount() const { return mExtraWheelCount; }
     const Texture& GetChassisTexture() const { return mTexChassis; }
-    int GetPartCount() const { return mIsPoliceCar ? 5 : (mIsAmbulance ? 7 : mPartCount); }
+    int GetPartCount() const { return mIsPoliceCar ? 5 : (mIsAmbulance ? 7 : (mIsElectric ? 3 : mPartCount)); }
     bool GetPartMetrics(int idx, float* outW, float* outH, int* outTexW, int* outTexH) const {
         if (mIsPoliceCar) {
             if (idx < 0 || idx >= 5) return false;
@@ -100,6 +119,14 @@ public:
             if (outH) *outH = mAmbParts[idx].height;
             if (outTexW) *outTexW = mAmbParts[idx].tex.GetWidth();
             if (outTexH) *outTexH = mAmbParts[idx].tex.GetHeight();
+            return true;
+        }
+        if (mIsElectric) {
+            if (idx < 0 || idx >= 3) return false;
+            if (outW) *outW = mElectricParts[idx].width;
+            if (outH) *outH = mElectricParts[idx].height;
+            if (outTexW) *outTexW = mElectricParts[idx].tex.GetWidth();
+            if (outTexH) *outTexH = mElectricParts[idx].tex.GetHeight();
             return true;
         }
         if (idx < 0 || idx >= mPartCount) return false;
@@ -319,6 +346,32 @@ private:
     void InitAmbulancePatient(const b2Vec2& chassisPos);
     void UpdateAmbulanceParts(float dt);
     void DetachAmbulancePart(int idx);
+
+    struct ElectricPart {
+        b2Body* body;
+        b2Joint* joint;
+        Texture tex;
+        float width;
+        float height;
+        bool breakable;
+        bool pendingDetach;
+        bool detached;
+        float fadeTimer;
+        b2Vec2 prevPos;
+        float prevAngle;
+    };
+    bool mIsElectric;
+    float mElectricBoost;
+    float mElectricThrottleSmooth;
+    float mElectricCrashTimer;
+    float mElectricTireRadius;
+    ElectricPart mElectricParts[3];
+    Texture mTexElectricGlowCore;
+    Texture mTexElectricGlowSoft;
+
+    void InitElectricParts(const b2Vec2& startPos);
+    void UpdateElectricParts(float dt);
+    void DetachElectricRoof();
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
 #endif

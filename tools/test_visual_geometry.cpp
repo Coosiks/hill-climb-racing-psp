@@ -37,10 +37,10 @@ static void GetPngOpaqueMetrics(const char* path, float* outBottomFrac, float* o
 
 int main() {
     printf("=================================================================\n");
-    printf("   HCR Audit Test: Visual Geometry & Proportions (All 12 Veh)    \n");
+    printf("   HCR Audit Test: Visual Geometry & Proportions (All 13 Veh)    \n");
     printf("=================================================================\n\n");
 
-    if (!Config::LoadAll("") || Config::VehicleCount != 12) {
+    if (!Config::LoadAll("") || Config::VehicleCount != 13) {
         fprintf(stderr, "FAIL: Config::LoadAll failed (VehicleCount=%d)\n", Config::VehicleCount);
         return 1;
     }
