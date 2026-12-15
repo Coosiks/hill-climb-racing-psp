@@ -211,6 +211,21 @@ void ParticleSystem::EmitWheelDirt(float wheelX, float wheelY, float wheelVx, fl
     SpawnParticle(wheelX, wheelY, vx, vy, life, startSize, endSize, dirtColor, PARTICLE_DIRT);
 }
 
+void ParticleSystem::EmitTireSmoke(float wheelX, float wheelY, float wheelVx, float alpha) {
+    float aClamp = (alpha < 0.0f) ? 0.0f : ((alpha > 1.0f) ? 1.0f : alpha);
+    uint8_t a = (uint8_t)(aClamp * 255.0f);
+    if (a == 0) return;
+
+    float vx = wheelVx * 0.15f + RandFloat(-0.6f, 0.6f);
+    float vy = RandFloat(0.4f, 1.3f);
+    float life = RandFloat(0.60f, 0.80f);
+    float startSize = RandFloat(0.22f, 0.34f);
+    float endSize = RandFloat(0.55f, 0.85f);
+    uint32_t smokeColor = ((uint32_t)a << 24) | 0x00FFFFFFu;
+
+    SpawnParticle(wheelX, wheelY, vx, vy, life, startSize, endSize, smokeColor, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+}
+
 void ParticleSystem::EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel) {
     (void)chassisVy;
     if (isDiesel) {

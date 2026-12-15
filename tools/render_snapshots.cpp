@@ -275,7 +275,7 @@ static void BlitCellDownsample2x(const uint8_t* src960x544, uint8_t* dstSheet, i
 // Vehicle & Stage Snapshot Runners
 // ============================================================================
 static bool RenderVehicleSnapshot(const VehicleConfig& vc, int frames, float zoom, bool throttle, int lvl,
-                                  uint8_t* outSheetClean, uint8_t* outSheetDebug, int sheetIdx, bool deadMode = false, bool detachMode = false, bool hideDoors = false) {
+                                  uint8_t* outSheetClean, uint8_t* outSheetDebug, int sheetIdx, bool deadMode = false, bool detachMode = false, bool hideDoors = false, bool cutawayMode = false) {
     const StageConfig* stg = Config::GetStage(STAGE_COUNTRYSIDE);
     float gravity = stg ? stg->gravity : GRAVITY_EARTH;
     uint32_t skyTop = stg ? stg->sky_color_top : 0xFFD87820;
@@ -341,6 +341,9 @@ static bool RenderVehicleSnapshot(const VehicleConfig& vc, int frames, float zoo
     if (hideDoors) {
         car.SetHideFrontAttachments(true);
     }
+    if (cutawayMode) {
+        car.SetPatientCutaway(true);
+    }
 
     Renderer2D::SetupCamera(camX, camY, zoom);
     terrain.Render(camX, camY, 1.0f);
@@ -363,6 +366,9 @@ static bool RenderVehicleSnapshot(const VehicleConfig& vc, int frames, float zoo
     if (deadMode) {
         snprintf(cleanPath, sizeof(cleanPath), "snapshots/vehicles/%s_dead.png", vc.id);
         snprintf(debugPath, sizeof(debugPath), "snapshots/vehicles/%s_dead_debug.png", vc.id);
+    } else if (cutawayMode) {
+        snprintf(cleanPath, sizeof(cleanPath), "snapshots/vehicles/%s_patient_cutaway.png", vc.id);
+        snprintf(debugPath, sizeof(debugPath), "snapshots/vehicles/%s_patient_cutaway_debug.png", vc.id);
     } else if (detachMode || hideDoors) {
         snprintf(cleanPath, sizeof(cleanPath), "snapshots/vehicles/%s_open.png", vc.id);
         snprintf(debugPath, sizeof(debugPath), "snapshots/vehicles/%s_open_debug.png", vc.id);
@@ -377,10 +383,26 @@ static bool RenderVehicleSnapshot(const VehicleConfig& vc, int frames, float zoo
         BlitCellDownsample2x(fb, outSheetClean, 960, sheetIdx % 2, sheetIdx / 2);
     }
 
-    DrawBox2DDebugOverlay(phys.GetWorld(), &car);
-    WritePNG_RGBA(debugPath, fb, Renderer2D::SNAPSHOT_WIDTH, Renderer2D::SNAPSHOT_HEIGHT);
-    if (outSheetDebug && sheetIdx >= 0) {
-        BlitCellDownsample2x(fb, outSheetDebug, 960, sheetIdx % 2, sheetIdx / 2);
+    if (!cutawayMode) {
+        DrawBox2DDebugOverlay(phys.GetWorld(), &car);
+        WritePNG_RGBA(debugPath, fb, Renderer2D::SNAPSHOT_WIDTH, Renderer2D::SNAPSHOT_HEIGHT);
+        if (outSheetDebug && sheetIdx >= 0) {
+            BlitCellDownsample2x(fb, outSheetDebug, 960, sheetIdx % 2, sheetIdx / 2);
+        }
+    }
+
+    if (strcmp(vc.id, "ambulance") == 0) {
+        const char* pnames[5] = { "torso", "head", "leg-cast", "arm", "hand-cast" };
+        b2Rot invC(-car.GetAngle());
+        for (int pi = 0; pi < 5; ++pi) {
+            b2Body* pb = car.GetAmbPatientBody(pi);
+            if (pb) {
+                b2Vec2 rel = b2Mul(invC, pb->GetPosition() - cPos);
+                float deg = pb->GetAngle() * (180.0f / 3.1415926535f);
+                printf("  [AMB_PAT] %-9s world=(%6.3f,%6.3f) local=(%6.3f,%6.3f) ang=%7.2f deg\n",
+                       pnames[pi], pb->GetPosition().x, pb->GetPosition().y, rel.x, rel.y, deg);
+            }
+        }
     }
 
     float angleDeg = car.GetAngle() * (180.0f / 3.1415926535f);
@@ -1021,6 +1043,7 @@ int main(int argc, char** argv) {
     bool deadMode = false;
     bool detachMode = false;
     bool hideDoors = false;
+    bool cutawayMode = false;
     bool hudMode = false;
     int hudCoins = 12450;
     float hudFuel = 0.78f;
@@ -1054,6 +1077,8 @@ int main(int argc, char** argv) {
                 detachMode = true;
             } else if (strcmp(argv[i], "--hide-doors") == 0) {
                 hideDoors = true;
+            } else if (strcmp(argv[i], "--cutaway") == 0) {
+                cutawayMode = true;
             } else if (strcmp(argv[i], "--hud") == 0) {
                 hudMode = true;
             } else if (strcmp(argv[i], "--coins") == 0 && i + 1 < argc) {
@@ -1108,7 +1133,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         float vz = (zoom > 0.0f) ? zoom : 1.6f;
-        RenderVehicleSnapshot(*vc, frames, vz, throttle, lvl, NULL, NULL, -1, deadMode, detachMode, hideDoors);
+        RenderVehicleSnapshot(*vc, frames, vz, throttle, lvl, NULL, NULL, -1, deadMode, detachMode, hideDoors, cutawayMode);
     }
 
     if (modeStages) {

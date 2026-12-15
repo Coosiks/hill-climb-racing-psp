@@ -38,6 +38,12 @@ public:
     float GetInterpolatedAngle(float alpha) const;
     float GetSpeedKmH() const;
     float GetEngineRev() const { return mEngineRev; }
+    float GetChassisSpeed() const { return mChassis ? mChassis->GetLinearVelocity().Length() : 0.0f; }
+    float GetWheelRPM() const {
+        float rw = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
+        float fw = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+        return (rw > fw) ? rw : fw;
+    }
     float GetBoostGauge() const {
         if (mIsPoliceCar) return 0.755f * mPoliceTurbo;
         if (mIsElectric) {
@@ -52,6 +58,19 @@ public:
         return (r < 0.0f) ? 0.0f : ((r > 1.0f) ? 1.0f : r);
     }
     float GetElectricThrottleSmooth() const { return mIsElectric ? mElectricThrottleSmooth : 0.0f; }
+    bool ConsumeElectricOverheatEvent();
+    float GetEmergencySmoothedRPM() const { return mEmergencySmoothedRPM; }
+    float GetEmergencySmoothedRPMTerm() const {
+        float base = IsEmergencyLampIntact() ? 1.0f : 0.0f;
+        float v = mEmergencySmoothedRPM - base;
+        return (v > 0.0f) ? v : 0.0f;
+    }
+    float GetEmergencyThrottleSmooth() const { return mEmergencyThrottleSmooth; }
+    float GetEmergencyThrottleHeldTime() const { return mEmergencyThrottleHeldTime; }
+    bool IsEmergencyBrakingSkid() const { return mEmergencyBrakingSkid; }
+    int GetAirFrames() const { return mAirFrames; }
+    float GetRearWheelSlip() const;
+    float GetFrontWheelSlip() const;
     float GetElectricWheelRPM() const {
         if (!mIsElectric) return 0.0f;
         float rw = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
@@ -139,6 +158,8 @@ public:
     void ForceDetachAllForTest() { DetachBreakableParts(); }
 #ifdef HCR_HEADLESS_SNAPSHOT
     void SetHideFrontAttachments(bool hide) { mHideFrontAttachments = hide; }
+    void SetPatientCutaway(bool cutaway) { mPatientCutaway = cutaway; }
+    b2Body* GetAmbPatientBody(int idx) const { return (idx >= 0 && idx < 5) ? mAmbPatient[idx].body : NULL; }
 #endif
     float GetAirPitchTorque() const;
     float GetDownforce() const;
@@ -334,6 +355,7 @@ private:
         float width;
         float height;
         float drawAngleOffset;
+        bool flipX;
         b2Vec2 prevPos;
         float prevAngle;
     };
@@ -362,6 +384,9 @@ private:
     };
     bool mIsElectric;
     float mElectricBoost;
+    float mElectricOverheatTimer;
+    bool mElectricOverheated;
+    bool mElectricOverheatSfxPending;
     float mElectricThrottleSmooth;
     float mElectricCrashTimer;
     float mElectricTireRadius;
@@ -372,8 +397,13 @@ private:
     void InitElectricParts(const b2Vec2& startPos);
     void UpdateElectricParts(float dt);
     void DetachElectricRoof();
+    float mEmergencySmoothedRPM;
+    float mEmergencyThrottleSmooth;
+    float mEmergencyThrottleHeldTime;
+    bool mEmergencyBrakingSkid;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
+    bool mPatientCutaway;
 #endif
 };
 

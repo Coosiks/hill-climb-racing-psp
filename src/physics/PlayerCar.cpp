@@ -41,10 +41,15 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mIsPoliceCar(false), mPoliceTurbo(0.0f), mSirenActive(false),
       mPoliceLightPhase(0.0f), mPoliceLightDirPos(true), mPoliceCrashTimer(0.0f),
       mIsAmbulance(false), mAmbCrashTimer(0.0f),
-      mIsElectric(false), mElectricBoost(0.0f), mElectricThrottleSmooth(0.0f), mElectricCrashTimer(0.0f), mElectricTireRadius(0.50f),
-      mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f)
+      mIsElectric(false), mElectricBoost(0.0f), mElectricOverheatTimer(0.0f), mElectricOverheated(false),
+      mElectricOverheatSfxPending(false),
+      mElectricThrottleSmooth(0.0f), mElectricCrashTimer(0.0f), mElectricTireRadius(0.50f),
+      mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f),
+      mEmergencySmoothedRPM(1.0f), mEmergencyThrottleSmooth(0.0f),
+      mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
+      , mPatientCutaway(false)
 #endif
 {
 
@@ -122,12 +127,14 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mAmbPatient[i].width = 0.0f;
         mAmbPatient[i].height = 0.0f;
         mAmbPatient[i].drawAngleOffset = 0.0f;
+        mAmbPatient[i].flipX = true;
         mAmbPatient[i].prevPos.SetZero();
         mAmbPatient[i].prevAngle = 0.0f;
     }
     mElectricBoost = 0.0f;
     mElectricThrottleSmooth = 0.0f;
     mElectricCrashTimer = 0.0f;
+    mElectricOverheatSfxPending = false;
     mElectricTireRadius = 0.50f;
     for (int i = 0; i < 3; ++i) {
         mElectricParts[i].body = NULL;
@@ -403,6 +410,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     // Rear Wheel Joint
     b2WheelJointDef jd;
     b2Vec2 rearAxis = mIsElectric ? b2Vec2(0.30f, 1.0f) : axis;
+    rearAxis.Normalize();
     jd.Initialize(mChassis, mRearWheel, mRearWheel->GetPosition(), rearAxis);
     jd.frequencyHz = isTractorVeh ? 6.0f : springFreq;
     jd.dampingRatio = isTractorVeh ? 0.50f : springDamp;
@@ -422,6 +430,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             frontAxis.Normalize();
         } else if (mIsElectric) {
             frontAxis.Set(-0.30f, 1.0f);
+            frontAxis.Normalize();
         }
         jd.Initialize(mChassis, mFrontWheel, mFrontWheel->GetPosition(), frontAxis);
         jd.frequencyHz = isTractorVeh ? 5.0f : springFreq;
@@ -934,7 +943,8 @@ void PlayerCar::InitAmbulanceParts(const b2Vec2& startPos) {
         pfd.friction = 0.20f;
         pfd.restitution = 0.0f;
         pfd.filter.categoryBits = CAT_CHASSIS;
-        pfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+        pfd.filter.maskBits = (i <= 1) ? (CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER)
+                                       : (CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE);
         p.body->CreateFixture(&pfd);
 
         if (i == 1) {
@@ -946,7 +956,7 @@ void PlayerCar::InitAmbulanceParts(const b2Vec2& startPos) {
             rfd.friction = 0.20f;
             rfd.restitution = 0.0f;
             rfd.filter.categoryBits = CAT_CHASSIS;
-            rfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+            rfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER;
             p.body->CreateFixture(&rfd);
         }
 
@@ -1002,8 +1012,8 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
         { "assets/passenger4-torso.png",           0.00f,  0.00f, kPi * 0.5f, 0.48f, 0.76f, kPi },
         { "assets/passanger4-head.png",            0.50f,  0.00f, kPi,        0.64f, 0.64f, kPi },
         { "assets/passenger-lower-torso-cast.png",-0.70f, -0.10f, 0.0872665f, 1.00f, 1.00f, 0.0f },
-        { "assets/passenger4-arm.png",             0.00f,  0.00f, kPi * 0.5f, 0.36f, 1.08f, 0.0f },
-        { "assets/passenger-hand-cast.png",        0.25f,  0.75f, kPi,        0.60f, 1.08f, 0.0f }
+        { "assets/passenger4-arm.png",             0.00f,  0.00f, kPi,        0.36f, 1.08f, 0.0f },
+        { "assets/passenger-hand-cast.png",       -0.75f,  0.25f, kPi,        0.60f, 1.08f, 0.0f }
     };
 
     for (int i = 0; i < 5; ++i) {
@@ -1012,6 +1022,7 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
         pt.width = pspecs[i].w;
         pt.height = pspecs[i].h;
         pt.drawAngleOffset = pspecs[i].drawAngOff;
+        pt.flipX = true;
 
         b2BodyDef bd;
         bd.type = b2_dynamicBody;
@@ -1024,8 +1035,9 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
         fd.density = 0.01f;
         fd.friction = 0.5f;
         fd.restitution = 0.0f;
-        fd.filter.categoryBits = CAT_TORSO;
-        fd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+        fd.filter.categoryBits = (i <= 1) ? CAT_DRIVER : CAT_TORSO;
+        fd.filter.maskBits = (i <= 1) ? (CAT_TERRAIN | CAT_OBSTACLE | CAT_CHASSIS)
+                                      : (CAT_TERRAIN | CAT_OBSTACLE);
 
         if (i == 1) {
             b2CircleShape cs;
@@ -1036,7 +1048,8 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
             b2PolygonShape ps;
             if (i == 0) ps.SetAsBox(0.20f, 0.20f);
             else if (i == 2) ps.SetAsBox(0.175f, 0.325f);
-            else ps.SetAsBox(0.10f, 0.225f);
+            else if (i == 3) ps.SetAsBox(0.10f, 0.225f);
+            else ps.SetAsBox(0.10f, 0.30f);
             fd.shape = &ps;
             pt.body->CreateFixture(&fd);
         }
@@ -1048,13 +1061,18 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
     if (mAmbPatient[0].body) {
         b2RevoluteJointDef rjd;
         rjd.Initialize(stretcherBody, mAmbPatient[0].body, patientOrigin);
+        rjd.localAnchorB.Set(0.0f, 0.20f);
+        rjd.referenceAngle = kPi;
+        rjd.enableLimit = false;
+        rjd.lowerAngle = -0.30f;
+        rjd.upperAngle = 0.30f;
         rjd.collideConnected = false;
         mAmbPatient[0].joint = mWorld->CreateJoint(&rjd);
 
         b2DistanceJointDef djd;
         djd.Initialize(stretcherBody, mAmbPatient[0].body,
-                       patientOrigin + b2Vec2(-0.15f, -0.20f),
-                       patientOrigin + b2Vec2(-0.15f,  0.20f));
+                       stretcherBody->GetWorldPoint(b2Vec2(-0.15f, -0.20f)),
+                       mAmbPatient[0].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
         djd.frequencyHz = 10.1f;
         djd.dampingRatio = 10.0f;
         djd.collideConnected = false;
@@ -1062,17 +1080,21 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
     }
     if (mAmbPatient[1].body && mAmbPatient[0].body) {
         b2RevoluteJointDef rjd;
-        rjd.Initialize(mAmbPatient[0].body, mAmbPatient[1].body, patientOrigin + b2Vec2(0.325f, 0.0f));
-        rjd.enableLimit = true;
-        rjd.lowerAngle = -0.3f;
-        rjd.upperAngle = 0.3f;
+        rjd.bodyA = mAmbPatient[0].body;
+        rjd.bodyB = mAmbPatient[1].body;
+        rjd.localAnchorA.Set(0.0f, -0.20f);
+        rjd.localAnchorB.Set(0.0f, 0.20f);
+        rjd.referenceAngle = 0.0f;
+        rjd.enableLimit = false;
+        rjd.lowerAngle = -0.30f;
+        rjd.upperAngle = 0.30f;
         rjd.collideConnected = false;
         mAmbPatient[1].joint = mWorld->CreateJoint(&rjd);
 
         b2DistanceJointDef djd;
         djd.Initialize(mAmbPatient[0].body, mAmbPatient[1].body,
-                       mAmbPatient[0].body->GetPosition(),
-                       mAmbPatient[1].body->GetPosition());
+                       mAmbPatient[0].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f)),
+                       mAmbPatient[1].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
         djd.frequencyHz = 10.1f;
         djd.dampingRatio = 10.0f;
         djd.collideConnected = false;
@@ -1080,7 +1102,11 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
     }
     if (mAmbPatient[2].body && mAmbPatient[0].body) {
         b2RevoluteJointDef rjd;
-        rjd.Initialize(mAmbPatient[0].body, mAmbPatient[2].body, patientOrigin + b2Vec2(-0.40f, -0.10f));
+        rjd.bodyA = mAmbPatient[0].body;
+        rjd.bodyB = mAmbPatient[2].body;
+        rjd.localAnchorA.Set(0.0f, 0.40f);
+        rjd.localAnchorB.Set(0.0f, 0.325f);
+        rjd.referenceAngle = -kPi;
         rjd.enableLimit = true;
         rjd.lowerAngle = -0.174533f;
         rjd.upperAngle = 0.174533f;
@@ -1089,16 +1115,27 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
     }
     if (mAmbPatient[3].body && mAmbPatient[0].body) {
         b2RevoluteJointDef rjd;
-        rjd.Initialize(mAmbPatient[0].body, mAmbPatient[3].body, patientOrigin + b2Vec2(0.15f, 0.05f));
+        rjd.bodyA = mAmbPatient[0].body;
+        rjd.bodyB = mAmbPatient[3].body;
+        rjd.localAnchorA.Set(-0.10f, -0.125f);
+        rjd.localAnchorB.Set(0.0f, 0.225f);
+        rjd.referenceAngle = 0.0f;
+        rjd.enableLimit = true;
+        rjd.lowerAngle = 1.5708f;
+        rjd.upperAngle = kPi;
         rjd.collideConnected = false;
         mAmbPatient[3].joint = mWorld->CreateJoint(&rjd);
     }
     if (mAmbPatient[4].body && mAmbPatient[3].body) {
         b2RevoluteJointDef rjd;
-        rjd.Initialize(mAmbPatient[3].body, mAmbPatient[4].body, patientOrigin + b2Vec2(0.25f, 0.30f));
+        rjd.bodyA = mAmbPatient[3].body;
+        rjd.bodyB = mAmbPatient[4].body;
+        rjd.localAnchorA.Set(0.0f, -0.30f);
+        rjd.localAnchorB.Set(0.0f, 0.30f);
+        rjd.referenceAngle = 0.0f;
         rjd.enableLimit = true;
         rjd.lowerAngle = -1.5708f;
-        rjd.upperAngle = 0.3f;
+        rjd.upperAngle = 0.0f;
         rjd.collideConnected = false;
         mAmbPatient[4].joint = mWorld->CreateJoint(&rjd);
     }
@@ -1122,6 +1159,12 @@ void PlayerCar::DetachAmbulancePart(int idx) {
             flt.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
             f->SetFilterData(flt);
         }
+    }
+    if (idx == 0 && mAmbParts[1].joint) {
+        b2PrismaticJoint* sj = (b2PrismaticJoint*)mAmbParts[1].joint;
+        sj->SetLimits(-1.0f, 0.0f);
+        sj->SetMotorSpeed(-1.2f);
+        sj->SetMaxMotorForce(2.0f);
     }
     if (mAmbCrashTimer <= 0.0f) {
         AudioEngine::PlaySFX((SoundEffect)p.crashSfx);
@@ -1183,7 +1226,10 @@ void PlayerCar::UpdateAmbulanceParts(float dt) {
                     p.doorOpened = true;
                     p.pendingDetach = false;
                     if (mAmbParts[1].joint) {
-                        ((b2PrismaticJoint*)mAmbParts[1].joint)->SetLimits(-1.0f, 0.0f);
+                        b2PrismaticJoint* sj = (b2PrismaticJoint*)mAmbParts[1].joint;
+                        sj->SetLimits(-1.0f, 0.0f);
+                        sj->SetMotorSpeed(-1.2f);
+                        sj->SetMaxMotorForce(2.0f);
                     }
                     if (mAmbCrashTimer <= 0.0f) {
                         AudioEngine::PlaySFX((SoundEffect)p.crashSfx);
@@ -1208,9 +1254,8 @@ void PlayerCar::InitElectricParts(const b2Vec2& startPos) {
     mTexElectricGlowSoft.LoadPNG("assets/circle-64-soft.png");
     int rearEngLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
     int frontEngLvl = (mAWDLevel > 18) ? 18 : ((mAWDLevel < 0) ? 0 : mAWDLevel);
-    int tiresLvl = (mTireLevel > 16) ? 16 : ((mTireLevel < 0) ? 0 : mTireLevel);
 
-    // [0] Breakable Roof: (-0.60, +0.80) relative to mChassis, 4-vert poly
+    // [0] Breakable Roof: (-0.60, +0.80) relative to mChassis, 5-vert poly (1:1 libgame.so 0xde1ed)
     {
         ElectricPart& p = mElectricParts[0];
         p.tex.LoadPNG("assets/car-electric-roof.png");
@@ -1222,16 +1267,17 @@ void PlayerCar::InitElectricParts(const b2Vec2& startPos) {
         bd.position = startPos + b2Vec2(-0.60f, 0.80f);
         p.body = mWorld->CreateBody(&bd);
         if (p.body) {
-            b2Vec2 rverts[4];
+            b2Vec2 rverts[5];
             rverts[0].Set(-0.8f, -0.6f);
             rverts[1].Set( 1.5f, -0.6f);
             rverts[2].Set( 0.9f,  0.1f);
             rverts[3].Set(-0.3f,  0.4f);
+            rverts[4].Set(-0.65f, 0.4f);
             b2PolygonShape rshape;
-            rshape.Set(rverts, 4);
+            rshape.Set(rverts, 5);
             b2FixtureDef rfd;
             rfd.shape = &rshape;
-            rfd.density = 0.5f;
+            rfd.density = 0.1f;
             rfd.friction = 0.2f;
             rfd.restitution = 0.0f;
             rfd.filter.categoryBits = CAT_CHASSIS;
@@ -1246,7 +1292,7 @@ void PlayerCar::InitElectricParts(const b2Vec2& startPos) {
         }
     }
 
-    // [1] Rear Engine Pod & [2] Front Engine Pod
+    // [1] Rear Engine Pod & [2] Front Engine Pod (1:1 libgame.so 0xde418..0xde91a)
     for (int idx = 1; idx <= 2; ++idx) {
         ElectricPart& p = mElectricParts[idx];
         int lvl = (idx == 1) ? rearEngLvl : frontEngLvl;
@@ -1263,12 +1309,12 @@ void PlayerCar::InitElectricParts(const b2Vec2& startPos) {
         p.body = mWorld->CreateBody(&bd);
         if (p.body) {
             b2PolygonShape eshape;
-            float hx = 0.50f + 0.05f * (float)tiresLvl;
-            float hy = 0.20f + 0.05f * (float)tiresLvl;
+            float hx = 0.50f + 0.01f * (float)lvl;
+            float hy = 0.20f + 0.01f * (float)lvl;
             eshape.SetAsBox(hx, hy);
             b2FixtureDef efd;
             efd.shape = &eshape;
-            efd.density = 0.1f + 0.05f * (float)tiresLvl;
+            efd.density = 0.1f + 0.05f * (float)lvl;
             efd.friction = 0.2f;
             efd.restitution = 0.0f;
             efd.filter.categoryBits = CAT_CHASSIS;
@@ -1907,10 +1953,25 @@ void PlayerCar::Update(float dt) {
         const float maxBoost = 5.0f;
         int rateLvl = (frontEngLvl > 1) ? (frontEngLvl - 1) : 0;
         float boostRate = 0.8f * powf(1.08f, (float)rateLvl);
-        if (mThrottleActive && !mOutOfFuel) {
+        if (mThrottleActive && !mOutOfFuel && !mElectricOverheated) {
             mElectricBoost = clampf(mElectricBoost + ((0.75f * mElectricBoost + 0.35f) * boostRate) * dt, 0.0f, maxBoost);
+            if (mElectricBoost >= maxBoost) {
+                mElectricOverheatTimer += dt * 1.6f;
+                if (mElectricOverheatTimer >= 5.0f) {
+                    mElectricBoost = 0.0f;
+                    mElectricOverheatTimer = 0.0f;
+                    if (!mElectricOverheated) {
+                        mElectricOverheatSfxPending = true;
+                    }
+                    mElectricOverheated = true;
+                }
+            }
         } else {
             mElectricBoost = clampf(mElectricBoost - (4.0f * mElectricBoost + 1.0f) * dt, 0.0f, maxBoost);
+            mElectricOverheatTimer = clampf(mElectricOverheatTimer - dt * 2.0f, 0.0f, 5.0f);
+            if (mElectricOverheated && (!mThrottleActive || mOutOfFuel) && mElectricBoost <= 0.05f) {
+                mElectricOverheated = false;
+            }
         }
         mTurbo = mElectricBoost;
     } else if (mIsPoliceCar) {
@@ -1919,7 +1980,7 @@ void PlayerCar::Update(float dt) {
         int rateLvl = (engLvl > 1) ? (engLvl - 1) : 0;
         float polTurboRate = 0.3f * powf(1.10f, (float)rateLvl);
         if (mThrottleActive && !mOutOfFuel) {
-            mPoliceTurbo = clampf(mPoliceTurbo + (0.75f * mPoliceTurbo + 0.35f) * polTurboRate / 60.0f, 0.0f, maxPolTurbo);
+            mPoliceTurbo = clampf(mPoliceTurbo + (0.75f * mPoliceTurbo + 0.35f) * polTurboRate * dt, 0.0f, maxPolTurbo);
         } else {
             mPoliceTurbo = clampf(mPoliceTurbo - (0.05f + 1.45f * mPoliceTurbo) * dt, 0.0f, maxPolTurbo);
         }
@@ -2060,7 +2121,7 @@ void PlayerCar::Update(float dt) {
             float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
             float rearRatio = clampf(maxSpeed - wRear, 0.0f, 1.0f);
             float frontRatio = clampf(maxSpeed - wFront, 0.0f, 1.0f);
-            float airMult = (mAirFrames > 0) ? 0.25f : 1.0f;
+            float airMult = (mAirFrames > 5) ? 0.25f : 1.0f;
             float rearTrq = engineTorque * 0.5f * rearRatio * (0.25f + 2.0f * mPoliceTurbo) * airMult;
             float frontTrq = engineTorque * 0.5f * frontRatio * (0.50f + 2.0f * mPoliceTurbo) * airMult;
             mRearJoint->SetMotorSpeed(-maxSpeed);
@@ -2103,7 +2164,7 @@ void PlayerCar::Update(float dt) {
                     mFrontJoint->EnableMotor(true);
                 }
             }
-            if (mAirFrames > 0 && mChassis) {
+            if (mAirFrames > 4 && mChassis) {
                 float airScale = clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
                 mChassis->ApplyTorque(100.0f * airScale, true);
             }
@@ -2140,7 +2201,7 @@ void PlayerCar::Update(float dt) {
         } else if (mBrakeActive && !mOutOfFuel) {
             float vx = mChassis->GetLinearVelocity().x;
             if (vx > 2.5f) {
-                float brkTrq = (mAirFrames <= 5) ? 22.0f : 1.0f;
+                float brkTrq = (mAirFrames <= 5) ? 20.0f : 1.0f;
                 mRearJoint->SetMotorSpeed(0.0f);
                 mRearJoint->SetMaxMotorTorque(brkTrq);
                 mRearJoint->EnableMotor(true);
@@ -2187,10 +2248,10 @@ void PlayerCar::Update(float dt) {
         if (mThrottleActive && !mOutOfFuel) {
             float wRear = fabsf(mRearWheel->GetAngularVelocity());
             float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
-            float rearRatio = powf(clampf(rearMaxSpeed - wRear, 0.0f, 1.0f), 4.05f);
-            float frontRatio = powf(clampf(frontMaxSpeed - wFront, 0.0f, 1.0f), 4.05f);
-            float rearTrq = engineTorque * 0.5f * (rearRatio + mElectricBoost);
-            float frontTrq = engineTorque * 0.5f * (frontRatio + mElectricBoost);
+            float rearRatio = clampf(rearMaxSpeed - wRear, 0.0f, 1.0f);
+            float frontRatio = clampf(frontMaxSpeed - wFront, 0.0f, 1.0f);
+            float rearTrq = engineTorque * 0.5f * rearRatio * (0.5f + mElectricBoost);
+            float frontTrq = engineTorque * 0.5f * frontRatio * (0.5f + mElectricBoost);
             mRearJoint->SetMotorSpeed(-rearMaxSpeed);
             mRearJoint->SetMaxMotorTorque(rearTrq);
             mRearJoint->EnableMotor(true);
@@ -2520,6 +2581,23 @@ void PlayerCar::Update(float dt) {
         float targetThrottle = (mThrottleActive && !mOutOfFuel) ? 1.0f : 0.0f;
         mElectricThrottleSmooth += (targetThrottle - mElectricThrottleSmooth) * fminf(1.0f, 10.0f * dt);
     }
+    if ((mIsPoliceCar || mIsAmbulance) && mChassis && mRearWheel) {
+        float baseOffset = IsEmergencyLampIntact() ? 1.0f : 0.0f;
+        if (mThrottleActive && !mOutOfFuel) {
+            float rw = fabsf(mRearWheel->GetAngularVelocity()) / 10.0f;
+            float fw = mFrontWheel ? (fabsf(mFrontWheel->GetAngularVelocity()) / 10.0f) : 0.0f;
+            float wMax = (rw > fw) ? rw : fw;
+            mEmergencySmoothedRPM += ((baseOffset + wMax) - mEmergencySmoothedRPM) * fminf(1.0f, 6.0f * dt);
+            mEmergencyThrottleSmooth = clampf(mEmergencyThrottleSmooth + 10.0f * dt, 0.0f, 1.0f);
+            mEmergencyThrottleHeldTime += dt;
+        } else {
+            mEmergencySmoothedRPM += (baseOffset - mEmergencySmoothedRPM) * fminf(1.0f, 3.0f * dt);
+            mEmergencyThrottleSmooth = clampf(mEmergencyThrottleSmooth - 10.0f * dt, 0.0f, 1.0f);
+            mEmergencyThrottleHeldTime = 0.0f;
+        }
+        float vx = mChassis->GetLinearVelocity().x;
+        mEmergencyBrakingSkid = (mBrakeActive && !mOutOfFuel && mAirFrames <= 4 && vx > 2.5f);
+    }
 
     float atmoDensity = 1.0f;
     if (mTerrain) {
@@ -2837,8 +2915,8 @@ void PlayerCar::Render(float alpha) {
         Renderer2D::DrawSprite(&mTexTractorExhaust, ePos.x, ePos.y, 0.836571f, 1.67314f, eAng);
     }
 
-    // 2d. Wheels tucked behind cutout wheel arches (Hippie Van, Tourist Bus)
-    bool wheelsBehindChassis = isHippie || isJeep || (strcmp(cid, "touristbus") == 0);
+    // 2d. Wheels tucked behind cutout wheel arches (Hippie Van, Jeep, Tourist Bus, Ambulance, Police Car)
+    bool wheelsBehindChassis = isHippie || isJeep || (strcmp(cid, "touristbus") == 0) || mIsAmbulance || mIsPoliceCar;
     if (wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
         if (mRearWheel) {
             float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);
@@ -2853,23 +2931,29 @@ void PlayerCar::Render(float alpha) {
     }
 
     // 3. Interior driver & passengers (z=0 behind chassis z=1) -> Chassis Sprite -> Foreground parts
-    mDriver.Render(alpha, chassisPos, chassisAngle, false, true);
-    mDriver.Render(alpha, chassisPos, chassisAngle, false, false);
+#ifdef HCR_HEADLESS_SNAPSHOT
+    if (!mPatientCutaway)
+#endif
+    {
+        mDriver.Render(alpha, chassisPos, chassisAngle, false, true);
+        mDriver.Render(alpha, chassisPos, chassisAngle, false, false);
+    }
     if (mIsAmbulance) {
-        // Stretcher and patient inside rear compartment (drawn behind chassis/doors)
-        if (mAmbParts[1].body && mAmbParts[1].tex.GetWidth() > 0) {
-            b2Vec2 sPos = (1.0f - alpha) * mAmbParts[1].prevPos + alpha * mAmbParts[1].body->GetPosition();
-            float sAng = LerpAngle(mAmbParts[1].prevAngle, mAmbParts[1].body->GetAngle(), alpha);
-            Renderer2D::DrawSprite(&mAmbParts[1].tex, sPos.x, sPos.y, mAmbParts[1].width, mAmbParts[1].height, sAng);
-        }
-        const int patOrder[5] = { 3, 4, 2, 0, 1 };
+        // Patient inside rear compartment (z=0 behind stretcher straps/rail z=1, 1:1 CreatePatient order)
+        const int patOrder[5] = { 1, 0, 2, 3, 4 };
         for (int k = 0; k < 5; ++k) {
             AmbPatientPart& pt = mAmbPatient[patOrder[k]];
             if (pt.body && pt.tex.GetWidth() > 0) {
                 b2Vec2 pPos = (1.0f - alpha) * pt.prevPos + alpha * pt.body->GetPosition();
                 float pAng = LerpAngle(pt.prevAngle, pt.body->GetAngle(), alpha) + pt.drawAngleOffset;
-                Renderer2D::DrawSprite(&pt.tex, pPos.x, pPos.y, pt.width, pt.height, pAng);
+                float drawW = pt.flipX ? -pt.width : pt.width;
+                Renderer2D::DrawSprite(&pt.tex, pPos.x, pPos.y, drawW, pt.height, pAng);
             }
+        }
+        if (mAmbParts[1].body && mAmbParts[1].tex.GetWidth() > 0) {
+            b2Vec2 sPos = (1.0f - alpha) * mAmbParts[1].prevPos + alpha * mAmbParts[1].body->GetPosition();
+            float sAng = LerpAngle(mAmbParts[1].prevAngle, mAmbParts[1].body->GetAngle(), alpha);
+            Renderer2D::DrawSprite(&mAmbParts[1].tex, sPos.x, sPos.y, mAmbParts[1].width, mAmbParts[1].height, sAng);
         }
     }
 
@@ -2889,11 +2973,16 @@ void PlayerCar::Render(float alpha) {
     float oy = mConfig ? mConfig->sprite_offset_y : 0.0f;
     b2Vec2 spriteOffsetLocal(ox, oy);
     b2Vec2 spriteWorld = chassisPos + b2Mul(chassisRot, spriteOffsetLocal);
-    Renderer2D::DrawSprite(&mTexChassis, spriteWorld.x, spriteWorld.y, sprW, sprH, chassisAngle);
+#ifdef HCR_HEADLESS_SNAPSHOT
+    if (!mPatientCutaway)
+#endif
+    {
+        Renderer2D::DrawSprite(&mTexChassis, spriteWorld.x, spriteWorld.y, sprW, sprH, chassisAngle);
+    }
 
     // 4. Foreground vehicle parts (doors, roofs, wings, lamps)
 #ifdef HCR_HEADLESS_SNAPSHOT
-    if (!mHideFrontAttachments)
+    if (!mHideFrontAttachments && !mPatientCutaway)
 #endif
     {
         if (mIsPoliceCar) {
@@ -3067,8 +3156,13 @@ void PlayerCar::Render(float alpha) {
             }
         }
     }
-    mDriver.Render(alpha, chassisPos, chassisAngle, true, false);
-    mDriver.Render(alpha, chassisPos, chassisAngle, false, true, true);
+#ifdef HCR_HEADLESS_SNAPSHOT
+    if (!mPatientCutaway)
+#endif
+    {
+        mDriver.Render(alpha, chassisPos, chassisAngle, true, false);
+        mDriver.Render(alpha, chassisPos, chassisAngle, false, true, true);
+    }
     if (mIsPoliceCar) {
         for (int i = 0; i < 5; ++i) {
             PolicePart& p = mPoliceParts[i];
@@ -3124,4 +3218,31 @@ void PlayerCar::Render(float alpha) {
             Renderer2D::DrawSprite(drawTex, pPos.x, pPos.y, p.width, p.height, pAng);
         }
     }
+}
+
+bool PlayerCar::ConsumeElectricOverheatEvent() {
+    bool pending = mElectricOverheatSfxPending;
+    mElectricOverheatSfxPending = false;
+    return pending;
+}
+
+static float ComputeWheelSignedSlip(b2Body* wheel, float radius) {
+    if (!wheel || radius <= 0.0f) return 0.0f;
+    b2Vec2 wv = wheel->GetLinearVelocity();
+    float spd = wv.Length();
+    float signedSpd = (wv.x > 0.0f) ? -spd : spd;
+    float slip = wheel->GetAngularVelocity() * radius - signedSpd;
+    if (slip < -6.0f) slip = -6.0f;
+    if (slip > 6.0f) slip = 6.0f;
+    return slip;
+}
+
+float PlayerCar::GetRearWheelSlip() const {
+    float r = (mConfig && mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.40f);
+    return ComputeWheelSignedSlip(mRearWheel, r);
+}
+
+float PlayerCar::GetFrontWheelSlip() const {
+    float r = (mConfig && mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.40f);
+    return ComputeWheelSignedSlip(mFrontWheel, r);
 }

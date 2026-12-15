@@ -52,6 +52,7 @@ public:
                               float gravityScale = -999.0f);
 
     static void EmitWheelDirt(float wheelX, float wheelY, float wheelVx, float wheelVy, int stageType);
+    static void EmitTireSmoke(float wheelX, float wheelY, float wheelVx, float alpha = 1.0f);
     static void EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel = false);
     static void EmitWeather(float camX, float camY, int weatherType, float dt);
 

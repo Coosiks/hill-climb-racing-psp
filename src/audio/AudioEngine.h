@@ -27,6 +27,7 @@ enum SoundEffect {
     SFX_SIREN,
     SFX_AMBULANCE_SIREN,
     SFX_BEEP,
+    SFX_TURBO_BLOWOFF,
     SFX_COUNT
 };
 
@@ -45,7 +46,12 @@ public:
     static void PlaySFX(SoundEffect sfx);
     static void UpdateEngineSound(float rev, bool active, float dt = 0.0166667f);
     static void UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt = 0.0166667f);
+    static void UpdatePoliceEngineSound(float rev, float wheelRpm, float throttle, bool active, float dt = 0.0166667f);
+    static void UpdateAmbulanceEngineSound(float speed, bool airborne, float wheelRpm, float throttle, bool active, float dt = 0.0166667f);
     static void UpdateTurboSound(float boostRatio, bool active);
+    static void StartSiren(bool isAmbulance);
+    static void StopSiren();
+    static void UpdateTireSqueal(float gain, float pitch);
     static void LoadVehicleEngine(const char* vehicleId);
 
     static void PauseAll();
@@ -83,6 +89,7 @@ private:
     static SoundBuffer mSfxBuffers[SFX_COUNT];
     static SoundBuffer mEngineBuffer;
     static SoundBuffer mTurboBuffer;
+    static SoundBuffer mSquealBuffer;
 
     static float mTargetPitch;
     static float mEnginePitch;
@@ -91,12 +98,19 @@ private:
     static float mTurboPitch;
     static float mTurboGain;
     static bool mTurboActive;
+    static volatile bool mSirenActive;
+    static volatile int mSirenSfxIndex;
+    static float mSirenGain;
     static bool mPaused;
     static float mMusicVolume;
     static float mSFXVolume;
     static volatile int mSfxQueue[8];
     static volatile int mSfxQueueHead;
     static volatile int mSfxQueueTail;
+    static float mSirenPitch;
+    static volatile bool mSquealActive;
+    static float mSquealGain;
+    static float mSquealPitch;
 
     static bool LoadOgg(const char* filepath, SoundBuffer* outBuf);
     static bool LoadAudioFile(const char* baseNameWithoutExt, SoundBuffer* outBuf);

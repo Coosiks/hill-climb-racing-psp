@@ -228,22 +228,15 @@ bool Game::Init() {
     mTexFuelWarning.LoadPNG("assets/fuel-warning.png");
     mTexProgressBg.LoadPNG("assets/progressbar-bg.png");
     mTexProgressBar.LoadPNG("assets/progressbar.png");
-    mTexMeterRpm.LoadPNG("assets/lowres-meter-rpm.png");
-    mTexMeterBoost.LoadPNG("assets/lowres-meter-boost.png");
-    mTexMeterOverheat.LoadPNG("assets/lowres-meter-overheat.png");
+    mTexMeterRpm.LoadPNG("assets/meter-rpm.png");
+    mTexMeterBoost.LoadPNG("assets/meter-boost.png");
+    mTexMeterOverheat.LoadPNG("assets/meter-overheat.png");
     mTexMeterOverheatElectric.LoadPNG("assets/meter-overheat-electric.png");
     mTexMeterNeedle.LoadPNG("assets/meter-needle.png");
-#if defined(__PSP__)
-    mTexPedalGas.LoadPNG("assets/lowres-pedal-gas-normal.png");
-    mTexPedalGasPressed.LoadPNG("assets/lowres-pedal-gas-pressed.png");
-    mTexPedalBrake.LoadPNG("assets/lowres-pedal-brake-normal.png");
-    mTexPedalBrakePressed.LoadPNG("assets/lowres-pedal-brake-pressed.png");
-#else
     mTexPedalGas.LoadPNG("assets/pedal-gas-normal.png");
     mTexPedalGasPressed.LoadPNG("assets/pedal-gas-pressed.png");
     mTexPedalBrake.LoadPNG("assets/pedal-brake-normal.png");
     mTexPedalBrakePressed.LoadPNG("assets/pedal-brake-pressed.png");
-#endif
 
     mTexUpgEngine.LoadPNG("assets/MainMenuUpgradeEngine.png");
     mTexUpgSusp.LoadPNG("assets/MainMenuUpgradeSuspension.png");
@@ -529,6 +522,8 @@ void Game::StartRace() {
 
 void Game::EndRace() {
     AudioEngine::StopMusic();
+    AudioEngine::StopSiren();
+    AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
     AudioEngine::StopAllSFX();
     AudioEngine::UpdateEngineSound(0.0f, false);
     AudioEngine::UpdateTurboSound(0.0f, false);
@@ -582,18 +577,18 @@ void Game::OnCoinCollected(int value) {
     AudioEngine::PlaySFX(SFX_COIN);
     if (mCar && mCar->GetConfig()) {
         if (strcmp(mCar->GetConfig()->id, "policecar") == 0) {
-            if (mSirenDebounceTimer <= 0.0f) {
+            if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {
                 mSirenTimer = 2.85f;
                 mSirenDebounceTimer = 0.5f;
                 mCar->SetSirenActive(true);
-                AudioEngine::PlaySFX(SFX_SIREN);
+                AudioEngine::StartSiren(false);
             }
         } else if (strcmp(mCar->GetConfig()->id, "ambulance") == 0) {
-            if (mSirenDebounceTimer <= 0.0f) {
+            if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {
                 mSirenTimer = 5.0f;
                 mSirenDebounceTimer = 0.5f;
                 mCar->SetSirenActive(true);
-                AudioEngine::PlaySFX(SFX_AMBULANCE_SIREN);
+                AudioEngine::StartSiren(true);
             }
         }
     }
@@ -608,18 +603,18 @@ void Game::OnFuelCollected() {
     }
     mLowFuelBeepTimer = 0.0f;
     if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
-        if (mSirenDebounceTimer <= 0.0f) {
+        if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {
             mSirenTimer = 2.85f;
             mSirenDebounceTimer = 0.5f;
             mCar->SetSirenActive(true);
-            AudioEngine::PlaySFX(SFX_SIREN);
+            AudioEngine::StartSiren(false);
         }
     } else if (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "ambulance") == 0) {
-        if (mSirenDebounceTimer <= 0.0f) {
+        if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {
             mSirenTimer = 5.0f;
             mSirenDebounceTimer = 0.5f;
             mCar->SetSirenActive(true);
-            AudioEngine::PlaySFX(SFX_AMBULANCE_SIREN);
+            AudioEngine::StartSiren(true);
         }
     } else {
         AudioEngine::PlaySFX(SFX_REFUEL);
@@ -1178,7 +1173,10 @@ void Game::UpdatePhysicsStep(float dt) {
     if (mCrashSfxTimer > 0.0f) mCrashSfxTimer -= dt;
     if (mSirenTimer > 0.0f) {
         mSirenTimer -= dt;
-        if (mSirenTimer < 0.0f) mSirenTimer = 0.0f;
+        if (mSirenTimer <= 0.0f || !mCar || mCar->IsDead() || !mCar->IsEmergencyLampIntact()) {
+            mSirenTimer = 0.0f;
+            AudioEngine::StopSiren();
+        }
     }
     if (mSirenDebounceTimer > 0.0f) {
         mSirenDebounceTimer -= dt;
@@ -1186,6 +1184,9 @@ void Game::UpdatePhysicsStep(float dt) {
     }
     if (mCar) {
         mCar->SetSirenActive(mSirenTimer > 0.0f);
+        if (mCar->ConsumeElectricOverheatEvent()) {
+            AudioEngine::PlaySFX(SFX_TURBO_BLOWOFF);
+        }
     }
     if (mLowFuelBeepTimer > 0.0f) mLowFuelBeepTimer -= dt;
     if (mCar && !mCar->IsDriverDead()) {
@@ -1194,6 +1195,60 @@ void Game::UpdatePhysicsStep(float dt) {
         if (!mCar->IsOutOfFuel() && fuelFrac < 0.15f && mLowFuelBeepTimer <= 0.0f) {
             AudioEngine::PlaySFX(SFX_BEEP);
             mLowFuelBeepTimer = 0.70f;
+        }
+
+        const char* vehId = mCar->GetConfig() ? mCar->GetConfig()->id : "";
+        bool isEmergencyVeh = (strcmp(vehId, "policecar") == 0 || strcmp(vehId, "ambulance") == 0);
+        if (isEmergencyVeh) {
+            bool showWheels = (!mCar->GetConfig() || mCar->GetConfig()->hide_wheels == 0);
+            if (showWheels) {
+                static float sEmergSmokeAccum[2] = { 0.0f, 0.0f };
+                bool isHighway = (mTerrain && mTerrain->GetStageType() == STAGE_HIGHWAY);
+                auto emitEmergencySlip = [&](int idx, b2Body* w, float r, float slipVal) {
+                    if (!w) return;
+                    float absSlip = fabsf(slipVal);
+                    if (absSlip > 0.20f) {
+                        b2Vec2 wp = w->GetPosition();
+                        b2Vec2 wv = w->GetLinearVelocity();
+                        if (!isHighway && mTerrain && mTerrain->IsInMudZone(wp.x)) {
+                            uint32_t splashCol = 0xFF284868;
+                            ParticleSystem::SpawnParticle(wp.x, wp.y - r * 0.7f, wv.x * 0.3f - 1.8f, 3.2f, 0.22f, 0.24f, 0.42f, splashCol, PARTICLE_DIRT);
+                            if (mSplashSfxTimer <= 0.0f) {
+                                AudioEngine::PlaySFX(SFX_SPLASH);
+                                mSplashSfxTimer = 0.35f;
+                            }
+                        } else {
+                            sEmergSmokeAccum[idx] += dt * 20.0f;
+                            if (sEmergSmokeAccum[idx] > 3.0f) sEmergSmokeAccum[idx] = 3.0f;
+                            while (sEmergSmokeAccum[idx] >= 1.0f) {
+                                sEmergSmokeAccum[idx] -= 1.0f;
+                                if (isHighway) {
+                                    float alpha = (absSlip - 0.20f) * 0.5f;
+                                    if (alpha < 0.0f) alpha = 0.0f;
+                                    if (alpha > 1.0f) alpha = 1.0f;
+                                    ParticleSystem::EmitTireSmoke(wp.x, wp.y - r * 0.85f, wv.x, alpha);
+                                } else {
+                                    ParticleSystem::EmitWheelDirt(wp.x, wp.y - r * 0.85f, wv.x, wv.y, mCurrentStage);
+                                }
+                            }
+                        }
+                    } else {
+                        sEmergSmokeAccum[idx] = 0.0f;
+                    }
+                };
+                if (mCar->IsRearWheelOnGround()) {
+                    float rwR = (mCar->GetConfig() && mCar->GetConfig()->rear_wheel_radius > 0.0f) ? mCar->GetConfig()->rear_wheel_radius : 0.40f;
+                    emitEmergencySlip(0, mCar->GetRearWheelBody(), rwR, mCar->GetRearWheelSlip());
+                } else {
+                    sEmergSmokeAccum[0] = 0.0f;
+                }
+                if (mCar->IsFrontWheelOnGround()) {
+                    float fwR = (mCar->GetConfig() && mCar->GetConfig()->front_wheel_radius > 0.0f) ? mCar->GetConfig()->front_wheel_radius : 0.40f;
+                    emitEmergencySlip(1, mCar->GetFrontWheelBody(), fwR, mCar->GetFrontWheelSlip());
+                } else {
+                    sEmergSmokeAccum[1] = 0.0f;
+                }
+            }
         }
 
         if (mCar->IsThrottleActive()) {
@@ -1212,12 +1267,12 @@ void Game::UpdatePhysicsStep(float dt) {
                     ParticleSystem::EmitWheelDirt(wp.x, wp.y - r, wv.x, wv.y, mCurrentStage);
                 }
             };
-            if (showWheels && mCar->IsRearWheelOnGround()) {
+            if (!isEmergencyVeh && showWheels && mCar->IsRearWheelOnGround()) {
                 float rwRadius = (mCar->GetConfig() && mCar->GetConfig()->rear_wheel_radius > 0.0f) ?
                                   mCar->GetConfig()->rear_wheel_radius : 0.40f;
                 emitSplashOrDirt(mCar->GetRearWheelBody(), rwRadius);
             }
-            if (showWheels && mCar->GetConfig() && mCar->GetConfig()->drive_type == 2 && mCar->IsFrontWheelOnGround()) {
+            if (!isEmergencyVeh && showWheels && mCar->GetConfig() && mCar->GetConfig()->drive_type == 2 && mCar->IsFrontWheelOnGround()) {
                 float fwRadius = (mCar->GetConfig() && mCar->GetConfig()->front_wheel_radius > 0.0f) ?
                                   mCar->GetConfig()->front_wheel_radius : 0.40f;
                 emitSplashOrDirt(mCar->GetFrontWheelBody(), fwRadius);
@@ -1290,9 +1345,62 @@ void Game::UpdatePlaying(float frameTime) {
                                                    mCar->GetElectricWheelRPM(),
                                                    carActive, frameTime);
             AudioEngine::UpdateTurboSound(mCar->GetElectricChargeRatio(), carActive);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "policecar") == 0) {
+            float smoothedRpmTerm = mCar->GetEmergencySmoothedRPMTerm();
+            AudioEngine::UpdatePoliceEngineSound(smoothedRpmTerm, smoothedRpmTerm * 10.0f,
+                                                 carActive ? mCar->GetEmergencyThrottleSmooth() : 0.0f,
+                                                 carActive, frameTime);
+            AudioEngine::UpdateTurboSound(0.0f, false);
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "ambulance") == 0) {
+            float smoothedRpmTerm = mCar->GetEmergencySmoothedRPMTerm();
+            AudioEngine::UpdateAmbulanceEngineSound(mCar->GetChassisSpeed(), mCar->IsInAir(),
+                                                    smoothedRpmTerm * 10.0f,
+                                                    carActive ? mCar->GetEmergencyThrottleSmooth() : 0.0f,
+                                                    carActive, frameTime);
+            AudioEngine::UpdateTurboSound(0.0f, false);
         } else {
             AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
             AudioEngine::UpdateTurboSound(0.0f, false);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+        }
+
+        if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "ambulance") == 0)) {
+            StageType st = mTerrain ? mTerrain->GetStageType() : STAGE_COUNTRYSIDE;
+            bool hardSurface = (st == STAGE_HIGHWAY || st == STAGE_CAVE || st == STAGE_MARS);
+            float squealGain = 0.0f;
+            if (hardSurface && !mCar->IsDead()) {
+                bool brakingSkid = mCar->IsEmergencyBrakingSkid();
+                float speed = mCar->GetChassisSpeed();
+                bool burnout = (carActive &&
+                                mCar->GetAirFrames() <= 4 &&
+                                mCar->GetEmergencySmoothedRPM() > 2.0f &&
+                                mCar->IsThrottleActive() &&
+                                speed < 12.0f &&
+                                mCar->GetEmergencyThrottleHeldTime() > 0.5f);
+                if (brakingSkid) {
+                    squealGain = 0.45f;
+                } else if (burnout) {
+                    squealGain = (12.0f - speed) * 0.2f;
+                    if (squealGain < 0.0f) squealGain = 0.0f;
+                    if (squealGain > 0.45f) squealGain = 0.45f;
+                }
+            }
+            static float sSquealPitchTimer = 0.0f;
+            static float sSquealPitchVal = 1.0f;
+            static unsigned int sSquealRng = 0x12345678u;
+            if (squealGain > 0.005f) {
+                sSquealPitchTimer += frameTime;
+                if (sSquealPitchTimer > 0.30f) {
+                    sSquealPitchTimer = 0.0f;
+                    sSquealRng = sSquealRng * 1664525u + 1013904223u;
+                    unsigned int fastRand = (sSquealRng >> 16);
+                    sSquealPitchVal = 0.90f + 0.0015f * (float)(fastRand % 100);
+                }
+            } else {
+                sSquealPitchTimer = 0.0f;
+            }
+            AudioEngine::UpdateTireSqueal(squealGain, sSquealPitchVal);
         }
         AudioEngine::UpdateMusicStream();
 
@@ -1628,6 +1736,8 @@ void Game::RenderPause() {
 }
 
 void Game::UpdateGameOver(float frameTime) {
+    AudioEngine::StopSiren();
+    AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
     AudioEngine::UpdateEngineSound(0.0f, false, Config::Physics.fixed_timestep);
     AudioEngine::UpdateTurboSound(0.0f, false);
     AudioEngine::UpdateMusicStream();

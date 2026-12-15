@@ -19,6 +19,7 @@
 SoundBuffer AudioEngine::mSfxBuffers[SFX_COUNT] = { {0} };
 SoundBuffer AudioEngine::mEngineBuffer = { 0 };
 SoundBuffer AudioEngine::mTurboBuffer = { 0 };
+SoundBuffer AudioEngine::mSquealBuffer = { 0 };
 float AudioEngine::mTargetPitch = 1.0f;
 float AudioEngine::mEnginePitch = 1.0f;
 float AudioEngine::mEngineGain = 1.0f;
@@ -26,6 +27,13 @@ bool AudioEngine::mEngineActive = false;
 float AudioEngine::mTurboPitch = 1.0f;
 float AudioEngine::mTurboGain = 0.0f;
 bool AudioEngine::mTurboActive = false;
+volatile bool AudioEngine::mSirenActive = false;
+volatile int AudioEngine::mSirenSfxIndex = SFX_SIREN;
+float AudioEngine::mSirenGain = 0.40f;
+float AudioEngine::mSirenPitch = 1.0f;
+volatile bool AudioEngine::mSquealActive = false;
+float AudioEngine::mSquealGain = 0.0f;
+float AudioEngine::mSquealPitch = 1.0f;
 bool AudioEngine::mPaused = false;
 float AudioEngine::mMusicVolume = 1.0f;
 float AudioEngine::mSFXVolume = 1.0f;
@@ -43,11 +51,18 @@ struct SfxVoice {
 static SfxVoice sSfxVoices[MAX_SFX_VOICES] = { {0} };
 static uint64_t sSharedEnginePosFP = 0;
 static uint64_t sSharedTurboPosFP = 0;
-static bool sEngineIsElectric = false;
+static uint64_t sSharedSirenPosFP = 0;
+static uint64_t sSharedSquealPosFP = 0;
+static volatile bool sSirenResetRequested = false;
+static int sEngineMode = 0; // 0=standard, 1=electric, 2=policecar, 3=ambulance
 
 static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
                                const SoundBuffer& engBuf, float engPitch, float engGain, bool engActive,
                                const SoundBuffer& turboBuf, float turboPitch, float turboGain, bool turboActive,
+                               bool sirenActive, int sirenSfxIndex, float sirenGain, float sirenPitch,
+                               uint64_t& sirenPosFP, volatile bool& sirenResetRequested,
+                               const SoundBuffer& squealBuf, bool squealActive, float squealGain, float squealPitch,
+                               uint64_t& squealPosFP,
                                const SoundBuffer* sfxBuffers, float sfxVolume,
                                volatile int* qBuf, volatile int& qHead, volatile int& qTail,
                                SfxVoice* voices, uint64_t& enginePosFP, uint64_t& turboPosFP) {
@@ -67,18 +82,19 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             }
             if (slot < 0) slot = oldestSlot;
             float rate = (sfxBuffers[sfxIdx].sampleRate > 0) ? ((float)sfxBuffers[sfxIdx].sampleRate / 44100.0f) : 0.5f;
+            float sfxPitch = (sfxIdx == SFX_TURBO_BLOWOFF) ? 1.5f : 1.0f;
             voices[slot].sfxIndex = sfxIdx;
             voices[slot].posFP = 0;
-            voices[slot].stepFP = (unsigned int)(rate * 65536.0f);
+            voices[slot].stepFP = (unsigned int)(rate * sfxPitch * 65536.0f);
             if (voices[slot].stepFP == 0) voices[slot].stepFP = 32768;
             voices[slot].active = true;
         }
     }
 
     // 1. Mix Engine loop with linear interpolation
-    if (engActive && engBuf.samples && engBuf.sampleCount > 1) {
+    if (engActive && engBuf.samples && engBuf.sampleCount > 1 && engPitch > 0.001f) {
         float pitch = engPitch;
-        float minPitch = sEngineIsElectric ? 0.30f : 0.50f;
+        float minPitch = (sEngineMode == 1) ? 0.30f : ((sEngineMode == 2) ? 0.45f : ((sEngineMode == 3) ? 0.0f : 0.50f));
         if (pitch < minPitch) pitch = minPitch;
         if (pitch > 2.00f) pitch = 2.00f;
         float rateRatio = (engBuf.sampleRate > 0) ? ((float)engBuf.sampleRate / 44100.0f) : 1.0f;
@@ -135,6 +151,74 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             outputBuffer[i * 2 + 1] = (short)right;
             turboPosFP += stepFP;
             if (turboPosFP >= maxPosFP) turboPosFP -= maxPosFP;
+        }
+    }
+
+    // 1c. Mix dedicated stoppable looping siren voice (zero runtime allocs)
+    if (sirenResetRequested) {
+        sirenPosFP = 0;
+        sirenResetRequested = false;
+        __sync_synchronize();
+    }
+    if (sirenActive && sirenSfxIndex >= 0 && sirenSfxIndex < SFX_COUNT && sirenGain > 0.001f) {
+        const SoundBuffer& sirenBuf = sfxBuffers[sirenSfxIndex];
+        if (sirenBuf.samples && sirenBuf.sampleCount > 1) {
+            float rateRatio = (sirenBuf.sampleRate > 0) ? ((float)sirenBuf.sampleRate / 44100.0f) : 0.5f;
+            float clampedSirenPitch = (sirenPitch < 0.25f) ? 0.25f : ((sirenPitch > 2.0f) ? 2.0f : sirenPitch);
+            unsigned int stepFP = (unsigned int)(rateRatio * clampedSirenPitch * 65536.0f);
+            if (stepFP == 0) stepFP = 32768;
+            uint64_t maxPosFP = (uint64_t)(sirenBuf.sampleCount) << 16;
+            const short* sSamples = sirenBuf.samples;
+            int sChannels = sirenBuf.channels;
+            int sVol = (int)(sfxVolume * 256.0f * sirenGain);
+
+            for (int i = 0; i < samplesCount; ++i) {
+                int idx0 = (int)(sirenPosFP >> 16);
+                if (idx0 >= sirenBuf.sampleCount) idx0 %= sirenBuf.sampleCount;
+                int idx1 = (idx0 + 1 < sirenBuf.sampleCount) ? (idx0 + 1) : 0;
+                unsigned int frac = sirenPosFP & 0xFFFF;
+                int s0 = (sChannels == 1) ? sSamples[idx0] : sSamples[idx0 * 2];
+                int s1 = (sChannels == 1) ? sSamples[idx1] : sSamples[idx1 * 2];
+                int sample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * sVol) >> 8;
+                int left = outputBuffer[i * 2 + 0] + sample;
+                int right = outputBuffer[i * 2 + 1] + sample;
+                if (left > 32767) left = 32767; else if (left < -32768) left = -32768;
+                if (right > 32767) right = 32767; else if (right < -32768) right = -32768;
+                outputBuffer[i * 2 + 0] = (short)left;
+                outputBuffer[i * 2 + 1] = (short)right;
+                sirenPosFP += stepFP;
+                if (sirenPosFP >= maxPosFP) sirenPosFP -= maxPosFP;
+            }
+        }
+    }
+
+    // 1d. Mix dedicated looping tire-squeal channel (policecar & ambulance on hard surfaces)
+    if (squealActive && squealBuf.samples && squealBuf.sampleCount > 1 && squealGain > 0.005f) {
+        float rateRatio = (squealBuf.sampleRate > 0) ? ((float)squealBuf.sampleRate / 44100.0f) : 0.5f;
+        float clampedSqPitch = (squealPitch < 0.50f) ? 0.50f : ((squealPitch > 2.00f) ? 2.00f : squealPitch);
+        unsigned int stepFP = (unsigned int)(rateRatio * clampedSqPitch * 65536.0f);
+        if (stepFP == 0) stepFP = 32768;
+        uint64_t maxPosFP = (uint64_t)(squealBuf.sampleCount) << 16;
+        const short* sqSamples = squealBuf.samples;
+        int sqChannels = squealBuf.channels;
+        int sqVol = (int)(sfxVolume * 256.0f * squealGain);
+
+        for (int i = 0; i < samplesCount; ++i) {
+            int idx0 = (int)(squealPosFP >> 16);
+            if (idx0 >= squealBuf.sampleCount) idx0 %= squealBuf.sampleCount;
+            int idx1 = (idx0 + 1 < squealBuf.sampleCount) ? (idx0 + 1) : 0;
+            unsigned int frac = squealPosFP & 0xFFFF;
+            int s0 = (sqChannels == 1) ? sqSamples[idx0] : sqSamples[idx0 * 2];
+            int s1 = (sqChannels == 1) ? sqSamples[idx1] : sqSamples[idx1 * 2];
+            int sample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * sqVol) >> 8;
+            int left = outputBuffer[i * 2 + 0] + sample;
+            int right = outputBuffer[i * 2 + 1] + sample;
+            if (left > 32767) left = 32767; else if (left < -32768) left = -32768;
+            if (right > 32767) right = 32767; else if (right < -32768) right = -32768;
+            outputBuffer[i * 2 + 0] = (short)left;
+            outputBuffer[i * 2 + 1] = (short)right;
+            squealPosFP += stepFP;
+            if (squealPosFP >= maxPosFP) squealPosFP -= maxPosFP;
         }
     }
 
@@ -414,9 +498,15 @@ int AudioEngine::AudioThread(SceSize args, void* argp) {
         if (!sAudioSwappingEngine) {
             bool activeEng = mEngineActive && !mPaused;
             bool activeTurbo = mTurboActive && !mPaused;
+            bool activeSiren = mSirenActive && !mPaused;
+            bool activeSqueal = mSquealActive && !mPaused;
             MixEngineAndVoices(outputBuffer, AUDIO_BUF_SAMPLES,
                                mEngineBuffer, mEnginePitch, mEngineGain, activeEng,
                                mTurboBuffer, mTurboPitch, mTurboGain, activeTurbo,
+                               activeSiren, mSirenSfxIndex, mSirenGain, mSirenPitch,
+                               sSharedSirenPosFP, sSirenResetRequested,
+                               mSquealBuffer, activeSqueal, mSquealGain, mSquealPitch,
+                               sSharedSquealPosFP,
                                mSfxBuffers, mSFXVolume,
                                mSfxQueue, mSfxQueueHead, mSfxQueueTail,
                                sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
@@ -487,6 +577,7 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/police-siren",    &mSfxBuffers[SFX_SIREN]);
     LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
+    LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
 
     mAudioRunning = true;
     mAudioThreadId = sceKernelCreateThread("hcr_audio", AudioThread, 0x12, 0x10000, THREAD_ATTR_USER | THREAD_ATTR_VFPU, NULL);
@@ -514,6 +605,10 @@ void AudioEngine::Shutdown() {
         free(mTurboBuffer.samples);
         mTurboBuffer.samples = NULL;
     }
+    if (mSquealBuffer.samples) {
+        free(mSquealBuffer.samples);
+        mSquealBuffer.samples = NULL;
+    }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (mSfxBuffers[i].samples) {
             free(mSfxBuffers[i].samples);
@@ -532,9 +627,15 @@ void AudioEngine::AudioCallback(void* userdata, Uint8* stream, int len) {
 
     bool activeEng = mEngineActive && !mPaused;
     bool activeTurbo = mTurboActive && !mPaused;
+    bool activeSiren = mSirenActive && !mPaused;
+    bool activeSqueal = mSquealActive && !mPaused;
     MixEngineAndVoices(outputBuffer, samplesCount,
                        mEngineBuffer, mEnginePitch, mEngineGain, activeEng,
                        mTurboBuffer, mTurboPitch, mTurboGain, activeTurbo,
+                       activeSiren, mSirenSfxIndex, mSirenGain, mSirenPitch,
+                       sSharedSirenPosFP, sSirenResetRequested,
+                       mSquealBuffer, activeSqueal, mSquealGain, mSquealPitch,
+                       sSharedSquealPosFP,
                        mSfxBuffers, mSFXVolume,
                        mSfxQueue, mSfxQueueHead, mSfxQueueTail,
                        sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
@@ -584,6 +685,7 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/police-siren",    &mSfxBuffers[SFX_SIREN]);
     LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
+    LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
 
     SDL_AudioSpec want, have;
     memset(&want, 0, sizeof(want));
@@ -615,6 +717,10 @@ void AudioEngine::Shutdown() {
     if (mTurboBuffer.samples) {
         free(mTurboBuffer.samples);
         mTurboBuffer.samples = NULL;
+    }
+    if (mSquealBuffer.samples) {
+        free(mSquealBuffer.samples);
+        mSquealBuffer.samples = NULL;
     }
     for (int i = 0; i < SFX_COUNT; ++i) {
         if (mSfxBuffers[i].samples) {
@@ -669,9 +775,18 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     }
 
     bool isElectric = (vehicleId && strcmp(vehicleId, "electric") == 0);
+    bool isPolice = (vehicleId && strcmp(vehicleId, "policecar") == 0);
+    bool isAmbulance = (vehicleId && strcmp(vehicleId, "ambulance") == 0);
+    int nextMode = isElectric ? 1 : (isPolice ? 2 : (isAmbulance ? 3 : 0));
     if (isElectric) {
-        sEnginePitchMin = 0.37f;
-        sEnginePitchRange = 0.15f;
+        sEnginePitchMin = 0.50f;
+        sEnginePitchRange = 1.50f;
+    } else if (isPolice) {
+        sEnginePitchMin = 0.50f;
+        sEnginePitchRange = 1.50f;
+    } else if (isAmbulance) {
+        sEnginePitchMin = 0.50f;
+        sEnginePitchRange = 1.50f;
     } else if (strstr(targetBase, "diesel")) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.55f;
@@ -693,6 +808,10 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     if (isElectric) {
         LoadAudioFile("assets/audio/turbo-electric3", &nextTurboBuf);
     }
+    SoundBuffer nextSquealBuf = { 0 };
+    if (isPolice || isAmbulance) {
+        LoadAudioFile("assets/audio/tire-squeal", &nextSquealBuf);
+    }
 
 #if defined(__PSP__)
     sAudioSwappingEngine = true;
@@ -702,11 +821,20 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     }
     short* oldSamples = mEngineBuffer.samples;
     short* oldTurboSamples = mTurboBuffer.samples;
+    short* oldSquealSamples = mSquealBuffer.samples;
     mEngineBuffer = nextBuf;
     mTurboBuffer = nextTurboBuf;
+    mSquealBuffer = nextSquealBuf;
     sSharedEnginePosFP = 0;
     sSharedTurboPosFP = 0;
-    sEngineIsElectric = isElectric;
+    sSharedSirenPosFP = 0;
+    sSharedSquealPosFP = 0;
+    mSirenActive = false;
+    mSirenPitch = 1.0f;
+    mSquealActive = false;
+    mSquealGain = 0.0f;
+    mSquealPitch = 1.0f;
+    sEngineMode = nextMode;
     mTurboActive = false;
     mTurboGain = 0.0f;
     mTurboPitch = 1.0f;
@@ -717,15 +845,25 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     sAudioSwappingEngine = false;
     if (oldSamples) free(oldSamples);
     if (oldTurboSamples) free(oldTurboSamples);
+    if (oldSquealSamples) free(oldSquealSamples);
 #else
     if (mAudioDevice > 0) SDL_LockAudioDevice(mAudioDevice);
     short* oldSamples = mEngineBuffer.samples;
     short* oldTurboSamples = mTurboBuffer.samples;
+    short* oldSquealSamples = mSquealBuffer.samples;
     mEngineBuffer = nextBuf;
     mTurboBuffer = nextTurboBuf;
+    mSquealBuffer = nextSquealBuf;
     sSharedEnginePosFP = 0;
     sSharedTurboPosFP = 0;
-    sEngineIsElectric = isElectric;
+    sSharedSirenPosFP = 0;
+    sSharedSquealPosFP = 0;
+    mSirenActive = false;
+    mSirenPitch = 1.0f;
+    mSquealActive = false;
+    mSquealGain = 0.0f;
+    mSquealPitch = 1.0f;
+    sEngineMode = nextMode;
     mTurboActive = false;
     mTurboGain = 0.0f;
     mTurboPitch = 1.0f;
@@ -735,13 +873,14 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     if (mAudioDevice > 0) SDL_UnlockAudioDevice(mAudioDevice);
     if (oldSamples) free(oldSamples);
     if (oldTurboSamples) free(oldTurboSamples);
+    if (oldSquealSamples) free(oldSquealSamples);
 #endif
 }
 
 void AudioEngine::UpdateEngineSound(float rev, bool active, float dt) {
     mEngineActive = active;
     mEngineGain = 1.0f;
-    float minPitch = sEngineIsElectric ? 0.37f : 0.50f;
+    float minPitch = (sEngineMode == 1) ? 0.37f : 0.50f;
     if (!active) {
         mTargetPitch = minPitch;
     } else {
@@ -763,28 +902,100 @@ void AudioEngine::UpdateElectricEngineSound(float throttleSmooth, float wheelRpm
     mEngineActive = active;
     float t = (throttleSmooth < 0.0f) ? 0.0f : ((throttleSmooth > 1.0f) ? 1.0f : throttleSmooth);
     if (!active) {
-        mTargetPitch = 0.37f;
-        mEngineGain = 0.5f;
+        mTargetPitch = 0.50f;
+        mEngineGain = 0.37f;
     } else {
-        mTargetPitch = 0.37f + 0.15f * t;
-        float g = 0.5f + 0.05f * (wheelRpm - t);
-        if (g < 0.5f) g = 0.5f;
-        if (g > 2.0f) g = 2.0f;
-        mEngineGain = g;
+        mEngineGain = 0.37f + 0.15f * t;
+        float wheelNorm = 0.5f * wheelRpm;
+        float p = 0.50f + 0.05f * wheelNorm;
+        if (p < 0.50f) p = 0.50f;
+        if (p > 2.00f) p = 2.00f;
+        mTargetPitch = p;
     }
 
-    float lerpSpeed = 8.0f;
+    float lerpSpeed = 6.0f;
     mEnginePitch += (mTargetPitch - mEnginePitch) * (lerpSpeed * dt);
-    if (mEnginePitch < 0.37f) mEnginePitch = 0.37f;
-    if (mEnginePitch > 0.52f) mEnginePitch = 0.52f;
+    if (mEnginePitch < 0.50f) mEnginePitch = 0.50f;
+    if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
+}
+
+void AudioEngine::UpdatePoliceEngineSound(float rev, float wheelRpm, float throttle, bool active, float dt) {
+    mEngineActive = active;
+    float t = (throttle < 0.0f) ? 0.0f : ((throttle > 1.0f) ? 1.0f : throttle);
+    if (!active) {
+        mTargetPitch = 0.50f;
+        mEngineGain = 0.45f;
+        mEnginePitch += (mTargetPitch - mEnginePitch) * fminf(1.0f, 6.0f * dt);
+    } else {
+        float wheelTerm = (rev >= 0.0f) ? rev : (wheelRpm / 10.0f);
+        float p = 0.40f + 0.125f * wheelTerm;
+        if (p < 0.50f) p = 0.50f;
+        if (p > 2.00f) p = 2.00f;
+        mTargetPitch = p;
+        mEnginePitch = p;
+        mEngineGain = 0.55f * t + 0.45f;
+    }
+    if (mEnginePitch < 0.50f) mEnginePitch = 0.50f;
+    if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
+}
+
+void AudioEngine::UpdateAmbulanceEngineSound(float speed, bool airborne, float wheelRpm, float throttle, bool active, float dt) {
+    (void)speed;
+    (void)airborne;
+    mEngineActive = active;
+    float t = (throttle < 0.0f) ? 0.0f : ((throttle > 1.0f) ? 1.0f : throttle);
+    if (!active) {
+        mTargetPitch = 0.50f;
+        mEngineGain = 0.25f;
+        mEnginePitch += (mTargetPitch - mEnginePitch) * fminf(1.0f, 6.0f * dt);
+    } else {
+        float p = 0.40f + 0.125f * (wheelRpm / 10.0f);
+        if (p < 0.50f) p = 0.50f;
+        if (p > 2.00f) p = 2.00f;
+        mTargetPitch = p;
+        mEnginePitch = p;
+        mEngineGain = 0.50f * t + 0.25f;
+    }
+    if (mEnginePitch < 0.50f) mEnginePitch = 0.50f;
+    if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
 }
 
 void AudioEngine::UpdateTurboSound(float boostRatio, bool active) {
     float r = (boostRatio < 0.0f) ? 0.0f : ((boostRatio > 3.0f) ? 3.0f : boostRatio);
     float r3 = r * r * r;
     mTurboGain = active ? (0.4f * r3) : 0.0f;
-    mTurboPitch = 1.0f + r3;
+    mTurboPitch = 1.0f + r;
     mTurboActive = active && (r3 >= 0.01f) && (mTurboGain > 0.001f);
+}
+
+void AudioEngine::StartSiren(bool isAmbulance) {
+    int nextIdx = isAmbulance ? SFX_AMBULANCE_SIREN : SFX_SIREN;
+    bool wasSameSiren = mSirenActive && (mSirenSfxIndex == nextIdx);
+    mSirenSfxIndex = nextIdx;
+    mSirenGain = isAmbulance ? 0.35f : 0.40f;
+    mSirenPitch = 1.0f;
+    if (!wasSameSiren) {
+        sSirenResetRequested = true;
+        __sync_synchronize();
+    }
+    mSirenActive = true;
+}
+
+void AudioEngine::StopSiren() {
+    mSirenActive = false;
+}
+
+void AudioEngine::UpdateTireSqueal(float gain, float pitch) {
+    if (gain <= 0.005f || !mSquealBuffer.samples || mSquealBuffer.sampleCount <= 1) {
+        mSquealActive = false;
+        mSquealGain = 0.0f;
+        return;
+    }
+    float g = (gain > 0.45f) ? 0.45f : gain;
+    float p = (pitch < 0.50f) ? 0.50f : ((pitch > 2.00f) ? 2.00f : pitch);
+    mSquealGain = g;
+    mSquealPitch = p;
+    mSquealActive = true;
 }
 
 void AudioEngine::PauseAll() {
@@ -800,6 +1011,11 @@ bool AudioEngine::IsPaused() {
 }
 
 void AudioEngine::StopAllSFX() {
+    mSirenActive = false;
+    sSharedSirenPosFP = 0;
+    mSquealActive = false;
+    mSquealGain = 0.0f;
+    sSharedSquealPosFP = 0;
 #if !defined(__PSP__)
     if (mAudioDevice > 0) SDL_LockAudioDevice(mAudioDevice);
     ClearSfxState(mSfxQueueHead, mSfxQueueTail, sSfxVoices);
