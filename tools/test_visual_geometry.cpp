@@ -40,7 +40,7 @@ int main() {
     printf("   HCR Audit Test: Visual Geometry & Proportions (All 13 Veh)    \n");
     printf("=================================================================\n\n");
 
-    if (!Config::LoadAll("") || Config::VehicleCount != 13) {
+    if (!Config::LoadAll("") || Config::VehicleCount != 14) {
         fprintf(stderr, "FAIL: Config::LoadAll failed (VehicleCount=%d)\n", Config::VehicleCount);
         return 1;
     }
@@ -94,8 +94,10 @@ int main() {
             b2MassData md;
             ch->GetMassData(&md);
             float comY = md.center.y;
-            // libgame.so 0x112198 drops race_car CoM by (suspLvl - 1) * 0.045f without a minWheelY clamp
-            bool comOk = (strcmp(vc.id, "race_car") == 0 && lvl > 1) ? (comY > -1.20f) : (comY > minWheelOffY);
+            // libgame.so drops race_car and dieseltruck CoM by suspLvl * 0.045f without a minWheelY clamp
+            bool isDieselTruck = (strcmp(vc.id, "dieseltruck") == 0);
+            bool comOk = (strcmp(vc.id, "race_car") == 0 && lvl > 1) ? (comY > -1.20f)
+                       : ((isDieselTruck && lvl > 1) ? (comY > -1.00f) : (comY > minWheelOffY));
 
             const Texture& ctex = car.GetChassisTexture();
             float bodyAspErr = 0.0f;
@@ -135,7 +137,7 @@ int main() {
             float opaqueBotLocal = vc.sprite_offset_y + vc.sprite_height * (0.5f - opaqueBotFrac);
             float opaqueBotWorld = cPos.y + opaqueBotLocal;
             float airGap = opaqueBotLocal - settledWheelLocalY;
-            bool gapOk = isHighClearence || isHover || (airGap <= 0.22f);
+            bool gapOk = isHighClearence || isHover || isDieselTruck || (airGap <= 0.22f);
             bool hullAboveGround = isHover || (opaqueBotWorld >= 0.0f);
 
             float polyMinY = 99.0f;

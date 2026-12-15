@@ -692,16 +692,17 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     }
 
     const bool isPoliceCar = (strcmp(cid, "policecar") == 0);
+    const bool isDieselTruck = (strcmp(cid, "dieseltruck") == 0);
     mIsAmbulance = (strcmp(cid, "ambulance") == 0);
     mIsElectric = (strcmp(cid, "electric") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric || isDieselTruck) {
         const float kPi = 3.14159265f;
         const bool isSmallDriver = (mIsHippie || mIsAmbulance || isPoliceCar);
         const float r = isSmallDriver ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f)))))))));
+            : (isDieselTruck ? (chassisPos + b2Vec2(-0.20f, 0.20f)) : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -1969,7 +1970,8 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
     }
 
     const bool isPoliceCar = (mConfig && strcmp(mConfig->id, "policecar") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance) {
+    const bool isDieselTruck = (mConfig && strcmp(mConfig->id, "dieseltruck") == 0);
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck) {
         const float kPi = 3.14159265f;
         if (mHead && mTexHead.GetWidth() > 0) {
             b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();

@@ -37,7 +37,7 @@ public:
     float GetAngle() const { return mChassis ? mChassis->GetAngle() : 0.0f; }
     float GetInterpolatedAngle(float alpha) const;
     float GetSpeedKmH() const;
-    float GetEngineRev() const { return mEngineRev; }
+    float GetEngineRev() const { return mIsDieselTruck ? (mDieselEngineRev * 1.6f) : mEngineRev; }
     float GetChassisSpeed() const { return mChassis ? mChassis->GetLinearVelocity().Length() : 0.0f; }
     float GetWheelRPM() const {
         float rw = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
@@ -46,12 +46,18 @@ public:
     }
     float GetBoostGauge() const {
         if (mIsPoliceCar) return 0.755f * mPoliceTurbo;
+        if (mIsDieselTruck) return 0.755f * mDieselTurbo;
         if (mIsElectric) {
             float r = mElectricBoost / 5.0f;
             return (r < 0.0f) ? 0.0f : ((r > 1.0f) ? 1.0f : r);
         }
         return -1.0f;
     }
+    bool IsDieselTruck() const { return mIsDieselTruck; }
+    float GetDieselTurbo() const { return mIsDieselTruck ? mDieselTurbo : 0.0f; }
+    float GetDieselEngineRev() const { return mIsDieselTruck ? mDieselEngineRev : 0.0f; }
+    float GetDieselThrottleSmooth() const { return mIsDieselTruck ? mDieselThrottleSmooth : 0.0f; }
+    bool IsDieselEngineOn() const { return mIsDieselTruck && !mOutOfFuel && !mIsDead; }
     float GetElectricChargeRatio() const {
         if (!mIsElectric) return 0.0f;
         float r = mElectricBoost / 5.0f;
@@ -418,6 +424,11 @@ private:
     float mEmergencyThrottleSmooth;
     float mEmergencyThrottleHeldTime;
     bool mEmergencyBrakingSkid;
+    bool mIsDieselTruck;
+    float mDieselTurbo;
+    float mDieselEngineRev;
+    float mDieselThrottleSmooth;
+    bool mDieselEngineActive;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;

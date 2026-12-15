@@ -236,6 +236,39 @@ void ParticleSystem::EmitElectricPodSmoke(float x, float y, float vx, float size
     SpawnParticle(x, y, pVx, pVy, life, startSize, endSize, abgrColor, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
 }
 
+void ParticleSystem::EmitDieselExhaust(float x, float y, float chassisVx, float chassisVy, float throttleSmooth, float turbo, bool engineOn, float dt) {
+    static float sDieselSmokeAccum = 0.0f;
+    if (!engineOn || dt <= 0.0f) {
+        sDieselSmokeAccum = 0.0f;
+        return;
+    }
+    float s = throttleSmooth + turbo;
+    float u = s * 0.25f;
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+
+    float rate = 30.0f + 20.0f * u;
+    sDieselSmokeAccum += rate * dt;
+    if (sDieselSmokeAccum > 8.0f) sDieselSmokeAccum = 8.0f;
+
+    float c = 1.0f - 0.80f * u;
+    if (c < 0.0f) c = 0.0f;
+    if (c > 1.0f) c = 1.0f;
+    uint8_t rgb = (uint8_t)(c * 255.0f);
+    uint8_t a = (uint8_t)(u * 255.0f);
+    uint32_t col = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
+
+    float finishSize = 1.75f + 2.50f * u;
+    while (sDieselSmokeAccum >= 1.0f) {
+        sDieselSmokeAccum -= 1.0f;
+        float vx = 0.35f * chassisVx - 0.75f * s + RandFloat(-1.0f, 1.0f);
+        float vy = 0.35f * chassisVy + 0.85f * s + RandFloat(-1.0f, 1.0f);
+        SpawnParticle(x, y, vx, vy, 0.75f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+        sParticles[lastIdx].isDiesel = true;
+    }
+}
+
 void ParticleSystem::EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel) {
     (void)chassisVy;
     if (isDiesel) {

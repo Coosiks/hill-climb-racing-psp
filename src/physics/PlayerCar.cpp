@@ -50,7 +50,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mElectricCooldownActive(false), mElectricCooldownTimer(0.0f),
       mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f),
       mEmergencySmoothedRPM(1.0f), mEmergencyThrottleSmooth(0.0f),
-      mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false)
+      mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false),
+      mIsDieselTruck(false), mDieselTurbo(0.0f), mDieselEngineRev(1.0f),
+      mDieselThrottleSmooth(0.0f), mDieselEngineActive(false)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
@@ -161,6 +163,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     mIsPoliceCar = (strcmp(cid, "policecar") == 0);
     mIsAmbulance = (strcmp(cid, "ambulance") == 0);
     mIsElectric = (strcmp(cid, "electric") == 0);
+    mIsDieselTruck = (strcmp(cid, "dieseltruck") == 0);
     const char* bodyTex = (mConfig && mConfig->body_texture[0]) ? mConfig->body_texture : "assets/Car.png";
     const char* rearTireTex = (mConfig && mConfig->rear_wheel_texture[0]) ? mConfig->rear_wheel_texture :
                               ((mConfig && mConfig->wheel_texture[0]) ? mConfig->wheel_texture : "assets/Tire.png");
@@ -186,7 +189,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     }
 
-    if (!mIsPoliceCar && !mIsAmbulance && !mIsElectric) {
+    if (!mIsPoliceCar && !mIsAmbulance && !mIsElectric && !mIsDieselTruck) {
         InitAttachments();
     }
 #if defined(__PSP__)
@@ -198,10 +201,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     b2BodyDef bd;
     bd.type = b2_dynamicBody;
     bd.position = startPos;
-    if (mIsPoliceCar || mIsAmbulance) {
+    if (mIsPoliceCar || mIsAmbulance || mIsDieselTruck) {
         bd.linearDamping = 0.0f;
         bd.angularDamping = 0.0f;
-        bd.bullet = true;
+        bd.bullet = !mIsDieselTruck;
     } else if (mIsElectric) {
         bd.angularDamping = 2.0f;
     }
@@ -264,6 +267,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         newComY = origCenter.y - 0.045f * (float)cappedSusp;
     } else if (mIsAmbulance) {
         int cappedSusp = (mSuspensionLevel > 16) ? 16 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
+        newComY = origCenter.y - 0.045f * (float)cappedSusp;
+    } else if (mIsDieselTruck) {
+        int cappedSusp = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
         newComY = origCenter.y - 0.045f * (float)cappedSusp;
     } else if (mIsElectric) {
         int maxEng = (mEngineLevel > mAWDLevel) ? mEngineLevel : mAWDLevel;
@@ -370,6 +376,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     int cappedFreqLvl = (mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
     float springFreq = mIsElectric
         ? 8.0f
+        : (mIsDieselTruck
+        ? 3.0f
         : (mIsAmbulance
         ? 4.50f
         : (mIsPoliceCar
@@ -384,11 +392,13 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
                     ? 5.50f
                     : ((isJeepVeh || isMonsterTruckVeh)
                         ? 3.0f
-                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl)))))))));
+                        : (mConfig->base_spring_freq * (1.0f + 0.022f * (float)cappedFreqLvl))))))))));
     int cappedDampLvl = (mSuspensionLevel > 14) ? 14 : ((mSuspensionLevel < 0) ? 0 : mSuspensionLevel);
     float dampMult = (strcmp(cid, "onewheeler") == 0) ? 1.15f : 1.11f;
     float springDamp = mIsElectric
         ? 2.0f
+        : (mIsDieselTruck
+        ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 15) ? 15 : ((mSuspensionLevel > 0) ? mSuspensionLevel : 0))))
         : (mIsAmbulance
         ? (0.20f * powf(1.103f, (float)((mSuspensionLevel > 16) ? 16 : ((mSuspensionLevel > 0) ? mSuspensionLevel : 0))))
         : (mIsPoliceCar
@@ -399,7 +409,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             ? (0.20f * powf(1.11f, (float)((mSuspensionLevel > 0) ? mSuspensionLevel : 0)))
             : ((strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 || isTouristBusVeh || isJeepVeh)
                 ? (0.2f * powf(1.11f, (float)cappedDampLvl))
-                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f))))));
+                : fminf(mConfig->base_spring_damp * powf(dampMult, (float)cappedDampLvl), 0.78f)))))));
     b2Vec2 axis(0.0f, 1.0f); // Upwards
     bool bigTravel  = (strcmp(cid, "monster_truck") == 0);
     bool bikeTravel = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0);
@@ -409,7 +419,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     float lowerLim = bigTravel ? -0.38f : (bikeTravel ? -0.22f : (busTravel ? -0.22f : (lowSlung ? -0.28f : (screwTravel ? -0.50f : -0.38f))));
     float upperLim = bigTravel ?  0.58f : (bikeTravel ?  0.34f : (busTravel ?  0.34f : (lowSlung ?  0.34f : (screwTravel ?  0.50f :  0.52f))));
 
-    float initMotorCap = (mIsPoliceCar || mIsAmbulance || mIsElectric) ? 500.0f : ((mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f);
+    float initMotorCap = (mIsPoliceCar || mIsAmbulance || mIsElectric || mIsDieselTruck) ? 500.0f : ((mConfig->base_motor_torque > 0.0f) ? (mConfig->base_motor_torque * 2.0f) : 20.0f);
 
     // Rear Wheel Joint
     b2WheelJointDef jd;
@@ -421,7 +431,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     jd.maxMotorTorque = initMotorCap;
     jd.motorSpeed = 0.0f;
     jd.enableMotor = (mConfig->drive_type == 0 || mConfig->drive_type == 2);
-    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric);
+    jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric || mIsDieselTruck);
     jd.lowerTranslation = lowerLim;
     jd.upperTranslation = upperLim;
     mRearJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -443,7 +453,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         jd.motorSpeed = 0.0f;
         bool frontMotor = mIsElectric || (mConfig->drive_type == 1) || (mConfig->drive_type == 2 && (mConfig->fourth_upgrade_type != 0 || mAWDLevel > 0));
         jd.enableMotor = frontMotor;
-        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric);
+        jd.enableLimit = !(isTouristBusVeh || isHippieVeh || isTractorVeh || mIsPoliceCar || mIsAmbulance || mIsElectric || mIsDieselTruck);
         jd.lowerTranslation = lowerLim;
         jd.upperTranslation = upperLim;
         mFrontJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
@@ -500,7 +510,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         InitAmbulancePatient(startPos);
     } else if (mIsElectric) {
         InitElectricParts(startPos);
-    } else {
+    } else if (!mIsDieselTruck) {
         InitDebrisPool();
     }
 
@@ -1748,6 +1758,7 @@ bool PlayerCar::GetExhaustWorldPos(b2Vec2* outPos) const {
     else if (strcmp(cid, "motocross") == 0) local.Set(-0.88f, 0.06f);
     else if (strcmp(cid, "quadbike") == 0) local.Set(-1.10f, 0.16f);
     else if (strcmp(cid, "screwfinger") == 0) local.Set(-2.38f, 0.42f);
+    else if (mIsDieselTruck) local.Set(-0.881720f, 0.989247f);
     else if (mConfig) local.Set(mConfig->rear_wheel_offset[0] - 0.25f, mConfig->rear_wheel_offset[1] + 0.22f);
 
     b2Rot rot(mChassis->GetAngle());
@@ -1862,6 +1873,9 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
     } else if (mIsAmbulance) {
         if (lvl > 25) lvl = 25;
         mult = 1.5f - (float)lvl * (0.92f / 25.0f);
+    } else if (mIsDieselTruck) {
+        if (lvl > 20) lvl = 20;
+        mult = 1.5f - (float)lvl * (0.9f / 21.0f);
     } else if (mIsElectric) {
         int batLvl = mSuspensionLevel;
         if (batLvl < 0) batLvl = 0;
@@ -2047,6 +2061,16 @@ void PlayerCar::Update(float dt) {
             mPoliceTurbo = clampf(mPoliceTurbo - (0.05f + 1.45f * mPoliceTurbo) * dt, 0.0f, maxPolTurbo);
         }
         mTurbo = mPoliceTurbo;
+    } else if (mIsDieselTruck) {
+        int engLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        float maxDieselTurbo = 0.5f * powf(1.15f, (float)engLvl);
+        float dieselTurboRate = 0.5f * powf(1.10f, (float)engLvl);
+        if (mDieselEngineActive && !mOutOfFuel && !mIsDead) {
+            mDieselTurbo = clampf(mDieselTurbo + (0.35f + 0.75f * mDieselTurbo) * dieselTurboRate * dt, 0.0f, maxDieselTurbo);
+        } else {
+            mDieselTurbo = clampf(mDieselTurbo - (0.75f * mDieselTurbo + 0.01f) * dt, 0.0f, maxDieselTurbo);
+        }
+        mTurbo = mDieselTurbo;
     } else {
         int capTurboLvl = (mEngineLevel > 18) ? 18 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
         float maxTurbo = 0.5f * powf(1.12f, (float)capTurboLvl);
@@ -2293,6 +2317,74 @@ void PlayerCar::Update(float dt) {
                 mChassis->ApplyTorque(90.0f * airScale, true);
             }
         } else {
+            mRearJoint->EnableMotor(false);
+            if (mFrontJoint) {
+                mFrontJoint->EnableMotor(false);
+            }
+        }
+    } else if (mIsDieselTruck) {
+        int engLvl = (mEngineLevel > 15) ? 15 : ((mEngineLevel < 0) ? 0 : mEngineLevel);
+        maxSpeed = 17.0f * powf(1.05f, (float)engLvl);
+        engineTorque = 20.0f;
+        if (mThrottleActive && !mOutOfFuel) {
+            mDieselEngineActive = true;
+            float wRear = fabsf(mRearWheel->GetAngularVelocity());
+            float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+            float rearRatio = clampf(maxSpeed - wRear, 0.0f, 1.0f);
+            float frontRatio = clampf(maxSpeed - wFront, 0.0f, 1.0f);
+            float airMult = (mAirFrames > 0) ? 0.25f : 1.0f;
+            float turboMult = 0.5f + 1.35f * mDieselTurbo;
+            float rearTrq = engineTorque * 0.5f * rearRatio * turboMult * airMult;
+            float frontTrq = engineTorque * 0.5f * frontRatio * turboMult * airMult;
+            mRearJoint->SetMotorSpeed(-maxSpeed);
+            mRearJoint->SetMaxMotorTorque(rearTrq);
+            mRearJoint->EnableMotor(true);
+            if (mFrontJoint) {
+                mFrontJoint->SetMotorSpeed(-maxSpeed);
+                mFrontJoint->SetMaxMotorTorque(frontTrq);
+                mFrontJoint->EnableMotor(true);
+            }
+            if (mAirFrames > 5 && mChassis) {
+                float airScale = clampf(1.0f - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
+                mChassis->ApplyTorque(45.0f * airScale, true);
+            }
+        } else if (mBrakeActive && !mOutOfFuel) {
+            if (mAirFrames > 0 && mChassis) {
+                float airScale = clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
+                mChassis->ApplyTorque(45.0f * airScale, true);
+            }
+            float vx = mChassis->GetLinearVelocity().x;
+            if (vx > 2.5f) {
+                mDieselEngineActive = false;
+                float brkTrq = (mAirFrames <= 5) ? 20.0f : 1.0f;
+                mRearJoint->SetMotorSpeed(0.0f);
+                mRearJoint->SetMaxMotorTorque(brkTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(0.0f);
+                    mFrontJoint->SetMaxMotorTorque(brkTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            } else {
+                mDieselEngineActive = true;
+                float wRear = fabsf(mRearWheel->GetAngularVelocity());
+                float wFront = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
+                float rearRatio = powf(clampf(maxSpeed - wRear, 0.0f, 1.0f), 4.05f);
+                float frontRatio = powf(clampf(maxSpeed - wFront, 0.0f, 1.0f), 4.05f);
+                float revTurboMult = 0.5f + 0.5f * mDieselTurbo;
+                float rearTrq = engineTorque * 0.5f * rearRatio * revTurboMult;
+                float frontTrq = engineTorque * 0.5f * frontRatio * revTurboMult;
+                mRearJoint->SetMotorSpeed(maxSpeed);
+                mRearJoint->SetMaxMotorTorque(rearTrq);
+                mRearJoint->EnableMotor(true);
+                if (mFrontJoint) {
+                    mFrontJoint->SetMotorSpeed(maxSpeed);
+                    mFrontJoint->SetMaxMotorTorque(frontTrq);
+                    mFrontJoint->EnableMotor(true);
+                }
+            }
+        } else {
+            mDieselEngineActive = false;
             mRearJoint->EnableMotor(false);
             if (mFrontJoint) {
                 mFrontJoint->EnableMotor(false);
@@ -2659,6 +2751,19 @@ void PlayerCar::Update(float dt) {
         }
         float vx = mChassis->GetLinearVelocity().x;
         mEmergencyBrakingSkid = (mBrakeActive && !mOutOfFuel && mAirFrames <= 4 && vx > 2.5f);
+    }
+    if (mIsDieselTruck && mRearWheel) {
+        bool engineOn = !mOutOfFuel && !mIsDead;
+        float base = engineOn ? 1.0f : 0.0f;
+        if (mDieselEngineActive && engineOn) {
+            mDieselThrottleSmooth = clampf(mDieselThrottleSmooth + 10.0f * dt, 0.0f, 1.0f);
+            float targetRev = base + fabsf(mRearWheel->GetAngularVelocity()) / 5.0f;
+            mDieselEngineRev += (targetRev - mDieselEngineRev) * fminf(1.0f, 6.0f * dt);
+        } else {
+            mDieselThrottleSmooth = clampf(mDieselThrottleSmooth - 10.0f * dt, 0.0f, 1.0f);
+            mDieselEngineRev += (base - mDieselEngineRev) * fminf(1.0f, 3.0f * dt);
+        }
+        mEngineRev = mDieselEngineRev * 1.6f;
     }
 
     float atmoDensity = 1.0f;

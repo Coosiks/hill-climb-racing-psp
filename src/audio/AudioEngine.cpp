@@ -761,7 +761,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "screwfinger",   "assets/audio/engine-rallycar" },
         { "policecar",     "assets/audio/engine-police" },
         { "ambulance",     "assets/audio/engine-ambulance5" },
-        { "electric",      "assets/audio/engine-electric" }
+        { "electric",      "assets/audio/engine-electric" },
+        { "dieseltruck",   "assets/audio/engine-diesel" }
     };
 
     const char* targetBase = "assets/audio/engine";
@@ -777,6 +778,7 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     bool isElectric = (vehicleId && strcmp(vehicleId, "electric") == 0);
     bool isPolice = (vehicleId && strcmp(vehicleId, "policecar") == 0);
     bool isAmbulance = (vehicleId && strcmp(vehicleId, "ambulance") == 0);
+    bool isDieselTruck = (vehicleId && strcmp(vehicleId, "dieseltruck") == 0);
     int nextMode = isElectric ? 1 : (isPolice ? 2 : (isAmbulance ? 3 : 0));
     if (isElectric) {
         sEnginePitchMin = 0.50f;
@@ -807,6 +809,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     SoundBuffer nextTurboBuf = { 0 };
     if (isElectric) {
         LoadAudioFile("assets/audio/turbo-electric3", &nextTurboBuf);
+    } else if (isDieselTruck) {
+        LoadAudioFile("assets/audio/engine-diesel-turbo", &nextTurboBuf);
     }
     SoundBuffer nextSquealBuf = { 0 };
     if (isPolice || isAmbulance) {
@@ -958,6 +962,30 @@ void AudioEngine::UpdateAmbulanceEngineSound(float speed, bool airborne, float w
     }
     if (mEnginePitch < 0.50f) mEnginePitch = 0.50f;
     if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
+}
+
+void AudioEngine::UpdateDieselTruckSound(float revMinusBase, float throttleSmooth, float turbo, bool engineOn) {
+    mEngineActive = engineOn;
+    float t = (throttleSmooth < 0.0f) ? 0.0f : ((throttleSmooth > 1.0f) ? 1.0f : throttleSmooth);
+    float p = 0.5f + revMinusBase * 0.115f;
+    if (p < 0.5f) p = 0.5f;
+    if (p > 2.0f) p = 2.0f;
+    mTargetPitch = p;
+    mEnginePitch = p;
+    mEngineGain = 0.45f + 0.55f * t;
+
+    if (!engineOn && turbo < 0.25f) {
+        mTurboActive = false;
+        mTurboGain = 0.0f;
+        mTurboPitch = 1.0f;
+    } else {
+        float tc = 0.05f + 0.5f * turbo;
+        if (tc < 0.0f) tc = 0.0f;
+        if (tc > 1.0f) tc = 1.0f;
+        mTurboPitch = 1.0f + turbo / 6.0f;
+        mTurboGain = tc * 0.95f * 0.40f * (0.7f + 0.5f * (1.0f - t));
+        mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
+    }
 }
 
 void AudioEngine::UpdateTurboSound(float boostRatio, bool active) {

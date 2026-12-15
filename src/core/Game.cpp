@@ -1322,7 +1322,7 @@ void Game::UpdatePhysicsStep(float dt) {
             b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
             b2Vec2 exPos;
             const char* cid = (mCar->GetConfig()) ? mCar->GetConfig()->id : "";
-            bool noExhaust = (strcmp(cid, "onewheeler") == 0);
+            bool noExhaust = (strcmp(cid, "onewheeler") == 0 || strcmp(cid, "dieseltruck") == 0);
             if (!noExhaust && mCar->GetExhaustWorldPos(&exPos)) {
                 bool isDiesel = (strcmp(cid, "tractor") == 0 || strcmp(cid, "screwfinger") == 0);
                 ParticleSystem::EmitExhaust(exPos.x, exPos.y, cVel.x, cVel.y, isDiesel);
@@ -1400,6 +1400,24 @@ void Game::UpdatePlaying(float frameTime) {
                                                     carActive ? mCar->GetEmergencyThrottleSmooth() : 0.0f,
                                                     carActive, frameTime);
             AudioEngine::UpdateTurboSound(0.0f, false);
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "dieseltruck") == 0) {
+            bool engineOn = mCar->IsDieselEngineOn();
+            float base = engineOn ? 1.0f : 0.0f;
+            float revMinusBase = mCar->GetDieselEngineRev() - base;
+            if (revMinusBase < 0.0f) revMinusBase = 0.0f;
+            AudioEngine::UpdateDieselTruckSound(revMinusBase,
+                                                carActive ? mCar->GetDieselThrottleSmooth() : 0.0f,
+                                                mCar->GetDieselTurbo(),
+                                                engineOn);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+            if (mCar->GetChassisBody() && !mCar->IsDead()) {
+                b2Vec2 exPos = mCar->GetChassisBody()->GetWorldPoint(b2Vec2(-0.881720f, 0.989247f));
+                b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                ParticleSystem::EmitDieselExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                  mCar->GetDieselThrottleSmooth(),
+                                                  mCar->GetDieselTurbo(),
+                                                  engineOn, frameTime);
+            }
         } else {
             AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
             AudioEngine::UpdateTurboSound(0.0f, false);
@@ -1452,7 +1470,7 @@ void Game::UpdatePlaying(float frameTime) {
 
         float targetBoost = 0.0f;
         if (carActive) {
-            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "electric") == 0)) {
+            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "electric") == 0 || strcmp(mCar->GetConfig()->id, "dieseltruck") == 0)) {
                 targetBoost = mCar->GetBoostGauge();
             } else {
                 float speedNorm = mCar->GetSpeedKmH() / 70.0f;

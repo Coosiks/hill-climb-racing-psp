@@ -161,44 +161,44 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    // 2. Vehicles verification (13 vehicles)
+    // 2. Vehicles verification (14 vehicles)
     bool loadedVehicles = Config::LoadVehicles("config/vehicles.cfg");
     if (!loadedVehicles) loadedVehicles = Config::LoadVehicles("data/vehicles.cfg");
     TEST_CHECK(loadedVehicles, "Failed to load vehicles.cfg");
-    TEST_CHECK(Config::VehicleCount == 13, "Config::VehicleCount must be strictly 13");
+    TEST_CHECK(Config::VehicleCount == 14, "Config::VehicleCount must be strictly 14");
 
-    const char* expectedVehIds[13] = {
+    const char* expectedVehIds[14] = {
         "jeep", "motocross", "monster_truck", "race_car",
         "tractor", "hippievan", "quadbike", "touristbus",
         "onewheeler", "screwfinger", "policecar", "ambulance",
-        "electric"
+        "electric", "dieseltruck"
     };
 
-    int expectedVehCosts[13] = {
+    int expectedVehCosts[14] = {
         0, 75000, 100000, 250000,
         100000, 120000, 175000, 200000,
         150000, 300000, 350000, 400000,
-        450000
+        450000, 500000
     };
 
-    const uint32_t expectedVehHashes[13] = {
+    const uint32_t expectedVehHashes[14] = {
         0x64809865u, 0xC7D0636Cu, 0x73E941F5u, 0x135E4961u,
         0x592F7EF8u, 0x62C00991u, 0xFDEB8743u, 0x0A87F33Du,
         0xA0F5B831u, 0xB61B2D9Eu, 0x15BBA1FBu, 0x8FF9071Du,
-        0xDDC6B3BEu
+        0xDDC6B3BEu, 0x90B2B8BAu
     };
 
-    int expectedFourthSlots[13] = {
+    int expectedFourthSlots[14] = {
         0, 2, 0, 3, // jeep (4WD), motocross (AIR), monster (4WD), race_car (DOWNFORCE)
         4, 5, 0, 0, // tractor (STABILITY), hippievan (BOOST), quadbike (4WD), touristbus (4WD)
         4, 0, 1, 1, // onewheeler (STABILITY), screwfinger (4WD), policecar (FUEL), ambulance (FUEL)
-        1           // electric (BATTERY/FUEL enum)
+        1, 1        // electric (BATTERY/FUEL enum), dieseltruck (FUEL)
     };
 
-    uint32_t vehHashes[13];
+    uint32_t vehHashes[14];
     b2World massWorld(b2Vec2(0.0f, -9.8f));
 
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < 14; ++i) {
         const VehicleConfig& vc = Config::Vehicles[i];
         TEST_CHECK(strcmp(vc.id, expectedVehIds[i]) == 0, "Vehicle ID matches expected");
         TEST_CHECK(vc.unlock_cost == expectedVehCosts[i], "Vehicle unlock cost matches 1.30.0 provenance");
