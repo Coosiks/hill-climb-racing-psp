@@ -10,6 +10,7 @@ int Renderer2D::sBatchedQuadCount = 0;
 float Renderer2D::sCameraX = 0.0f;
 float Renderer2D::sCameraY = 0.0f;
 float Renderer2D::sCameraZoom = 1.0f;
+bool Renderer2D::sAdditiveBlend = false;
 
 float Renderer2D::GetCameraX() {
     return sCameraX;
@@ -42,6 +43,7 @@ int Renderer2D::GetBatchedQuadCount() {
 }
 
 void Renderer2D::EndFrame() {
+    SetAdditiveBlend(false);
     FlushBatch();
 }
 
@@ -122,6 +124,19 @@ void Renderer2D::Init() {
     sBatchTexture = NULL;
     sDrawCallCount = 0;
     sBatchedQuadCount = 0;
+    sAdditiveBlend = false;
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+}
+
+void Renderer2D::SetAdditiveBlend(bool enable) {
+    if (sAdditiveBlend == enable) return;
+    FlushBatch();
+    sAdditiveBlend = enable;
+    if (enable) {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0x00FFFFFF);
+    } else {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    }
 }
 
 void Renderer2D::SetupCamera(float camX, float camY, float zoom) {
@@ -415,7 +430,11 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
         sDrawCallCount++;
     }
 
-    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    if (sAdditiveBlend) {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0x00FFFFFF);
+    } else {
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    }
     sceGuEnable(GU_TEXTURE_2D);
 }
 
@@ -822,6 +841,13 @@ void Renderer2D::Init() {
     sDrawCallCount = 0;
     sBatchedQuadCount = 0;
     sScreenSpace = true;
+    sAdditiveBlend = false;
+}
+
+void Renderer2D::SetAdditiveBlend(bool enable) {
+    if (sAdditiveBlend == enable) return;
+    FlushBatch();
+    sAdditiveBlend = enable;
 }
 
 void Renderer2D::SetupCamera(float camX, float camY, float zoom) {
@@ -847,7 +873,7 @@ void Renderer2D::FlushBatch() {
     int totalVerts = sBatchQuadCount * 6;
     for (int i = 0; i + 2 < totalVerts; i += 3) {
         RasterizeTriangle(sBatchVertices[i], sBatchVertices[i + 1], sBatchVertices[i + 2],
-                          tex, false, false, false);
+                          tex, false, false, sAdditiveBlend);
     }
 
     sBatchQuadCount = 0;
@@ -1145,6 +1171,18 @@ void Renderer2D::Init() {
     sBatchTexture = NULL;
     sDrawCallCount = 0;
     sBatchedQuadCount = 0;
+    sAdditiveBlend = false;
+}
+
+void Renderer2D::SetAdditiveBlend(bool enable) {
+    if (sAdditiveBlend == enable) return;
+    FlushBatch();
+    sAdditiveBlend = enable;
+    if (enable) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    } else {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
 }
 
 void Renderer2D::SetupCamera(float camX, float camY, float zoom) {
@@ -1428,7 +1466,11 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     glVertex2f(s3x, s3y);
     glEnd();
 
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    if (sAdditiveBlend) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    } else {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     glEnable(GL_TEXTURE_2D);
     sDrawCallCount++;
 }

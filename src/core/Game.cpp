@@ -1259,6 +1259,39 @@ void Game::UpdatePhysicsStep(float dt) {
             }
         }
 
+        static float sElectricCooldownSmokeAccum = 0.0f;
+        if (mCar->IsElectricCooldownActive()) {
+            float t = mCar->GetElectricCooldownTimer();
+            if (t < 0.0f) t = 0.0f;
+            if (t > 5.0f) t = 5.0f;
+            float x = 10.0f * (t / 5.0f);
+            float rate = 5.0f * (10.0f - x);
+            float sizeScale = 0.1f * (10.0f - x);
+            float c = (10.0f - x) / 10.0f + 0.2f;
+            if (c < 0.0f) c = 0.0f;
+            if (c > 1.0f) c = 1.0f;
+            c *= 0.25f;
+            uint32_t rgb = (uint32_t)((1.0f - 0.8f * c) * 255.0f);
+            if (rgb > 255u) rgb = 255u;
+            uint32_t a = (uint32_t)(c * 255.0f);
+            if (a > 255u) a = 255u;
+            uint32_t smokeCol = (a << 24) | (rgb << 16) | (rgb << 8) | rgb;
+            b2Vec2 cVel = mCar->GetChassisBody() ? mCar->GetChassisBody()->GetLinearVelocity() : b2Vec2(0.0f, 0.0f);
+            sElectricCooldownSmokeAccum += dt * rate;
+            if (sElectricCooldownSmokeAccum > 4.0f) sElectricCooldownSmokeAccum = 4.0f;
+            while (sElectricCooldownSmokeAccum >= 1.0f) {
+                sElectricCooldownSmokeAccum -= 1.0f;
+                for (int p = 0; p < 2; ++p) {
+                    b2Vec2 podPos;
+                    if (mCar->GetElectricPodWorldPos(p, &podPos)) {
+                        ParticleSystem::EmitElectricPodSmoke(podPos.x, podPos.y, cVel.x, sizeScale, smokeCol);
+                    }
+                }
+            }
+        } else {
+            sElectricCooldownSmokeAccum = 0.0f;
+        }
+
         if (mCar->IsThrottleActive()) {
             bool showWheels = (!mCar->GetConfig() || mCar->GetConfig()->hide_wheels == 0);
             auto emitSplashOrDirt = [&](b2Body* w, float r) {

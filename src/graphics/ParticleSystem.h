@@ -54,6 +54,7 @@ public:
     static void EmitWheelDirt(float wheelX, float wheelY, float wheelVx, float wheelVy, int stageType);
     static void EmitTireSmoke(float wheelX, float wheelY, float wheelVx, float alpha = 1.0f);
     static void EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel = false);
+    static void EmitElectricPodSmoke(float x, float y, float vx, float sizeScale, uint32_t abgrColor);
     static void EmitWeather(float camX, float camY, int weatherType, float dt);
 
     static int GetActiveCount();

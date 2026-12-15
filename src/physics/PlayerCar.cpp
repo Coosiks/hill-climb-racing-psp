@@ -44,6 +44,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mIsElectric(false), mElectricBoost(0.0f), mElectricOverheatTimer(0.0f), mElectricOverheated(false),
       mElectricOverheatSfxPending(false),
       mElectricThrottleSmooth(0.0f), mElectricCrashTimer(0.0f), mElectricTireRadius(0.50f),
+      mElectricGlowPhase(0.0f), mElectricGlowAlpha(0),
+      mElectricFlashActive(false), mElectricFlashTimer(0.0f),
+      mElectricFlashScale(2.0f), mElectricFlashAlpha(0.0f),
+      mElectricCooldownActive(false), mElectricCooldownTimer(0.0f),
       mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f),
       mEmergencySmoothedRPM(1.0f), mEmergencyThrottleSmooth(0.0f),
       mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false)
@@ -1859,8 +1863,10 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
         if (lvl > 25) lvl = 25;
         mult = 1.5f - (float)lvl * (0.92f / 25.0f);
     } else if (mIsElectric) {
-        if (lvl > 20) lvl = 20;
-        mult = 1.0f - (float)lvl * (0.35f / 21.0f);
+        int batLvl = mSuspensionLevel;
+        if (batLvl < 0) batLvl = 0;
+        if (batLvl > 20) batLvl = 20;
+        mult = 1.0f - (float)batLvl * (0.35f / 21.0f);
     }
     if (mult < 0.25f) mult = 0.25f;
     return mult;
@@ -1965,23 +1971,67 @@ void PlayerCar::Update(float dt) {
         const float maxBoost = 5.0f;
         int rateLvl = (frontEngLvl > 1) ? (frontEngLvl - 1) : 0;
         float boostRate = 0.8f * powf(1.08f, (float)rateLvl);
-        if (mThrottleActive && !mOutOfFuel && !mElectricOverheated) {
+        if (!mElectricFlashActive && !mElectricCooldownActive) {
+            if (mElectricBoost >= maxBoost) {
+                mElectricGlowPhase += dt;
+                int a = (int)(245.0f + 10.0f * sinf(20.0f * mElectricGlowPhase));
+                if (a < 0) a = 0;
+                if (a > 255) a = 255;
+                mElectricGlowAlpha = a;
+            } else {
+                mElectricGlowPhase = 0.0f;
+                int a = (int)(50.0f * mElectricBoost);
+                if (a < 0) a = 0;
+                if (a > 255) a = 255;
+                mElectricGlowAlpha = a;
+            }
+        } else {
+            mElectricGlowAlpha = 0;
+        }
+
+        if (mThrottleActive && !mOutOfFuel && !mElectricOverheated && !mElectricCooldownActive) {
             mElectricBoost = clampf(mElectricBoost + ((0.75f * mElectricBoost + 0.35f) * boostRate) * dt, 0.0f, maxBoost);
             if (mElectricBoost >= maxBoost) {
                 mElectricOverheatTimer += dt * 1.6f;
                 if (mElectricOverheatTimer >= 5.0f) {
+                    int triggerAlpha = (int)(245.0f + 10.0f * sinf(20.0f * mElectricGlowPhase));
+                    if (triggerAlpha < 0) triggerAlpha = 0;
+                    if (triggerAlpha > 255) triggerAlpha = 255;
                     mElectricBoost = 0.0f;
                     mElectricOverheatTimer = 0.0f;
                     if (!mElectricOverheated) {
                         mElectricOverheatSfxPending = true;
                     }
                     mElectricOverheated = true;
+                    mElectricFlashActive = true;
+                    mElectricFlashTimer = 0.0f;
+                    mElectricFlashScale = 2.0f;
+                    mElectricFlashAlpha = (float)triggerAlpha;
+                    mElectricCooldownActive = true;
+                    mElectricCooldownTimer = 0.0f;
+                    mElectricGlowAlpha = 0;
                 }
             }
         } else {
             mElectricBoost = clampf(mElectricBoost - (4.0f * mElectricBoost + 1.0f) * dt, 0.0f, maxBoost);
             mElectricOverheatTimer = clampf(mElectricOverheatTimer - dt * 2.0f, 0.0f, 5.0f);
-            if (mElectricOverheated && (!mThrottleActive || mOutOfFuel) && mElectricBoost <= 0.05f) {
+        }
+
+        if (mElectricFlashActive) {
+            mElectricFlashTimer += dt;
+            mElectricFlashScale += 150.0f * dt;
+            mElectricFlashAlpha -= 1200.0f * dt;
+            if (mElectricFlashTimer >= 0.2f || mElectricFlashAlpha <= 0.0f) {
+                mElectricFlashActive = false;
+                mElectricFlashTimer = 0.0f;
+                mElectricFlashAlpha = 0.0f;
+            }
+        }
+        if (mElectricCooldownActive) {
+            mElectricCooldownTimer += dt;
+            if (mElectricCooldownTimer >= 5.0f) {
+                mElectricCooldownActive = false;
+                mElectricCooldownTimer = 0.0f;
                 mElectricOverheated = false;
             }
         }
@@ -2838,22 +2888,32 @@ void PlayerCar::RenderSuspension(float alpha, const b2Vec2& chassisPos, float ch
     (void)rearPos; (void)frontPos; (void)hasRear; (void)hasFront;
 }
 
-static void DrawElectricWheelGlow(Texture* softTex, Texture* coreTex, const b2Vec2& pos, float radius, float charge) {
-    if (charge <= 0.02f) return;
-    unsigned int haloAlpha = (unsigned int)(180.0f * charge);
-    unsigned int coreAlpha = (unsigned int)(220.0f * charge);
-    if (haloAlpha > 255) haloAlpha = 255;
-    if (coreAlpha > 255) coreAlpha = 255;
-    // ABGR (0xAABBGGRR): high B, medium G, low R for crisp electric cyan-blue
-    unsigned int haloCol = (haloAlpha << 24) | (0xFFu << 16) | (150u << 8) | 30u;
-    unsigned int coreCol = (coreAlpha << 24) | (0xFFu << 16) | (225u << 8) | 140u;
-    if (softTex && softTex->GetWidth() > 0) {
-        float haloSz = 2.6f * radius * (0.7f + 0.5f * charge);
-        Renderer2D::DrawSprite(softTex, pos.x, pos.y, haloSz, haloSz, 0.0f, haloCol);
-    }
-    if (coreTex && coreTex->GetWidth() > 0) {
-        float coreSz = 1.8f * radius * (0.6f + 0.4f * charge);
-        Renderer2D::DrawSprite(coreTex, pos.x, pos.y, coreSz, coreSz, 0.0f, coreCol);
+static void DrawElectricWheelGlowBack(Texture* coreTex, const b2Vec2& pos, float radius, int alphaInt) {
+    if (!coreTex || coreTex->GetWidth() <= 0 || alphaInt <= 0) return;
+    uint32_t a = (alphaInt > 255) ? 255u : (uint32_t)alphaInt;
+    float diameter = 2.15f * radius;
+    // ABGR (0xAABBGGRR): RGB (50, 200, 255) = 0x00FFC832u
+    Renderer2D::DrawSprite(coreTex, pos.x, pos.y, diameter, diameter, 0.0f, (a << 24) | 0x00FFC832u);
+}
+
+static void DrawElectricWheelGlowFront(Texture* softTex, const b2Vec2& pos, float radius,
+                                       float charge, int alphaInt,
+                                       bool flashActive, float flashScale, float flashAlpha) {
+    if (!softTex || softTex->GetWidth() <= 0) return;
+    if (flashActive && flashAlpha > 1.0f) {
+        uint32_t a = (flashAlpha > 255.0f) ? 255u : (uint32_t)flashAlpha;
+        float size = (flashScale * 0.5f) * (2.15f * radius);
+        Renderer2D::SetAdditiveBlend(true);
+        Renderer2D::DrawSprite(softTex, pos.x, pos.y, size, size, 0.0f, (a << 24) | 0x00FFC832u);
+        Renderer2D::SetAdditiveBlend(false);
+    } else if (alphaInt > 0) {
+        uint32_t a = (uint32_t)(0.6f * (float)alphaInt);
+        if (a > 255u) a = 255u;
+        float c = (charge < 0.0f) ? 0.0f : ((charge > 1.0f) ? 1.0f : charge);
+        float size = (0.5f + 0.5f * c) * (2.15f * radius);
+        Renderer2D::SetAdditiveBlend(true);
+        Renderer2D::DrawSprite(softTex, pos.x, pos.y, size, size, 0.0f, (a << 24) | 0x00FFC832u);
+        Renderer2D::SetAdditiveBlend(false);
     }
 }
 
@@ -3124,13 +3184,15 @@ void PlayerCar::Render(float alpha) {
                 }
                 Renderer2D::DrawSoftWheel(&mTexTire, rearPos.x, rearPos.y, softR, rearAngle, rimScale);
             } else {
-                if (mIsElectric) {
-                    float charge = GetElectricChargeRatio();
-                    if (mThrottleActive && !mOutOfFuel && charge < 0.15f) charge = 0.15f;
-                    DrawElectricWheelGlow(&mTexElectricGlowSoft, &mTexElectricGlowCore, rearPos, rearRadius, charge);
+                if (mIsElectric && !mElectricFlashActive && !mElectricCooldownActive) {
+                    DrawElectricWheelGlowBack(&mTexElectricGlowCore, rearPos, rearRadius, mElectricGlowAlpha);
                 }
                 float diameter = rearRadius * 2.15f;
                 Renderer2D::DrawSprite(&mTexTire, rearPos.x, rearPos.y, diameter, diameter, rearAngle);
+                if (mIsElectric && (!mElectricCooldownActive || mElectricFlashActive)) {
+                    DrawElectricWheelGlowFront(&mTexElectricGlowSoft, rearPos, rearRadius, GetElectricChargeRatio(),
+                                               mElectricGlowAlpha, mElectricFlashActive, mElectricFlashScale, mElectricFlashAlpha);
+                }
             }
         }
 
@@ -3146,13 +3208,15 @@ void PlayerCar::Render(float alpha) {
 
         if (mFrontWheel && !singleWheel && !wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
             float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
-            if (mIsElectric) {
-                float charge = GetElectricChargeRatio();
-                if (mThrottleActive && !mOutOfFuel && charge < 0.15f) charge = 0.15f;
-                DrawElectricWheelGlow(&mTexElectricGlowSoft, &mTexElectricGlowCore, frontPos, frontRadius, charge);
+            if (mIsElectric && !mElectricFlashActive && !mElectricCooldownActive) {
+                DrawElectricWheelGlowBack(&mTexElectricGlowCore, frontPos, frontRadius, mElectricGlowAlpha);
             }
             float diameter = isTractor ? (frontRadius * 2.00f) : (frontRadius * 2.15f);
             Renderer2D::DrawSprite(&mTexFrontTire, frontPos.x, frontPos.y, diameter, diameter, frontAngle);
+            if (mIsElectric && (!mElectricCooldownActive || mElectricFlashActive)) {
+                DrawElectricWheelGlowFront(&mTexElectricGlowSoft, frontPos, frontRadius, GetElectricChargeRatio(),
+                                           mElectricGlowAlpha, mElectricFlashActive, mElectricFlashScale, mElectricFlashAlpha);
+            }
         }
     }
 

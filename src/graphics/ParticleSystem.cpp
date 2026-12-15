@@ -226,6 +226,16 @@ void ParticleSystem::EmitTireSmoke(float wheelX, float wheelY, float wheelVx, fl
     SpawnParticle(wheelX, wheelY, vx, vy, life, startSize, endSize, smokeColor, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
 }
 
+void ParticleSystem::EmitElectricPodSmoke(float x, float y, float vx, float sizeScale, uint32_t abgrColor) {
+    float pVx = vx * 0.2f + RandFloat(-0.6f, 0.6f);
+    float pVy = RandFloat(0.6f, 1.5f);
+    float life = RandFloat(0.60f, 0.80f);
+    float startSize = sizeScale * RandFloat(0.25f, 0.40f);
+    if (startSize < 0.03f) startSize = 0.03f;
+    float endSize = startSize * 2.5f;
+    SpawnParticle(x, y, pVx, pVy, life, startSize, endSize, abgrColor, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+}
+
 void ParticleSystem::EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel) {
     (void)chassisVy;
     if (isDiesel) {

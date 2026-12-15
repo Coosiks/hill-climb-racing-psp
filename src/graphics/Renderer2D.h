@@ -72,6 +72,7 @@ public:
     static void DrawTexturedRibbon(Texture* tex, const float* xs, const float* topYs, const float* botYs, int count, unsigned int color = 0xFFFFFFFF, float uScale = 0.25f);
 
     // Batching & inspection
+    static void SetAdditiveBlend(bool enable);
     static void FlushBatch();
     static void EndFrame();
     static int GetDrawCallCount();
@@ -100,6 +101,7 @@ private:
     static float sCameraX;
     static float sCameraY;
     static float sCameraZoom;
+    static bool sAdditiveBlend;
 
     static void AddQuadToBatch(Texture* tex,
                                float x0, float y0, float u0, float v0,

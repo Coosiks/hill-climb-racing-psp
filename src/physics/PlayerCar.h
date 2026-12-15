@@ -59,6 +59,15 @@ public:
     }
     float GetElectricThrottleSmooth() const { return mIsElectric ? mElectricThrottleSmooth : 0.0f; }
     bool ConsumeElectricOverheatEvent();
+    bool IsElectricCooldownActive() const { return mIsElectric && mElectricCooldownActive; }
+    float GetElectricCooldownTimer() const { return mElectricCooldownTimer; }
+    bool GetElectricPodWorldPos(int idx, b2Vec2* outPos) const {
+        if (!mIsElectric || idx < 0 || idx >= 2 || !outPos) return false;
+        const ElectricPart& p = mElectricParts[idx + 1];
+        if (!p.body || p.detached) return false;
+        *outPos = p.body->GetPosition();
+        return true;
+    }
     float GetEmergencySmoothedRPM() const { return mEmergencySmoothedRPM; }
     float GetEmergencySmoothedRPMTerm() const {
         float base = IsEmergencyLampIntact() ? 1.0f : 0.0f;
@@ -390,6 +399,14 @@ private:
     float mElectricThrottleSmooth;
     float mElectricCrashTimer;
     float mElectricTireRadius;
+    float mElectricGlowPhase;
+    int mElectricGlowAlpha;
+    bool mElectricFlashActive;
+    float mElectricFlashTimer;
+    float mElectricFlashScale;
+    float mElectricFlashAlpha;
+    bool mElectricCooldownActive;
+    float mElectricCooldownTimer;
     ElectricPart mElectricParts[3];
     Texture mTexElectricGlowCore;
     Texture mTexElectricGlowSoft;
