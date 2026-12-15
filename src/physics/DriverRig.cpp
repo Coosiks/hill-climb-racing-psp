@@ -1968,21 +1968,23 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
         return;
     }
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
+    const bool isPoliceCar = (mConfig && strcmp(mConfig->id, "policecar") == 0);
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance) {
         const float kPi = 3.14159265f;
         if (mHead && mTexHead.GetWidth() > 0) {
             b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
             float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
             float headDrawAng = hAng + kPi;
-            float hw = (mIsHippie || mIsAmbulance) ? 0.8208f : 0.96f;
+            float hw = mIsAmbulance ? 0.7798f : (isPoliceCar ? 0.8664f : (mIsHippie ? 0.8208f : 0.96f));
             Renderer2D::DrawSprite(&mTexHead, hPos.x, hPos.y, hw, hw, headDrawAng);
         }
         if (mTorso && mTexBody.GetWidth() > 0) {
             b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
             float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
             float drawAng = tAng + kPi;
-            float tw = (mIsHippie || mIsAmbulance) ? 0.7871f : 0.969f;
-            float th = (mIsHippie || mIsAmbulance) ? 0.7871f : 0.969f;
+            float bodySize = mIsAmbulance ? 0.6667f : (isPoliceCar ? 0.8231f : (mIsHippie ? 0.7871f : 0.969f));
+            float tw = bodySize;
+            float th = bodySize;
             float texW = (float)mTexBody.GetWidth();
             float texH = (float)mTexBody.GetHeight();
             float xOff = mIsHippie ? 29.0f : 37.0f;
