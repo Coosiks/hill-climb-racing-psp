@@ -942,9 +942,14 @@ void PlayerCar::InitAmbulanceParts(const b2Vec2& startPos) {
         pfd.density = specs[i].density;
         pfd.friction = 0.20f;
         pfd.restitution = 0.0f;
-        pfd.filter.categoryBits = CAT_CHASSIS;
-        pfd.filter.maskBits = (i <= 1) ? (CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER)
-                                       : (CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE);
+        pfd.filter.categoryBits = (i == 0) ? CAT_DEBRIS : CAT_CHASSIS;
+        if (i == 0) {
+            pfd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE | CAT_CHASSIS | CAT_DRIVER | CAT_TORSO;
+        } else if (i == 1) {
+            pfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER | CAT_DEBRIS;
+        } else {
+            pfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+        }
         p.body->CreateFixture(&pfd);
 
         if (i == 1) {
@@ -956,7 +961,7 @@ void PlayerCar::InitAmbulanceParts(const b2Vec2& startPos) {
             rfd.friction = 0.20f;
             rfd.restitution = 0.0f;
             rfd.filter.categoryBits = CAT_CHASSIS;
-            rfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER;
+            rfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER | CAT_DEBRIS;
             p.body->CreateFixture(&rfd);
         }
 
@@ -1036,8 +1041,8 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
         fd.friction = 0.5f;
         fd.restitution = 0.0f;
         fd.filter.categoryBits = (i <= 1) ? CAT_DRIVER : CAT_TORSO;
-        fd.filter.maskBits = (i <= 1) ? (CAT_TERRAIN | CAT_OBSTACLE | CAT_CHASSIS)
-                                      : (CAT_TERRAIN | CAT_OBSTACLE);
+        fd.filter.maskBits = (i <= 1) ? (CAT_TERRAIN | CAT_OBSTACLE | CAT_CHASSIS | CAT_DEBRIS)
+                                      : (CAT_TERRAIN | CAT_OBSTACLE | CAT_DEBRIS);
 
         if (i == 1) {
             b2CircleShape cs;
@@ -1092,9 +1097,8 @@ void PlayerCar::InitAmbulancePatient(const b2Vec2& startPos) {
         mAmbPatient[1].joint = mWorld->CreateJoint(&rjd);
 
         b2DistanceJointDef djd;
-        djd.Initialize(mAmbPatient[0].body, mAmbPatient[1].body,
-                       mAmbPatient[0].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f)),
-                       mAmbPatient[1].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f)));
+        b2Vec2 neckAnchor = mAmbPatient[1].body->GetWorldPoint(b2Vec2(-0.15f, 0.20f));
+        djd.Initialize(mAmbPatient[0].body, mAmbPatient[1].body, neckAnchor, neckAnchor);
         djd.frequencyHz = 10.1f;
         djd.dampingRatio = 10.0f;
         djd.collideConnected = false;
@@ -1155,8 +1159,16 @@ void PlayerCar::DetachAmbulancePart(int idx) {
     if (p.body) {
         for (b2Fixture* f = p.body->GetFixtureList(); f; f = f->GetNext()) {
             b2Filter flt = f->GetFilterData();
-            flt.categoryBits = CAT_DEBRIS;
-            flt.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            if (p.isBackDoor) {
+                flt.categoryBits = CAT_DEBRIS;
+                flt.maskBits = CAT_TERRAIN | CAT_OBSTACLE | CAT_CHASSIS | CAT_DRIVER | CAT_TORSO;
+            } else if (p.isStretcher) {
+                flt.categoryBits = CAT_CHASSIS;
+                flt.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE | CAT_DRIVER | CAT_DEBRIS;
+            } else {
+                flt.categoryBits = CAT_DEBRIS;
+                flt.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            }
             f->SetFilterData(flt);
         }
     }

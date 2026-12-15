@@ -17,6 +17,8 @@ static u32 sBootStartUs = 0;
 #endif
 
 static bool sBenchmarkMode = false;
+static float sElectricOverheatTimerEst = 0.0f;
+static float sElectricOverheatBlinkAccum = 0.0f;
 static FILE* gLogFile = NULL;
 static void HCR_Log(const char* fmt, ...) {
     if (!gLogFile) {
@@ -477,6 +479,8 @@ void Game::StartRace() {
     mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
     mWasOverheated = false;
+    sElectricOverheatTimerEst = 0.0f;
+    sElectricOverheatBlinkAccum = 0.0f;
     mHudRpmSmooth = 0.0f;
     mHudBoostSmooth = 0.0f;
     mHudTime = 0.0f;
@@ -537,6 +541,8 @@ void Game::EndRace() {
     mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
     mWasOverheated = false;
+    sElectricOverheatTimerEst = 0.0f;
+    sElectricOverheatBlinkAccum = 0.0f;
     ParticleSystem::Reset();
     mStageParallax.Reset();
 
@@ -1186,6 +1192,8 @@ void Game::UpdatePhysicsStep(float dt) {
         mCar->SetSirenActive(mSirenTimer > 0.0f);
         if (mCar->ConsumeElectricOverheatEvent()) {
             AudioEngine::PlaySFX(SFX_TURBO_BLOWOFF);
+            sElectricOverheatTimerEst = 0.0f;
+            sElectricOverheatBlinkAccum = 0.0f;
         }
     }
     if (mLowFuelBeepTimer > 0.0f) mLowFuelBeepTimer -= dt;
@@ -1427,6 +1435,26 @@ void Game::UpdatePlaying(float frameTime) {
         float hudAlpha = 1.0f - powf(0.82f, frameTime * 60.0f);
         mHudRpmSmooth += (targetRpm - mHudRpmSmooth) * hudAlpha;
         mHudBoostSmooth += (targetBoost - mHudBoostSmooth) * hudAlpha;
+
+        if (carActive && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "electric") == 0) {
+            float rawBoost = mCar->GetBoostGauge();
+            if (mCar->IsThrottleActive() && !mCar->IsOutOfFuel() && rawBoost >= 0.999f) {
+                sElectricOverheatTimerEst += frameTime * 1.6f;
+                if (sElectricOverheatTimerEst > 5.0f) sElectricOverheatTimerEst = 5.0f;
+            } else {
+                sElectricOverheatTimerEst -= frameTime * 2.0f;
+                if (sElectricOverheatTimerEst < 0.0f) sElectricOverheatTimerEst = 0.0f;
+            }
+            if (rawBoost >= (2.0f / 2.80f)) {
+                float blinkRate = 2.0f + 8.0f * (sElectricOverheatTimerEst / 5.0f);
+                sElectricOverheatBlinkAccum += frameTime * blinkRate;
+            } else {
+                sElectricOverheatBlinkAccum = 0.0f;
+            }
+        } else {
+            sElectricOverheatTimerEst = 0.0f;
+            sElectricOverheatBlinkAccum = 0.0f;
+        }
     }
 
     // Camera follow (dt-normalized smoothing + adaptive vehicle framing)
@@ -1609,9 +1637,7 @@ void Game::RenderHUD() {
     tex.meterBoost = (isElectric && mTexMeterOverheat.GetWidth() > 0)
         ? &mTexMeterOverheat
         : &mTexMeterBoost;
-    tex.meterOverheatElectric = (isElectric && mTexMeterOverheatElectric.GetWidth() > 0)
-        ? &mTexMeterOverheatElectric
-        : NULL;
+    tex.meterOverheatElectric = NULL;
     tex.meterNeedle = &mTexMeterNeedle;
     tex.pedalGas = &mTexPedalGas;
     tex.pedalGasPressed = &mTexPedalGasPressed;
@@ -1619,6 +1645,26 @@ void Game::RenderHUD() {
     tex.pedalBrakePressed = &mTexPedalBrakePressed;
 
     RenderHUDOverlay(hud, mFont, tex);
+
+    if (isElectric && mTexMeterOverheatElectric.GetWidth() > 0 && mCar && !mCar->IsDead()) {
+        float rawBoost = mCar->GetBoostGauge();
+        if (rawBoost >= (2.0f / 2.80f) && (((int)sElectricOverheatBlinkAccum) & 1) == 0) {
+            const float dialScale = 58.0f / 256.0f;
+            Renderer2D::DrawSpriteScreen(&mTexMeterOverheatElectric,
+                                         244.0f + 99.0f * dialScale,
+                                         208.0f + 165.0f * dialScale,
+                                         64.0f * dialScale,
+                                         64.0f * dialScale,
+                                         0xFFFFFFFFu);
+            if (mTexMeterNeedle.GetWidth() > 0) {
+                float boostVal = mHudBoostSmooth;
+                if (boostVal < 0.0f) boostVal = 0.0f;
+                if (boostVal > 1.0f) boostVal = 1.0f;
+                float boostAngle = (-135.0f + 270.0f * boostVal) * (3.14159265f / 180.0f);
+                Renderer2D::DrawSpriteScreenRotated(&mTexMeterNeedle, 273.0f, 237.0f, 9.0f, 34.0f, 0.5f, 0.8125f, boostAngle);
+            }
+        }
+    }
 }
 
 void Game::UpdatePause() {
