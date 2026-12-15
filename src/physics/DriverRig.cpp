@@ -696,7 +696,8 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     mIsElectric = (strcmp(cid, "electric") == 0);
     if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric) {
         const float kPi = 3.14159265f;
-        const float r = (mIsHippie || mIsAmbulance) ? 0.285f : 0.30f;
+        const bool isSmallDriver = (mIsHippie || mIsAmbulance || isPoliceCar);
+        const float r = isSmallDriver ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
@@ -707,16 +708,15 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         tbd.type = b2_dynamicBody;
         tbd.position = driverOrigin + b2Vec2(0.0f, r);
         tbd.angle = kPi;
-        if (mIsHippie) tbd.angularDamping = 2.0f;
         mTorso = mWorld->CreateBody(&tbd);
 
-        b2CircleShape torsoShape;
-        torsoShape.m_radius = r;
+        b2PolygonShape torsoShape;
+        torsoShape.SetAsBox(r, r);
         b2FixtureDef tfd;
         tfd.shape = &torsoShape;
-        tfd.density = 0.5f;
-        tfd.friction = 0.0f;
-        tfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric) ? 0.01f : 0.33f;
+        tfd.density = 0.01f;
+        tfd.friction = 0.5f;
+        tfd.restitution = 0.0f;
         tfd.filter.categoryBits = CAT_TORSO;
         tfd.filter.maskBits = CAT_OBSTACLE;
         mTorso->CreateFixture(&tfd);
@@ -736,11 +736,11 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         b2DistanceJointDef tdjd;
         tdjd.bodyA = mChassis;
         tdjd.bodyB = mTorso;
-        tdjd.localAnchorA = mChassis->GetLocalPoint(mTorso->GetWorldPoint(b2Vec2(-0.15f, mIsHippie ? (r - 0.10f) : r)));
-        tdjd.localAnchorB.Set(-0.15f, mIsHippie ? (r + 0.10f) : r);
-        tdjd.length = mIsHippie ? 0.20f : 0.0f;
+        tdjd.localAnchorA = mChassis->GetLocalPoint(mTorso->GetWorldPoint(b2Vec2(-0.15f, r)));
+        tdjd.localAnchorB.Set(-0.15f, r);
+        tdjd.length = 0.0f;
         tdjd.frequencyHz = 10.1f;
-        tdjd.dampingRatio = mIsHippie ? 1.2f : 10.0f;
+        tdjd.dampingRatio = 10.0f;
         tdjd.collideConnected = false;
         mTorsoDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&tdjd);
 
@@ -748,16 +748,15 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         hbd.type = b2_dynamicBody;
         hbd.position = driverOrigin + b2Vec2(0.0f, 3.0f * r);
         hbd.angle = kPi;
-        if (mIsHippie) hbd.angularDamping = 2.0f;
         mHead = mWorld->CreateBody(&hbd);
 
         b2CircleShape headShape;
-        headShape.m_radius = mIsAmbulance ? 0.3135f : r;
+        headShape.m_radius = isSmallDriver ? 0.3135f : 0.33f;
         b2FixtureDef hfd;
         hfd.shape = &headShape;
-        hfd.density = 0.5f;
-        hfd.friction = 0.0f;
-        hfd.restitution = (mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric) ? 0.01f : 0.33f;
+        hfd.density = 0.01f;
+        hfd.friction = 0.5f;
+        hfd.restitution = 0.0f;
         hfd.filter.categoryBits = CAT_DRIVER;
         hfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
         mHead->CreateFixture(&hfd);
@@ -777,11 +776,11 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         b2DistanceJointDef hdjd;
         hdjd.bodyA = mTorso;
         hdjd.bodyB = mHead;
-        hdjd.localAnchorA.Set(-0.15f, mIsHippie ? (-r - 0.10f) : -r);
-        hdjd.localAnchorB.Set(-0.15f, mIsHippie ? (r + 0.10f) : r);
-        hdjd.length = mIsHippie ? 0.20f : 0.0f;
-        hdjd.frequencyHz = mIsTractor ? 5.05f : 8.08f;
-        hdjd.dampingRatio = mIsTractor ? 5.0f : (mIsHippie ? 1.2f : 8.0f);
+        hdjd.localAnchorA.Set(-0.15f, -r);
+        hdjd.localAnchorB.Set(-0.15f, r);
+        hdjd.length = 0.0f;
+        hdjd.frequencyHz = 8.08f;
+        hdjd.dampingRatio = 8.0f;
         hdjd.collideConnected = false;
         mHeadDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&hdjd);
 
@@ -1858,6 +1857,11 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                     float hrAng = LerpAngleRig(mPrevHippieHair.angle, mHippieHair->GetAngle(), alpha);
                     Renderer2D::DrawSprite(&mTexHippieHair, hrPos.x, hrPos.y, 30.0f / kBaseScale, 27.0f / kBaseScale, hrAng + kPi);
                 }
+                if (ps.texHead.GetWidth() > 0) {
+                    b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
+                    float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
+                    Renderer2D::DrawSprite(&ps.texHead, hPos.x, hPos.y, 51.0f / kBaseScale, 58.0f / kBaseScale, hAng + kPi);
+                }
                 if (mHippieTorso && ps.texTorso.GetWidth() > 0) {
                     b2Vec2 tPos = (1.0f - alpha) * mPrevHippieTorso.position + alpha * mHippieTorso->GetPosition();
                     float tAng = LerpAngleRig(mPrevHippieTorso.angle, mHippieTorso->GetAngle(), alpha);
@@ -1867,11 +1871,6 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                     b2Vec2 tOff(5.0f * (tw / 37.0f), -5.0f * (th / 81.0f));
                     b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(tDrawAng), tOff);
                     Renderer2D::DrawSprite(&ps.texTorso, drawBodyPos.x, drawBodyPos.y, tw, th, tDrawAng);
-                }
-                if (ps.texHead.GetWidth() > 0) {
-                    b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
-                    float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
-                    Renderer2D::DrawSprite(&ps.texHead, hPos.x, hPos.y, 51.0f / kBaseScale, 58.0f / kBaseScale, hAng + kPi);
                 }
                 if (mHippieArm && mTexHippieArm.GetWidth() > 0) {
                     b2Vec2 aPos = (1.0f - alpha) * mPrevHippieArm.position + alpha * mHippieArm->GetPosition();
@@ -1886,15 +1885,6 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
             } else if (mIsHippie && i == 1 && ps.headBody) {
                 const float kPi = 3.14159265f;
                 b2Rot cRot(chassisAngle);
-                if (ps.texTorso.GetWidth() > 0) {
-                    b2Vec2 tPos = ps.torsoBody
-                        ? ((1.0f - alpha) * ps.prevTorsoPos + alpha * ps.torsoBody->GetPosition())
-                        : (chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f)));
-                    float tDrawAng = ps.torsoBody
-                        ? (LerpAngleRig(ps.prevTorsoAngle, ps.torsoBody->GetAngle(), alpha) + kPi)
-                        : chassisAngle;
-                    Renderer2D::DrawSprite(&ps.texTorso, tPos.x, tPos.y, 0.42f, 0.798f, tDrawAng);
-                }
                 if (ps.texHead.GetWidth() > 0) {
                     b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
                     float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
@@ -1903,6 +1893,15 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                     b2Vec2 hOff(-5.0f * (hw / 128.0f), -28.0f * (hw / 128.0f));
                     b2Vec2 drawHeadPos = hPos + b2Mul(b2Rot(headDrawAng), hOff);
                     Renderer2D::DrawSprite(&ps.texHead, drawHeadPos.x, drawHeadPos.y, hw, hw, headDrawAng);
+                }
+                if (ps.texTorso.GetWidth() > 0) {
+                    b2Vec2 tPos = ps.torsoBody
+                        ? ((1.0f - alpha) * ps.prevTorsoPos + alpha * ps.torsoBody->GetPosition())
+                        : (chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY + 0.30f)));
+                    float tDrawAng = ps.torsoBody
+                        ? (LerpAngleRig(ps.prevTorsoAngle, ps.torsoBody->GetAngle(), alpha) + kPi)
+                        : chassisAngle;
+                    Renderer2D::DrawSprite(&ps.texTorso, tPos.x, tPos.y, 0.42f, 0.798f, tDrawAng);
                 }
             } else if (mIsTouristBus) {
                 const float kPi = 3.14159265f;
@@ -1913,15 +1912,6 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                 float tAng = ps.torsoBody
                     ? LerpAngleRig(ps.prevTorsoAngle, ps.torsoBody->GetAngle(), alpha)
                     : (chassisAngle + kPi);
-                if (ps.texTorso.GetWidth() > 0) {
-                    float tw = 0.969f, th = 0.969f;
-                    float texW = (float)ps.texTorso.GetWidth();
-                    float texH = (float)ps.texTorso.GetHeight();
-                    float tDrawAng = ps.torsoBody ? (tAng + kPi) : chassisAngle;
-                    b2Vec2 localOff(37.0f * (tw / texW), -9.0f * (th / texH));
-                    b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(tDrawAng), localOff);
-                    Renderer2D::DrawSprite(&ps.texTorso, drawBodyPos.x, drawBodyPos.y, tw, th, tDrawAng);
-                }
                 if (ps.headBody && ps.texHead.GetWidth() > 0) {
                     float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
                     float headDrawAng = hAng + kPi;
@@ -1931,25 +1921,34 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                     b2Vec2 headCenter = neckAnchor + b2Mul(b2Rot(hAng), b2Vec2(0.0f, -0.30f));
                     Renderer2D::DrawSprite(&ps.texHead, headCenter.x, headCenter.y, 0.96f, 0.96f, headDrawAng);
                 }
+                if (ps.texTorso.GetWidth() > 0) {
+                    float tw = 0.969f, th = 0.969f;
+                    float texW = (float)ps.texTorso.GetWidth();
+                    float texH = (float)ps.texTorso.GetHeight();
+                    float tDrawAng = ps.torsoBody ? (tAng + kPi) : chassisAngle;
+                    b2Vec2 localOff(37.0f * (tw / texW), -9.0f * (th / texH));
+                    b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(tDrawAng), localOff);
+                    Renderer2D::DrawSprite(&ps.texTorso, drawBodyPos.x, drawBodyPos.y, tw, th, tDrawAng);
+                }
             } else {
                 b2Rot cRot(chassisAngle);
                 if (ps.headBody) {
                     b2Vec2 torsoP = chassisPos + b2Mul(cRot, b2Vec2(ps.localX, ps.localY));
-                    if (ps.texTorso.GetWidth() > 0) {
-                        Renderer2D::DrawSprite(&ps.texTorso, torsoP.x, torsoP.y, 0.969f, 0.969f, drawAng);
-                    }
                     b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
                     float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
                     if (ps.texHead.GetWidth() > 0) {
                         Renderer2D::DrawSprite(&ps.texHead, hPos.x, hPos.y, 0.96f, 0.96f, hAng);
                     }
+                    if (ps.texTorso.GetWidth() > 0) {
+                        Renderer2D::DrawSprite(&ps.texTorso, torsoP.x, torsoP.y, 0.969f, 0.969f, drawAng);
+                    }
                 } else {
                     b2Vec2 headP = pPos + b2Mul(pRot, b2Vec2(0.0f, 0.56f));
-                    if (ps.texTorso.GetWidth() > 0) {
-                        Renderer2D::DrawSprite(&ps.texTorso, pPos.x, pPos.y, 0.62f, 0.88f, drawAng);
-                    }
                     if (ps.texHead.GetWidth() > 0) {
                         Renderer2D::DrawSprite(&ps.texHead, headP.x, headP.y, 0.96f, 0.96f, headDrawAng);
+                    }
+                    if (ps.texTorso.GetWidth() > 0) {
+                        Renderer2D::DrawSprite(&ps.texTorso, pPos.x, pPos.y, 0.62f, 0.88f, drawAng);
                     }
                 }
             }
@@ -1971,7 +1970,13 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
 
     if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
         const float kPi = 3.14159265f;
-        const float r = (mIsHippie || mIsAmbulance) ? 0.285f : 0.30f;
+        if (mHead && mTexHead.GetWidth() > 0) {
+            b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
+            float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
+            float headDrawAng = hAng + kPi;
+            float hw = (mIsHippie || mIsAmbulance) ? 0.8208f : 0.96f;
+            Renderer2D::DrawSprite(&mTexHead, hPos.x, hPos.y, hw, hw, headDrawAng);
+        }
         if (mTorso && mTexBody.GetWidth() > 0) {
             b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
             float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
@@ -1980,20 +1985,11 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
             float th = (mIsHippie || mIsAmbulance) ? 0.7871f : 0.969f;
             float texW = (float)mTexBody.GetWidth();
             float texH = (float)mTexBody.GetHeight();
-            float yOff = (mIsHippie || mIsAmbulance) ? 10.0f : -9.0f;
-            b2Vec2 localOff(37.0f * (tw / texW), yOff * (th / texH));
+            float xOff = mIsHippie ? 29.0f : 37.0f;
+            float yOff = mIsAmbulance ? 10.0f : -9.0f;
+            b2Vec2 localOff(xOff * (tw / texW), yOff * (th / texH));
             b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(drawAng), localOff);
             Renderer2D::DrawSprite(&mTexBody, drawBodyPos.x, drawBodyPos.y, tw, th, drawAng);
-        }
-        if (mHead && mTorso && mTexHead.GetWidth() > 0) {
-            b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
-            float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
-            float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
-            float headDrawAng = hAng + kPi;
-            b2Vec2 neckAnchor = tPos + b2Mul(b2Rot(tAng), b2Vec2(0.0f, -r));
-            b2Vec2 headCenter = neckAnchor + b2Mul(b2Rot(hAng), b2Vec2(0.0f, -r));
-            float hw = (mIsHippie || mIsAmbulance) ? 0.8208f : 0.96f;
-            Renderer2D::DrawSprite(&mTexHead, headCenter.x, headCenter.y, hw, hw, headDrawAng);
         }
         return;
     }
@@ -2023,15 +2019,6 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
     b2Vec2 neckFromTorso = torsoPos + b2Mul(tRot, b2Vec2(0.0f, mTorsoLen * 0.5f));
     b2Vec2 neckFromHead  = headPos  + b2Mul(hRot, b2Vec2(0.0f, -0.20f));
 
-    if (mSeatType == SEAT_BIKE) {
-        RenderBikeIK(chassisPos, chassisAngle, torsoPos, torsoAngle, headSize);
-    } else {
-        float tSize = torsoSize;
-        // Collar in driver-body.png sits at (-0.21*tSize, +0.39*tSize) from sprite center
-        b2Vec2 drawTorsoPos = neckFromTorso + b2Mul(tRot, b2Vec2(0.21f * tSize, -0.39f * tSize));
-        Renderer2D::DrawSprite(&mTexBody, drawTorsoPos.x, drawTorsoPos.y, tSize, tSize, torsoAngle);
-    }
-
     if (mHead) {
         // Neck base in driver-head.png sits at (+0.03*headSize, -0.367*headSize) from sprite center
         b2Vec2 neckBase = mIsDead ? neckFromHead : neckFromTorso;
@@ -2040,5 +2027,14 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
             : b2Vec2(-0.03f * headSize, 0.33f * headSize);
         b2Vec2 drawHeadPos = neckBase + b2Mul(hRot, headLocalOff);
         Renderer2D::DrawSprite(&mTexHead, drawHeadPos.x, drawHeadPos.y, headSize, headSize, headAngle);
+    }
+
+    if (mSeatType == SEAT_BIKE) {
+        RenderBikeIK(chassisPos, chassisAngle, torsoPos, torsoAngle, headSize);
+    } else {
+        float tSize = torsoSize;
+        // Collar in driver-body.png sits at (-0.21*tSize, +0.39*tSize) from sprite center
+        b2Vec2 drawTorsoPos = neckFromTorso + b2Mul(tRot, b2Vec2(0.21f * tSize, -0.39f * tSize));
+        Renderer2D::DrawSprite(&mTexBody, drawTorsoPos.x, drawTorsoPos.y, tSize, tSize, torsoAngle);
     }
 }
