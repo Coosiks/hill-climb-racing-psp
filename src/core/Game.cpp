@@ -248,6 +248,7 @@ bool Game::Init() {
     mTexUpgAir.LoadPNG("assets/MainMenuUpgradeBikeRotation.png");
     mTexUpgDownforce.LoadPNG("assets/MainMenuUpgradeDownforce.png");
     mTexUpgBoost.LoadPNG("assets/MainMenuUpgradeBoost.png");
+    mTexUpgRollCage.LoadPNG("assets/MainMenuUpgradeRollCage.png");
     mTexUpgThruster.LoadPNG("assets/MainMenuUpgradeThruster.png");
     mTexUpgBatteryCar.LoadPNG("assets/MainMenuUpgradeBatteryCar.png");
     mTexUpgTiresSize.LoadPNG("assets/MainMenuUpgradeTiresSize.png");
@@ -322,6 +323,7 @@ bool Game::Init() {
             mTexUpgAir.GetDataSize() +
             mTexUpgDownforce.GetDataSize() +
             mTexUpgBoost.GetDataSize() +
+            mTexUpgRollCage.GetDataSize() +
             mTexUpgThruster.GetDataSize() +
             mTexStageCarousel[0].GetDataSize() + mTexStageCarousel[1].GetDataSize() + mTexStageCarousel[2].GetDataSize() +
             mTexVehicleCarousel[0].GetDataSize() + mTexVehicleCarousel[1].GetDataSize() + mTexVehicleCarousel[2].GetDataSize();
@@ -994,6 +996,14 @@ void Game::RenderGarage() {
             g.upgradeNames[1] = "STABILITY";
             g.upgradeNames[2] = "SCREW";
             g.upgradeNames[3] = "FUEL";
+        } else if (strcmp(vConfig->id, "bigfinger") == 0) {
+            g.upgradeNames[1] = "STABILITY";
+            g.upgradeNames[2] = "ROLL CAGE";
+            g.upgradeNames[3] = "FUEL";
+        } else if (strcmp(vConfig->id, "dragster") == 0) {
+            g.upgradeNames[1] = "TIRES";
+            g.upgradeNames[2] = "FUEL";
+            g.upgradeNames[3] = "STABILITY";
         }
     }
     for (int i = 0; i < 4; ++i) {
@@ -1048,6 +1058,14 @@ void Game::RenderGarage() {
             tex.upgIcons[1] = &mTexUpgSusp;
             tex.upgIcons[2] = (mTexUpgScrew.GetWidth() > 0) ? &mTexUpgScrew : &mTexUpgTires;
             tex.upgIcons[3] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgAWD;
+        } else if (strcmp(vConfig->id, "bigfinger") == 0) {
+            tex.upgIcons[1] = (mTexUpgDownforce.GetWidth() > 0) ? &mTexUpgDownforce : &mTexUpgSusp;
+            tex.upgIcons[2] = (mTexUpgRollCage.GetWidth() > 0) ? &mTexUpgRollCage : &mTexUpgTires;
+            tex.upgIcons[3] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgAWD;
+        } else if (strcmp(vConfig->id, "dragster") == 0) {
+            tex.upgIcons[1] = &mTexUpgTires;
+            tex.upgIcons[2] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgTires;
+            tex.upgIcons[3] = (mTexUpgDownforce.GetWidth() > 0) ? &mTexUpgDownforce : &mTexUpgAWD;
         }
     }
 

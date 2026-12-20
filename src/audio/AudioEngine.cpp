@@ -763,7 +763,12 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "ambulance",     "assets/audio/engine-ambulance5" },
         { "electric",      "assets/audio/engine-electric" },
         { "dieseltruck",   "assets/audio/engine-diesel" },
-        { "rallycar",      "assets/audio/engine-rallycar" }
+        { "rallycar",      "assets/audio/engine-rallycar" },
+        { "dunebuggy",     "assets/audio/engine-diesel" },
+        { "truck",         "assets/audio/engine-diesel" },
+        { "minibike",      "assets/audio/minibike_running" },
+        { "bigfinger",     "assets/audio/engine-bigmonster" },
+        { "dragster",      "assets/audio/engine-muscle" }
     };
 
     const char* targetBase = "assets/audio/engine";

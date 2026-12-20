@@ -327,6 +327,7 @@ private:
     Texture mTexUpgTiresSize;
     Texture mTexUpgBattery;
     Texture mTexUpgScrew;
+    Texture mTexUpgRollCage;
     Texture mTexStageCarousel[3];
     Texture mTexVehicleCarousel[3];
     Texture mTexMenuTitlebar;

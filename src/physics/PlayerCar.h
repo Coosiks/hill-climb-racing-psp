@@ -491,6 +491,13 @@ private:
     float mRallyBoost;
     float mRallyRPM;
     bool mRallyEngineActive;
+    // Generic single secondary chassis attachment (bigfinger roll cage / dragster wing)
+    b2Body* mAuxBody;
+    b2Joint* mAuxJoint;
+    Texture mTexAux;
+    float mAuxW;
+    float mAuxH;
+    BodyTransform mPrevAux;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;

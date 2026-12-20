@@ -48,6 +48,11 @@ PORTED_VEHICLES = [
     ('electric',      'electric',    0x0dfd34, 0x401a18, None),
     ('dieseltruck',   'dieseltruck', 0x0d7714, 0x401760, None),
     ('rallycar',      'rallycar',    0x11416e, 0x4025e0, None),
+    ('dunebuggy',     'dunebuggy',   0x0dce0a, 0x401930, None),
+    ('truck',         'truck',       0x1351ca, 0x402e08, None),
+    ('minibike',      'minibike',    0x0fe82a, 0x401f88, None),
+    ('bigfinger',     'bigfinger',   0x0d1ba8, 0x401590, None),
+    ('dragster',      'dragster',    0x0da060, 0x401848, None),
 ]
 
 # 10 ported stages -> (port_id, factory_idx, vtable_va)

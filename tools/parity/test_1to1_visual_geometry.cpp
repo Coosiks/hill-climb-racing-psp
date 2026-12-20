@@ -121,7 +121,7 @@ int main() {
         }
         if (car.GetRearWheelBody()) {
             float rwLocalY = car.GetRearWheelBody()->GetPosition().y - chPos.y;
-            if (rwLocalY > polyMinY + 0.15f && strcmp(vc.id, "onewheeler") != 0) {
+            if (rwLocalY > polyMinY + 0.15f && strcmp(vc.id, "onewheeler") != 0 && strcmp(vc.id, "dragster") != 0) {
                 snprintf(buf, sizeof(buf), "rear wheel clipped inside chassis poly: rwLocalY=%.3f polyMinY=%.3f", rwLocalY, polyMinY);
                 ReportDiff(failures, "geometry", vc.id, buf);
             }

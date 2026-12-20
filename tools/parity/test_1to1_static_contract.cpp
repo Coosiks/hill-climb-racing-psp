@@ -30,6 +30,10 @@ static void CheckVehicleState(int& failures, const char* vid, const char* tierNa
         if (isStock) ReportPspNote(vid, "16-node Box2D caterpillar chain simplified to 2 wheels (PSP CPU & <=55 body cap: 6 vs 22 bodies, 7 vs 39 joints)");
         if (gotBodies != 6) { snprintf(buf, sizeof(buf), "totalBodies port=%d expected=6", gotBodies); ReportDiff(failures, tierName, vid, buf); }
         if (gotJoints != 7) { snprintf(buf, sizeof(buf), "totalJoints port=%d expected=7", gotJoints); ReportDiff(failures, tierName, vid, buf); }
+    } else if (strcmp(vid, "dragster") == 0) {
+        if (isStock) ReportPspNote(vid, "16-node soft-body rear tire ring simplified to solid wheel (PSP CPU & <=55 body cap: 6 vs 22 bodies, 7 vs 39 joints)");
+        if (gotBodies != 6) { snprintf(buf, sizeof(buf), "totalBodies port=%d expected=6", gotBodies); ReportDiff(failures, tierName, vid, buf); }
+        if (gotJoints != 7) { snprintf(buf, sizeof(buf), "totalJoints port=%d expected=7", gotJoints); ReportDiff(failures, tierName, vid, buf); }
     } else if (strcmp(vid, "ambulance") == 0) {
         if (isStock) ReportPspNote(vid, "5-body patient (+7 joints) pre-allocated inactive at spawn for 0-alloc mid-race guarantee (17 vs 12 bodies, 20 vs 13 joints)");
         if (gotBodies != ref.totalBodies + 5) { snprintf(buf, sizeof(buf), "totalBodies port=%d expected=%d", gotBodies, ref.totalBodies + 5); ReportDiff(failures, tierName, vid, buf); }
@@ -137,7 +141,7 @@ static void CheckVehicleState(int& failures, const char* vid, const char* tierNa
             wjoints[gotWheels++] = (b2WheelJoint*)j;
         }
     }
-    int expWheelJointCount = (strcmp(vid, "tractor") == 0) ? 2 : ref.wheelCount;
+    int expWheelJointCount = (strcmp(vid, "tractor") == 0 || strcmp(vid, "dragster") == 0) ? 2 : ref.wheelCount;
     if (gotWheels != expWheelJointCount) {
         snprintf(buf, sizeof(buf), "wheelJointCount port=%d vs expected=%d", gotWheels, expWheelJointCount);
         ReportDiff(failures, tierName, vid, buf);
@@ -168,7 +172,8 @@ static void CheckVehicleState(int& failures, const char* vid, const char* tierNa
             snprintf(buf, sizeof(buf), "wheel[%d].pos port=(%.3f,%.3f) vs expected=(%.3f,%.3f)", wi, rel.x, rel.y, rw.relX, rw.relY);
             ReportDiff(failures, tierName, vid, buf);
         }
-        if (!Near(gotR, rw.radius, 0.003f)) {
+        float expR = (strcmp(vid, "dragster") == 0 && wi == 0) ? 1.2000f : rw.radius;
+        if (!Near(gotR, expR, 0.003f)) {
             snprintf(buf, sizeof(buf), "wheel[%d].radius port=%.4f vs libgame=%.4f", wi, gotR, rw.radius);
             ReportDiff(failures, tierName, vid, buf);
         }

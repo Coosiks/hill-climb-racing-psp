@@ -58,7 +58,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false),
       mIsDieselTruck(false), mDieselTurbo(0.0f), mDieselEngineRev(1.0f),
       mDieselThrottleSmooth(0.0f), mDieselEngineActive(false),
-      mIsRallyCar(false), mRallyBoost(0.0f), mRallyRPM(1.0f), mRallyEngineActive(false)
+      mIsRallyCar(false), mRallyBoost(0.0f), mRallyRPM(1.0f), mRallyEngineActive(false),
+      mAuxBody(NULL), mAuxJoint(NULL), mAuxW(0.0f), mAuxH(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
@@ -227,7 +228,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mTexScrewBg.LoadPNG("assets/screwfinger-drillcover_bg.png");
         mTexScrewCover.LoadPNG("assets/screwfinger-drillcover.png");
         mTexExtraDetail.LoadPNG("assets/antenna.png");
-    } else if (strcmp(cid, "jeep") == 0 || strcmp(cid, "race_car") == 0 || strcmp(cid, "monster_truck") == 0) {
+    } else if (strcmp(cid, "jeep") == 0 || strcmp(cid, "race_car") == 0 || strcmp(cid, "monster_truck") == 0 || strcmp(cid, "dunebuggy") == 0) {
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     }
 
@@ -273,14 +274,26 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     mChassis->GetMassData(&md);
     b2Vec2 origCenter = md.center;
     float origI = md.I;
+    float newComX = origCenter.x;
     float newComY = origCenter.y;
     if (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 ||
         strcmp(cid, "jeep") == 0 || strcmp(cid, "race_car") == 0 || mIsRallyCar) {
         int dropLvl = (susp1 > 14 ? 14 : susp1) - 1;
         newComY = origCenter.y - 0.045f * (float)dropLvl;
-    } else if (strcmp(cid, "touristbus") == 0 || mIsPoliceCar || mIsDieselTruck) {
+    } else if (strcmp(cid, "touristbus") == 0 || mIsPoliceCar || mIsDieselTruck || strcmp(cid, "dunebuggy") == 0 || strcmp(cid, "truck") == 0) {
         int dropLvl = (susp1 > 15 ? 15 : susp1) - 1;
         newComY = origCenter.y - 0.045f * (float)dropLvl;
+    } else if (strcmp(cid, "minibike") == 0) {
+        int mbL = (susp1 > 15 ? 15 : susp1);
+        newComX = origCenter.x - 0.025f + 0.005f * (float)mbL;
+        newComY = origCenter.y - 0.025f * (float)(mbL - 1);
+    } else if (strcmp(cid, "bigfinger") == 0) {
+        int bfL = (susp1 > 18 ? 18 : susp1);
+        newComX = origCenter.x + (0.30f / 18.0f) * (float)bfL;
+        newComY = origCenter.y - (0.80f / 18.0f) * (float)bfL;
+    } else if (strcmp(cid, "dragster") == 0) {
+        int dgL = (awd1 > 18 ? 18 : awd1) - 1;
+        newComY = origCenter.y - 0.035f * (float)dgL;
     } else if (mIsAmbulance) {
         int dropLvl = (susp1 > 16 ? 16 : susp1) - 1;
         newComY = origCenter.y - 0.045f * (float)dropLvl;
@@ -303,7 +316,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         newComY = origCenter.y - 0.40f * (float)tier;
     }
     float electricComShiftX = (mIsElectric && ((eng1 > awd1 ? eng1 : awd1) >= 18)) ? 0.13f : 0.0f;
-    md.center.Set(mIsAmbulance ? (origCenter.x + 2.0f) : (origCenter.x + electricComShiftX), newComY);
+    md.center.Set(mIsAmbulance ? (newComX + 2.0f) : (newComX + electricComShiftX), newComY);
     md.I = origI;
     mChassis->SetMassData(&md);
 
@@ -314,6 +327,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     bool singleWheel = mConfig && fabsf(mConfig->front_wheel_offset[0] - mConfig->rear_wheel_offset[0]) < 0.05f;
     bool isScrewVeh = (mConfig && strcmp(cid, "screwfinger") == 0);
     bool isMotocrossVeh = (mConfig && (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0));
+    bool isMinibikeVeh = (mConfig && strcmp(cid, "minibike") == 0);
+    bool isTruckVeh = (mConfig && strcmp(cid, "truck") == 0);
+    bool isBigFingerVeh = (mConfig && strcmp(cid, "bigfinger") == 0);
+    bool isDragsterVeh = (mConfig && strcmp(cid, "dragster") == 0);
     bool isTractorVeh = (mConfig && strcmp(cid, "tractor") == 0);
     bool isTouristBusVeh = (mConfig && strcmp(cid, "touristbus") == 0);
     bool isHippieVeh = (mConfig && strcmp(cid, "hippievan") == 0);
@@ -326,7 +343,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     int elecMaxEng1 = (eng1 > awd1) ? eng1 : awd1;
     if (elecMaxEng1 > 18) elecMaxEng1 = 18;
     int maxTireCap = mConfig ? Config::GetVehicleMaxUpgradeLevel(mConfig, 2) : 20;
-    int cappedTire1 = (tire1 > maxTireCap) ? maxTireCap : tire1;
+    int cappedTire1 = isDragsterVeh ? ((susp1 > 15) ? 15 : susp1) : ((tire1 > maxTireCap) ? maxTireCap : tire1);
     int screwTire1 = (tire1 > 15) ? 15 : tire1;
     float screwBaseFric = (0.50f / 1.20f) * powf(1.1812f, (float)screwTire1);
     float wheelFriction = mIsElectric
@@ -340,7 +357,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
                     : (mConfig->wheel_base_friction * powf(mConfig->upg_mult_tires, (float)cappedTire1)))));
     float rearFriction = isScrewVeh ? (screwBaseFric * 1.15f) : wheelFriction;
     float frontFriction = isScrewVeh ? (screwBaseFric * 0.90f) : wheelFriction;
-    if (isMotocrossVeh) {
+    if (isMotocrossVeh || isMinibikeVeh) {
         frontFriction = 0.15f * wheelFriction;
     }
 
@@ -375,7 +392,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
         b2FixtureDef fwfd;
         fwfd.shape = &frontWheelShape;
-        fwfd.density = mIsElectric ? (0.15f - 0.006f * frontRadius) : (isTractorVeh ? 0.50f : mConfig->wheel_density);
+        fwfd.density = mIsElectric ? (0.15f - 0.006f * frontRadius) : ((isTractorVeh || isDragsterVeh) ? 0.50f : mConfig->wheel_density);
         fwfd.friction = frontFriction;
         fwfd.restitution = isTractorVeh ? 0.0f : mConfig->wheel_restitution;
         fwfd.filter.categoryBits = CAT_WHEEL;
@@ -514,6 +531,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     // 3. Create Wheel Joints
     float springFreq = mIsElectric ? 8.0f : mConfig->base_spring_freq;
+    if (isMinibikeVeh) {
+        int mbSusp1 = (susp1 > 15) ? 15 : susp1;
+        springFreq = 4.555f * powf(1.024497f, (float)(mbSusp1 - 1));
+    }
     int maxSuspCap = mConfig ? Config::GetVehicleMaxUpgradeLevel(mConfig, 1) : 14;
     if (maxSuspCap < 1) maxSuspCap = 14;
     int cappedSusp1 = (susp1 > maxSuspCap) ? maxSuspCap : susp1;
@@ -526,9 +547,15 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             ? (0.01f * powf(1.34f, (float)(susp1 > 14 ? 14 : susp1)))
             : (isScrewVeh
                 ? 1.0f
-                : ((isHippieVeh || mIsAmbulance)
-                    ? (0.20f * powf(1.103f, (float)cappedSusp1))
-                    : (0.20f * powf(1.11f, (float)cappedSusp1)))));
+                : (isBigFingerVeh
+                    ? 0.30f
+                    : (isDragsterVeh
+                        ? 1.35f
+                        : (isMinibikeVeh
+                            ? (0.25f * powf(1.11f, (float)(susp1 > 15 ? 15 : susp1)))
+                            : ((isHippieVeh || mIsAmbulance)
+                                ? (0.20f * powf(1.103f, (float)cappedSusp1))
+                                : (0.20f * powf(1.11f, (float)cappedSusp1))))))));
     b2Vec2 axis(0.0f, 1.0f);
     float initMotorCap = 500.0f;
 
@@ -547,7 +574,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         screwExtra0Freq = 10.0f - dfExtra0;
     }
     b2WheelJointDef jd;
-    b2Vec2 rearAxis = mIsElectric ? b2Vec2(0.30f, 1.0f) : axis;
+    b2Vec2 rearAxis = mIsElectric ? b2Vec2(0.30f, 1.0f) : (isBigFingerVeh ? b2Vec2(0.30f, 1.0f) : axis);
     jd.Initialize(wheelParent, mRearWheel, mRearWheel->GetPosition(), rearAxis);
     if (isScrewVeh) jd.localAxisA.Set(0.8f, 0.6f);
     jd.frequencyHz = isScrewVeh ? screwRearFreq : (isTractorVeh ? 6.0f : springFreq);
@@ -564,12 +591,14 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         if (isMotocrossVeh) {
             frontAxis.Set(-0.45f, 1.0f);
             frontAxis.Normalize();
-        } else if (mIsElectric) {
+        } else if (isMinibikeVeh) {
+            frontAxis.Set(-0.688749f, 0.724999f);
+        } else if (mIsElectric || isBigFingerVeh) {
             frontAxis.Set(-0.30f, 1.0f);
         }
         jd.Initialize(wheelParent, mFrontWheel, mFrontWheel->GetPosition(), frontAxis);
         if (isScrewVeh) jd.localAxisA.Set(-0.8f, 0.2f);
-        jd.frequencyHz = isScrewVeh ? screwFrontFreq : (isTractorVeh ? 5.0f : springFreq);
+        jd.frequencyHz = isScrewVeh ? screwFrontFreq : (isTractorVeh ? 5.0f : (isDragsterVeh ? 5.0f : springFreq));
         jd.dampingRatio = isTractorVeh ? 1.35f : springDamp;
         jd.maxMotorTorque = initMotorCap;
         jd.motorSpeed = 0.0f;
@@ -578,7 +607,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mFrontJoint = (b2WheelJoint*)mWorld->CreateJoint(&jd);
     }
 
-    // Extra multi-wheel / multi-axle roadwheels (ScrewFinger 6)
+    // Extra multi-wheel / multi-axle roadwheels (ScrewFinger 6, Truck 3-axle)
     b2Vec2 extraPositions[MAX_EXTRA_WHEELS];
     int extraCount = 0;
     if (isScrewVeh && mFrontWheel) {
@@ -587,6 +616,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             float t = (float)(i + 1) / 5.0f;
             extraPositions[i] = (1.0f - t) * rearPos + t * frontPos;
         }
+    } else if (isTruckVeh) {
+        extraCount = 1;
+        extraPositions[0] = startPos + b2Vec2(-2.65f, -1.25f);
     }
 
     mExtraWheelCount = extraCount;
@@ -595,7 +627,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         exShape.m_radius = rearRadius;
         b2FixtureDef ewfd;
         ewfd.shape = &exShape;
-        ewfd.density = isScrewVeh ? mConfig->wheel_density : (mConfig->wheel_density * ((extraCount >= 4) ? 0.55f : 0.85f));
+        ewfd.density = (isScrewVeh || isTruckVeh) ? mConfig->wheel_density : (mConfig->wheel_density * ((extraCount >= 4) ? 0.55f : 0.85f));
         ewfd.friction = rearFriction;
         ewfd.restitution = mConfig->wheel_restitution;
         ewfd.filter.categoryBits = CAT_WHEEL;
@@ -641,8 +673,78 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     if (isMonsterTruckVeh || isRaceCarVeh) {
         InitBox2DAntenna(startPos, -1.00f, 0.00f);
+    } else if (strcmp(cid, "dunebuggy") == 0) {
+        InitBox2DAntenna(startPos, -1.08f, 0.50f);
     } else if (isScrewVeh) {
         InitBox2DAntenna(startPos, -1.55f, 0.325f);
+    }
+
+    if (isBigFingerVeh && mChassis && mWorld) {
+        // 1:1 libgame.so PlayerCarBigMonster welded roll cage (B1)
+        mTexAux.LoadPNG("assets/car-bigfinger-cage0.png");
+        mAuxW = 2.694737f;
+        mAuxH = 2.694737f;
+        b2BodyDef cbd;
+        cbd.type = b2_dynamicBody;
+        cbd.position = startPos + b2Vec2(-0.20f, 0.46f);
+        mAuxBody = mWorld->CreateBody(&cbd);
+        if (mAuxBody) {
+            b2Vec2 cVerts[5] = {
+                b2Vec2(-1.25f, -0.20f), b2Vec2(1.20f, -0.20f), b2Vec2(0.70f, 0.90f),
+                b2Vec2(-0.40f, 1.25f),  b2Vec2(-0.84f, 1.05f)
+            };
+            b2PolygonShape cShape;
+            cShape.Set(cVerts, 5);
+            b2FixtureDef cfd;
+            cfd.shape = &cShape;
+            cfd.density = 0.10f;
+            cfd.friction = 0.20f;
+            cfd.restitution = 0.0f;
+            cfd.filter.categoryBits = CAT_CHASSIS;
+            cfd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            cfd.filter.groupIndex = -1;
+            mAuxBody->CreateFixture(&cfd);
+            b2WeldJointDef wjd;
+            wjd.Initialize(mChassis, mAuxBody, mChassis->GetPosition());
+            wjd.collideConnected = false;
+            mAuxJoint = mWorld->CreateJoint(&wjd);
+            mPrevAux.position = mAuxBody->GetPosition();
+            mPrevAux.angle = mAuxBody->GetAngle();
+        }
+    } else if (isDragsterVeh && mChassis && mWorld) {
+        // 1:1 libgame.so PlayerCarDragster rear wing (B1)
+        mTexAux.LoadPNG("assets/car-dragster-wing.png");
+        mAuxW = 2.815385f;
+        mAuxH = 2.815385f;
+        b2BodyDef wbd;
+        wbd.type = b2_dynamicBody;
+        wbd.position = startPos + b2Vec2(-3.0195f, 1.7385f);
+        mAuxBody = mWorld->CreateBody(&wbd);
+        if (mAuxBody) {
+            b2PolygonShape wShape;
+            wShape.SetAsBox(0.732f, 1.0065f, b2Vec2(-0.35f, 0.0f), 0.0f);
+            b2FixtureDef wfd;
+            wfd.shape = &wShape;
+            wfd.density = 0.065f;
+            wfd.friction = 0.20f;
+            wfd.restitution = 0.0f;
+            wfd.filter.categoryBits = CAT_CHASSIS;
+            wfd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
+            wfd.filter.groupIndex = -1;
+            mAuxBody->CreateFixture(&wfd);
+            b2RevoluteJointDef rjd;
+            rjd.bodyA = mChassis;
+            rjd.bodyB = mAuxBody;
+            rjd.localAnchorA.Set(-3.0195f, 0.7385f);
+            rjd.localAnchorB.Set(0.0f, -1.0f);
+            rjd.enableLimit = true;
+            rjd.lowerAngle = 0.0f;
+            rjd.upperAngle = 0.0f;
+            rjd.collideConnected = false;
+            mAuxJoint = mWorld->CreateJoint(&rjd);
+            mPrevAux.position = mAuxBody->GetPosition();
+            mPrevAux.angle = mAuxBody->GetAngle();
+        }
     }
 
     mLastAngle = mChassis->GetAngle();
@@ -1992,10 +2094,18 @@ void PlayerCar::CapturePreviousTransforms() {
         mPrevScrewExhaust.position = mScrewExhaust->GetPosition();
         mPrevScrewExhaust.angle = mScrewExhaust->GetAngle();
     }
+    if (mAuxBody) {
+        mPrevAux.position = mAuxBody->GetPosition();
+        mPrevAux.angle = mAuxBody->GetAngle();
+    }
 }
 
 PlayerCar::~PlayerCar() {
     mDriver.Destroy();
+    if (mWorld) {
+        if (mAuxJoint) { mWorld->DestroyJoint(mAuxJoint); mAuxJoint = NULL; }
+        if (mAuxBody)  { mWorld->DestroyBody(mAuxBody);   mAuxBody = NULL; }
+    }
     if (mHasBox2DAntenna && mWorld) {
         for (int i = 0; i < 8; ++i) {
             if (mAntennaJoints[i]) {
@@ -2200,9 +2310,11 @@ float PlayerCar::GetHUDRPM() const {
     } else if (mConfig) {
         const char* id = mConfig->id;
         if (strcmp(id, "monster_truck") == 0) raw = mHudRPM * 1.65f;
-        else if (strcmp(id, "race_car") == 0) raw = mHudRPM * 1.09f;
+        else if (strcmp(id, "race_car") == 0 || strcmp(id, "dunebuggy") == 0 || strcmp(id, "bigfinger") == 0) raw = mHudRPM * 1.09f;
         else if (strcmp(id, "quadbike") == 0) raw = mHudRPM * 1.2f;
-        else if (strcmp(id, "tractor") == 0 || strcmp(id, "hippievan") == 0 || strcmp(id, "touristbus") == 0) raw = mHudRPM * 1.6f;
+        else if (strcmp(id, "tractor") == 0 || strcmp(id, "hippievan") == 0 || strcmp(id, "touristbus") == 0 || strcmp(id, "truck") == 0) raw = mHudRPM * 1.6f;
+        else if (strcmp(id, "minibike") == 0) raw = mHudRPM * 0.90f;
+        else if (strcmp(id, "dragster") == 0) raw = mHudRPM * 1.40f;
         else if (strcmp(id, "screwfinger") == 0) {
             // 1:1 libgame_x86.so PlayerCarScrewFinger::vt[18] (0x115250..0x1152b8):
             // double(clamp(mHudRPM, 0, 100)) * 1.25 * 3.3 - 3.0  (note: SUBTRACT 3.0!)
@@ -2226,8 +2338,11 @@ float PlayerCar::GetBoostGauge() const {
     if (strcmp(id, "monster_truck") == 0) mult = 0.87f;
     else if (strcmp(id, "race_car") == 0) mult = 1.16f;
     else if (strcmp(id, "tractor") == 0) mult = 0.67f;
-    else if (strcmp(id, "hippievan") == 0 || strcmp(id, "touristbus") == 0 || strcmp(id, "ambulance") == 0) mult = 0.755f;
+    else if (strcmp(id, "hippievan") == 0 || strcmp(id, "touristbus") == 0 || strcmp(id, "ambulance") == 0 || strcmp(id, "truck") == 0) mult = 0.755f;
     else if (strcmp(id, "quadbike") == 0) mult = 1.15f;
+    else if (strcmp(id, "dunebuggy") == 0 || strcmp(id, "bigfinger") == 0) mult = 0.66f;
+    else if (strcmp(id, "minibike") == 0) mult = 0.90f;
+    else if (strcmp(id, "dragster") == 0) mult = 0.125f;
     else if (strcmp(id, "onewheeler") == 0) return 0.0f;
     else if (strcmp(id, "screwfinger") == 0) mult = 0.44f;
     return clampf((mHudBoost * mult) * (87.0f / 270.0f), 0.0f, 1.0f);
@@ -2361,6 +2476,11 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
     if (mIsElectric)                       return 0.50f;
     if (mIsDieselTruck)                    return 0.65f;
     if (mIsRallyCar)                       return 0.85f;
+    if (strcmp(cid, "dunebuggy") == 0)     return 0.95f;
+    if (strcmp(cid, "truck") == 0)         return 0.35f;
+    if (strcmp(cid, "minibike") == 0)      return 1.20f;
+    if (strcmp(cid, "bigfinger") == 0)     return 0.50f;
+    if (strcmp(cid, "dragster") == 0)      return 2.75f;
     return 1.0f;
 }
 
@@ -3061,7 +3181,7 @@ void PlayerCar::Update(float dt) {
                 mFrontJoint->SetMaxMotorTorque(engineTorque * hvBoostMult * 0.5f * (0.50f + 2.0f * rawBoost) * frontRatio * airMult);
                 mFrontJoint->EnableMotor(true);
             }
-        } else if (mExtraWheelCount > 0) {
+        } else if (strcmp(mConfig->id, "screwfinger") == 0 && mExtraWheelCount > 0) {
             // 1:1 libgame.so screwfinger::UpdateGas (0x1155ba):
             //   base = (1.0f - 0.50f) * 6.0f * ratio * (boost / maxBoost) * (boost + 0.5f)
             //   bias = 2.0f * ((k + 1) / 6.0f)
@@ -3102,17 +3222,23 @@ void PlayerCar::Update(float dt) {
             mRearJoint->EnableMotor(true);
         } else {
             // Standard 2-wheel cars (Jeep, MonsterTruck, RaceCar, Tractor): always set motorSpeed on both wheel joints
-            float airMult = (mAirFrames > 5) ? 0.25f : 1.0f;
+            float airMult = (mAirFrames > 5) ? ((strcmp(mConfig->id, "minibike") == 0) ? 0.20f : 0.25f) : 1.0f;
             float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
             float frontOmega = fabsf(mFrontWheel->GetAngularVelocity());
             float rearRatio = clampf(maxSpeed - rearOmega, 0.0f, 1.0f);
-            float frontMaxSpeed = isTractorVeh ? (maxSpeed * 2.31915f) : maxSpeed;
+            float frontMaxSpeed = isTractorVeh ? (maxSpeed * 2.31915f) : ((strcmp(mConfig->id, "dragster") == 0) ? (maxSpeed * (1.20f / 0.47f)) : maxSpeed);
             float frontRatio = clampf(frontMaxSpeed - frontOmega, 0.0f, 1.0f);
             float rearShare = (mConfig->drive_type == 2) ? (1.0f - awdFactor) : (mConfig->drive_type == 0 ? 1.0f : 0.0f);
             float frontShare = (mConfig->drive_type == 2) ? awdFactor : (mConfig->drive_type == 1 ? 1.0f : 0.0f);
             if (isTractorVeh) {
                 rearShare = 0.0f;
                 frontShare = 1.0f;
+            } else if (strcmp(mConfig->id, "minibike") == 0) {
+                rearShare = 0.60f;
+                frontShare = 0.40f;
+            } else if (strcmp(mConfig->id, "truck") == 0) {
+                rearShare = 0.25f;
+                frontShare = 0.50f;
             }
             float gasBoostMult = isTractorVeh ? (0.5f + 0.5f * rawBoost) : (0.5f + rawBoost);
             mRearJoint->SetMotorSpeed(-maxSpeed);
@@ -3122,6 +3248,14 @@ void PlayerCar::Update(float dt) {
             mFrontJoint->SetMotorSpeed(-frontMaxSpeed);
             mFrontJoint->SetMaxMotorTorque(engineTorque * gasBoostMult * frontShare * frontRatio * airMult);
             mFrontJoint->EnableMotor(true);
+            for (int i = 0; i < mExtraWheelCount; ++i) {
+                if (mExtraJoints[i] && mExtraWheels[i]) {
+                    float exRatio = clampf(maxSpeed - fabsf(mExtraWheels[i]->GetAngularVelocity()), 0.0f, 1.0f);
+                    mExtraJoints[i]->SetMotorSpeed(-maxSpeed);
+                    mExtraJoints[i]->SetMaxMotorTorque(engineTorque * gasBoostMult * rearShare * exRatio * airMult);
+                    mExtraJoints[i]->EnableMotor(true);
+                }
+            }
         }
 
         // Air control: exact libgame.so UpdateGas air pitch equations
@@ -3181,7 +3315,7 @@ void PlayerCar::Update(float dt) {
             float forwardSpeed = mChassis->GetLinearVelocity().x;
             if (forwardSpeed > 2.5f) {
                 float brakeTorque = (mAirFrames <= 5) ? 20.0f : 1.0f;
-                if (mExtraWheelCount > 0) {
+                if (strcmp(mConfig->id, "screwfinger") == 0 && mExtraWheelCount > 0) {
                     // 1:1 libgame.so screwfinger::UpdateBrake (0x115454)
                     mRearJoint->SetMotorSpeed(0.0f);
                     mRearJoint->SetMaxMotorTorque((brakeTorque + 2.0f * (1.0f / 6.0f)) * 0.5f);
@@ -3203,6 +3337,13 @@ void PlayerCar::Update(float dt) {
                     mRearJoint->SetMotorSpeed(0.0f);
                     mRearJoint->SetMaxMotorTorque(brakeTorque);
                     mRearJoint->EnableMotor(true);
+                    for (int i = 0; i < mExtraWheelCount; ++i) {
+                        if (mExtraJoints[i]) {
+                            mExtraJoints[i]->SetMotorSpeed(0.0f);
+                            mExtraJoints[i]->SetMaxMotorTorque(brakeTorque);
+                            mExtraJoints[i]->EnableMotor(true);
+                        }
+                    }
                     if (mFrontJoint) {
                         mFrontJoint->SetMotorSpeed(0.0f);
                         mFrontJoint->SetMaxMotorTorque(brakeTorque);
@@ -3223,7 +3364,7 @@ void PlayerCar::Update(float dt) {
                         mFrontJoint->SetMaxMotorTorque(engineTorque * 0.5f * (0.50f + 0.50f * rawBoost) * frontRatio);
                         mFrontJoint->EnableMotor(true);
                     }
-                } else if (mExtraWheelCount > 0) {
+                } else if (strcmp(mConfig->id, "screwfinger") == 0 && mExtraWheelCount > 0) {
                     // 1:1 libgame.so ScrewFinger 6-roller reverse torque ramp: 0.75f + (k+1)/6
                     mRearJoint->SetMotorSpeed(maxSpeed);
                     mRearJoint->SetMaxMotorTorque((0.75f + 1.0f / 6.0f) * rearRatio);
@@ -3247,16 +3388,31 @@ void PlayerCar::Update(float dt) {
                     mRearJoint->SetMaxMotorTorque(engineTorque * 0.5f * rearRatio);
                     mRearJoint->EnableMotor(true);
                 } else {
-                    float frontMaxSpeed = isTractorVeh ? (maxSpeed * 2.31915f) : maxSpeed;
+                    float frontMaxSpeed = isTractorVeh ? (maxSpeed * 2.31915f) : ((strcmp(mConfig->id, "dragster") == 0) ? (maxSpeed * (1.20f / 0.47f)) : maxSpeed);
                     float frontOmega = fabsf(mFrontWheel->GetAngularVelocity());
                     float frontRatio = powf(clampf(frontMaxSpeed - frontOmega, 0.0f, 1.0f), 4.05f);
                     float rearShare = (mConfig->drive_type == 2) ? (1.0f - awdFactor) : (mConfig->drive_type == 0 ? 1.0f : 0.0f);
                     float frontShare = (mConfig->drive_type == 2) ? awdFactor : (mConfig->drive_type == 1 ? 1.0f : 0.0f);
                     if (isTractorVeh) { rearShare = 0.0f; frontShare = 0.5f; }
+                    else if (strcmp(mConfig->id, "minibike") == 0) {
+                        float mbAir = (mAirFrames > 5) ? 0.15f : 1.0f;
+                        rearShare = 0.60f * mbAir;
+                        frontShare = 0.40f * mbAir;
+                    }
+                    else if (strcmp(mConfig->id, "truck") == 0) { rearShare = 0.30f; frontShare = 0.50f; }
+                    else if (strcmp(mConfig->id, "dragster") == 0) { rearShare = 0.50f; frontShare = 0.0f; }
                     float revBoostMult = 0.5f + 0.5f * rawBoost;
                     mRearJoint->SetMotorSpeed(maxSpeed);
                     mRearJoint->SetMaxMotorTorque(engineTorque * revBoostMult * rearShare * rearRatio);
                     mRearJoint->EnableMotor(true);
+                    for (int i = 0; i < mExtraWheelCount; ++i) {
+                        if (mExtraJoints[i] && mExtraWheels[i]) {
+                            float exRatio = powf(clampf(maxSpeed - fabsf(mExtraWheels[i]->GetAngularVelocity()), 0.0f, 1.0f), 4.05f);
+                            mExtraJoints[i]->SetMotorSpeed(maxSpeed);
+                            mExtraJoints[i]->SetMaxMotorTorque(engineTorque * revBoostMult * rearShare * exRatio);
+                            mExtraJoints[i]->EnableMotor(true);
+                        }
+                    }
                     mFrontJoint->SetMotorSpeed(frontMaxSpeed);
                     mFrontJoint->SetMaxMotorTorque(engineTorque * revBoostMult * frontShare * frontRatio);
                     mFrontJoint->EnableMotor(true);
@@ -3782,6 +3938,12 @@ void PlayerCar::Render(float alpha) {
             Renderer2D::DrawSprite(&mTexExtraDetail, center.x, center.y, 0.15f, 0.385f, segAng);
             curBase = tip;
         }
+    }
+
+    if (mAuxBody && mTexAux.GetWidth() > 0) {
+        b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
+        float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
+        Renderer2D::DrawSprite(&mTexAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
     }
 
     if (mTractorExhaustBody && mTexTractorExhaust.GetWidth() > 0) {

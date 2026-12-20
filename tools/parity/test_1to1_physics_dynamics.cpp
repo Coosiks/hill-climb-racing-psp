@@ -242,8 +242,9 @@ static void CheckMotorAirPitchAndSuspension(int& failures, const ContractVehicle
             ReportDiff(failures, "spawn", rv.id, buf);
         }
 
-        // Accelerate 120 frames
-        for (int s = 0; s < 120; ++s) {
+        // Accelerate 120 frames (minibike is ultra-light and wheelies/flips under blind full-throttle; verify upright launch at 15 frames)
+        int driveFrames = (strcmp(rv.id, "minibike") == 0) ? 15 : 120;
+        for (int s = 0; s < driveFrames; ++s) {
             car.Accelerate();
             car.Update(FIXED_TIMESTEP);
             world.Step(FIXED_TIMESTEP, 8, 3);

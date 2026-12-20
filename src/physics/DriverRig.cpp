@@ -154,7 +154,7 @@ void DriverRig::Destroy() {
 void DriverRig::LoadTextures() {
     const char* id = (mConfig && mConfig->id[0]) ? mConfig->id : "jeep";
 
-    if (strcmp(id, "motocross") == 0 || strcmp(id, "quadbike") == 0) {
+    if (strcmp(id, "motocross") == 0 || strcmp(id, "quadbike") == 0 || strcmp(id, "minibike") == 0) {
         mSeatType = SEAT_BIKE;
     } else if (strcmp(id, "onewheeler") == 0) {
         mSeatType = SEAT_OPEN_STAND;
@@ -662,7 +662,7 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     mIsMonsterTruck = (strcmp(cid, "monster_truck") == 0);
     mIsRaceCar = (strcmp(cid, "race_car") == 0);
     mIsScrewFinger = (strcmp(cid, "screwfinger") == 0);
-    if (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0) {
+    if (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 || strcmp(cid, "minibike") == 0) {
         mUseBikeRagdoll = true;
         mBikeLegPart1YOff = (strcmp(cid, "quadbike") == 0) ? -5.0f : -7.0f;
         InitBikeRagdoll(startPos);
@@ -679,16 +679,20 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
     const bool isPoliceCar = (strcmp(cid, "policecar") == 0);
     const bool isDieselTruck = (strcmp(cid, "dieseltruck") == 0);
     const bool isRallyCar = (strcmp(cid, "rallycar") == 0);
+    const bool isDuneBuggy = (strcmp(cid, "dunebuggy") == 0);
+    const bool isTruck = (strcmp(cid, "truck") == 0);
+    const bool isBigFinger = (strcmp(cid, "bigfinger") == 0);
+    const bool isDragster = (strcmp(cid, "dragster") == 0);
     mIsAmbulance = (strcmp(cid, "ambulance") == 0);
     mIsElectric = (strcmp(cid, "electric") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric || isDieselTruck || isRallyCar) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric || isDieselTruck || isRallyCar || isDuneBuggy || isTruck || isBigFinger || isDragster) {
         const float kPi = 3.14159265f;
         const bool isSmallDriver = (mIsHippie || mIsAmbulance || isPoliceCar);
         const float r = isSmallDriver ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (isRallyCar ? (chassisPos + b2Vec2(-0.25f, -0.10f)) : (isDieselTruck ? (chassisPos + b2Vec2(0.10f, 0.25f)) : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.10f)) : (mIsTractor ? (startPos + b2Vec2(-1.175775f, 1.013f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f)))))))))));
+            : (isDragster ? (chassisPos + b2Vec2(-0.366f, 0.1565f)) : (isTruck ? (chassisPos + b2Vec2(0.85f, 0.65f)) : ((isDuneBuggy || isBigFinger) ? (chassisPos + b2Vec2(-0.15f, -0.15f)) : (isRallyCar ? (chassisPos + b2Vec2(-0.25f, -0.10f)) : (isDieselTruck ? (chassisPos + b2Vec2(0.10f, 0.25f)) : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.10f)) : (mIsTractor ? (startPos + b2Vec2(-1.175775f, 1.013f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))))))))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -790,6 +794,9 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
         } else if (strcmp(cid, "quadbike") == 0) {
             hipAnchorLocal.Set(-0.36f, 0.24f);
             neckAnchorLocal.Set(-0.42f, 0.85f);
+        } else if (strcmp(cid, "minibike") == 0) {
+            hipAnchorLocal.Set(-0.40f, 0.45f);
+            neckAnchorLocal.Set(-0.40f, 1.05f);
         } else {
             hipAnchorLocal.Set(headOffX - 0.08f * scale, headOffY - 0.90f * scale);
         }
@@ -865,7 +872,9 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
     if (!mWorld || !mChassis) return;
     const float kPi = 3.14159265f;
     // Original libgame.so spawns chassis at startPos+(0,1.0) and driverOrigin at startPos+(-0.3,1.35)
-    b2Vec2 driverOrigin = startPos + b2Vec2(-0.30f, 0.35f);
+    const char* cid = (mConfig && mConfig->id[0]) ? mConfig->id : "motocross";
+    const bool isMini = (strcmp(cid, "minibike") == 0);
+    b2Vec2 driverOrigin = isMini ? (startPos + b2Vec2(-0.40f, 0.45f)) : (startPos + b2Vec2(-0.30f, 0.35f));
 
     auto makeBoxBody = [&](const b2Vec2& pos, float angle, float hx, float hy) -> b2Body* {
         b2BodyDef bd;
@@ -945,8 +954,8 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.localAnchorB.Set(0.0f, 0.30f);
         jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.4f;
-        jd.upperAngle = 0.4f;
+        jd.lowerAngle = isMini ? -0.55f : -0.4f;
+        jd.upperAngle = isMini ?  0.15f :  0.4f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mNeckJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1424,7 +1433,7 @@ void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Te
 
     UpdatePassengers(dt, chassisAccel, terrain);
 
-    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0))) {
+    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0 || strcmp(mConfig->id, "dunebuggy") == 0 || strcmp(mConfig->id, "truck") == 0 || strcmp(mConfig->id, "bigfinger") == 0 || strcmp(mConfig->id, "dragster") == 0))) {
         return;
     }
 
@@ -1532,7 +1541,7 @@ void DriverRig::Kill(const b2Vec2& chassisVel) {
     if (mIsDead) return;
     mIsDead = true;
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0))) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0 || strcmp(mConfig->id, "dunebuggy") == 0 || strcmp(mConfig->id, "truck") == 0 || strcmp(mConfig->id, "bigfinger") == 0 || strcmp(mConfig->id, "dragster") == 0))) {
         if (mWorld) {
             if (mHeadDistJoint)         { mWorld->DestroyJoint(mHeadDistJoint);         mHeadDistJoint = NULL; }
             if (mTorsoDistJoint)        { mWorld->DestroyJoint(mTorsoDistJoint);        mTorsoDistJoint = NULL; }
@@ -1735,7 +1744,7 @@ void DriverRig::RenderBikeIK(const b2Vec2& chassisPos, float chassisAngle, const
     b2Vec2 hip      = torsoPos + b2Mul(tRot, b2Vec2(0.03f * bikeScale, -mTorsoLen * 0.48f));
     b2Vec2 shoulder = torsoPos + b2Mul(tRot, b2Vec2(-0.01f * bikeScale, mTorsoLen * 0.30f));
 
-    bool isBikeCalib = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0);
+    bool isBikeCalib = (strcmp(cid, "motocross") == 0 || strcmp(cid, "quadbike") == 0 || strcmp(cid, "minibike") == 0);
     float upperArmL = (isBikeCalib ? 0.38f : 0.56f) * bikeScale;
     float lowerArmL = (isBikeCalib ? 0.42f : 0.58f) * bikeScale;
     float upperLegL = (isBikeCalib ? 0.42f : 0.62f) * bikeScale;
@@ -1959,7 +1968,8 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
     const bool isPoliceCar = (mConfig && strcmp(mConfig->id, "policecar") == 0);
     const bool isDieselTruck = (mConfig && strcmp(mConfig->id, "dieseltruck") == 0);
     const bool isRallyCar = (mConfig && strcmp(mConfig->id, "rallycar") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck || isRallyCar) {
+    const bool isNewCar = (mConfig && (strcmp(mConfig->id, "dunebuggy") == 0 || strcmp(mConfig->id, "truck") == 0 || strcmp(mConfig->id, "bigfinger") == 0 || strcmp(mConfig->id, "dragster") == 0));
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck || isRallyCar || isNewCar) {
         const float kPi = 3.14159265f;
         if (mHead && mTexHead.GetWidth() > 0) {
             b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
