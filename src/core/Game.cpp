@@ -251,6 +251,8 @@ bool Game::Init() {
     mTexUpgThruster.LoadPNG("assets/MainMenuUpgradeThruster.png");
     mTexUpgBatteryCar.LoadPNG("assets/MainMenuUpgradeBatteryCar.png");
     mTexUpgTiresSize.LoadPNG("assets/MainMenuUpgradeTiresSize.png");
+    mTexUpgBattery.LoadPNG("assets/MainMenuUpgradeBattery.png");
+    mTexUpgScrew.LoadPNG("assets/MainMenuUpgradeScrew.png");
 
     mTexMenuTitlebar.LoadPNG("assets/menu-titlebar.png");
     mTexButtonSmall.LoadPNG("assets/button-small.png");
@@ -439,10 +441,18 @@ void Game::StartRace() {
 
     uint32_t vHash = PlayerInfo::HashId(vConfig ? vConfig->id : "jeep");
     SavedVehicleEntry* vEntry = PlayerInfo::GetVehicleEntry(vHash);
-    int eng  = vEntry ? vEntry->levelEngine : PlayerInfo::EngineLevel;
-    int susp = vEntry ? vEntry->levelSuspension : PlayerInfo::SuspensionLevel;
-    int tire = vEntry ? vEntry->levelTires : PlayerInfo::TiresLevel;
-    int awd  = vEntry ? vEntry->level4th : PlayerInfo::AWDLevel;
+    int storedEng  = vEntry ? vEntry->levelEngine : PlayerInfo::EngineLevel;
+    int storedSusp = vEntry ? vEntry->levelSuspension : PlayerInfo::SuspensionLevel;
+    int storedTire = vEntry ? vEntry->levelTires : PlayerInfo::TiresLevel;
+    int storedAwd  = vEntry ? vEntry->level4th : PlayerInfo::AWDLevel;
+    int maxEng  = Config::GetVehicleMaxUpgradeLevel(vConfig, 0);
+    int maxSusp = Config::GetVehicleMaxUpgradeLevel(vConfig, 1);
+    int maxTire = Config::GetVehicleMaxUpgradeLevel(vConfig, 2);
+    int maxAwd  = Config::GetVehicleMaxUpgradeLevel(vConfig, 3);
+    int eng  = (storedEng + 1 > maxEng) ? maxEng : ((storedEng < 0) ? 1 : (storedEng + 1));
+    int susp = (storedSusp + 1 > maxSusp) ? maxSusp : ((storedSusp < 0) ? 1 : (storedSusp + 1));
+    int tire = (storedTire + 1 > maxTire) ? maxTire : ((storedTire < 0) ? 1 : (storedTire + 1));
+    int awd  = (storedAwd + 1 > maxAwd) ? maxAwd : ((storedAwd < 0) ? 1 : (storedAwd + 1));
 
 #if defined(__PSP__)
     sTotalStepTicks = 0;
@@ -486,13 +496,7 @@ void Game::StartRace() {
     mHudTime = 0.0f;
     mCameraX = 0.0f;
     mCameraY = startY;
-    float vehW = (vConfig && vConfig->sprite_width > 0.0f) ? vConfig->sprite_width : 3.5f;
-    float sizeZoomFactor = (vehW > 3.5f) ? (3.5f / vehW) : 1.0f;
-    if (sizeZoomFactor < 0.78f) sizeZoomFactor = 0.78f;
-    float initZoom = Config::Physics.zoom_base * sizeZoomFactor;
-    if (initZoom < Config::Physics.min_zoom * sizeZoomFactor) initZoom = Config::Physics.min_zoom * sizeZoomFactor;
-    if (initZoom > Config::Physics.max_zoom) initZoom = Config::Physics.max_zoom;
-    mCameraZoom = initZoom;
+    mCameraZoom = Config::Physics.zoom_base;
     mLastTime = System::GetTimeSeconds();
     mAccumulator = 0.0f;
     mRenderAlpha = 1.0f;
@@ -887,7 +891,7 @@ void Game::UpdateGarage() {
                 int curLevel = PlayerInfo::GetVehicleUpgrade(vHash, slotToUpgrade);
                 int maxLevel = Config::GetVehicleMaxUpgradeLevel(&Config::Vehicles[mCurrentVehicle], slotToUpgrade);
                 int cost = GetUpgradeCost(curLevel, Config::GetVehicleBaseUpgradeCost(&Config::Vehicles[mCurrentVehicle], slotToUpgrade));
-                if (PlayerInfo::GetCoins() >= cost && curLevel < maxLevel) {
+                if (PlayerInfo::GetCoins() >= cost && curLevel < maxLevel - 1) {
                     PlayerInfo::AddCoins(-cost);
                     PlayerInfo::SetVehicleUpgrade(vHash, slotToUpgrade, curLevel + 1);
                     PlayerInfo::Save();
@@ -959,7 +963,7 @@ void Game::RenderGarage() {
         switch (vConfig->fourth_upgrade_type) {
             case 0: fourthName = "4WD"; fourthTex = &mTexUpgAWD; break;
             case 1: fourthName = "FUEL"; if (mTexUpgFuel.GetWidth() > 0) fourthTex = &mTexUpgFuel; break;
-            case 2: fourthName = "AIR CTRL"; if (mTexUpgAir.GetWidth() > 0) fourthTex = &mTexUpgAir; break;
+            case 2: fourthName = "MID-AIR CONTROL"; if (mTexUpgAir.GetWidth() > 0) fourthTex = &mTexUpgAir; break;
             case 3: fourthName = "DOWNFORCE"; if (mTexUpgDownforce.GetWidth() > 0) fourthTex = &mTexUpgDownforce; break;
             case 4: fourthName = "STABILITY"; fourthTex = &mTexUpgAWD; break;
             case 5: fourthName = "BOOST"; if (mTexUpgBoost.GetWidth() > 0) fourthTex = &mTexUpgBoost; break;
@@ -971,17 +975,36 @@ void Game::RenderGarage() {
     g.upgradeNames[1] = "SUSPENSION";
     g.upgradeNames[2] = "TIRES";
     g.upgradeNames[3] = fourthName;
-    if (vConfig && strcmp(vConfig->id, "electric") == 0) {
-        g.upgradeNames[0] = "ENGINE REAR";
-        g.upgradeNames[1] = "BATTERY";
-        g.upgradeNames[2] = "TIRE SIZE";
-        g.upgradeNames[3] = "ENGINE FRONT";
+    if (vConfig) {
+        if (strcmp(vConfig->id, "electric") == 0) {
+            g.upgradeNames[0] = "ENGINE REAR";
+            g.upgradeNames[1] = "BATTERY";
+            g.upgradeNames[2] = "TIRE SIZE";
+            g.upgradeNames[3] = "ENGINE FRONT";
+        } else if (strcmp(vConfig->id, "tractor") == 0) {
+            g.upgradeNames[1] = "TIRES";
+            g.upgradeNames[2] = "FUEL";
+            g.upgradeNames[3] = "STABILITY";
+        } else if (strcmp(vConfig->id, "hippievan") == 0) {
+            g.upgradeNames[2] = "BOOST";
+            g.upgradeNames[3] = "FUEL";
+        } else if (strcmp(vConfig->id, "onewheeler") == 0) {
+            g.upgradeNames[3] = "BATTERY";
+        } else if (strcmp(vConfig->id, "screwfinger") == 0) {
+            g.upgradeNames[1] = "STABILITY";
+            g.upgradeNames[2] = "SCREW";
+            g.upgradeNames[3] = "FUEL";
+        }
     }
     for (int i = 0; i < 4; ++i) {
-        g.upgradeLevels[i] = PlayerInfo::GetVehicleUpgrade(vHash, i);
-        g.maxUpgradeLevels[i] = Config::GetVehicleMaxUpgradeLevel(vConfig, i);
+        int maxLvl = Config::GetVehicleMaxUpgradeLevel(vConfig, i);
+        int stored = PlayerInfo::GetVehicleUpgrade(vHash, i);
+        if (stored < 0) stored = 0;
+        if (maxLvl > 0 && stored > maxLvl - 1) stored = maxLvl - 1;
+        g.maxUpgradeLevels[i] = maxLvl;
+        g.upgradeLevels[i] = stored + 1;
         int slotBaseCost = Config::GetVehicleBaseUpgradeCost(vConfig, i);
-        g.upgradeCosts[i] = GetUpgradeCost(g.upgradeLevels[i], slotBaseCost);
+        g.upgradeCosts[i] = GetUpgradeCost(stored, slotBaseCost);
     }
 
     GarageTextures tex = {};
@@ -1007,10 +1030,25 @@ void Game::RenderGarage() {
     tex.upgIcons[1] = &mTexUpgSusp;
     tex.upgIcons[2] = &mTexUpgTires;
     tex.upgIcons[3] = fourthTex;
-    if (vConfig && strcmp(vConfig->id, "electric") == 0) {
-        tex.upgIcons[1] = (mTexUpgBatteryCar.GetWidth() > 0) ? &mTexUpgBatteryCar : &mTexUpgFuel;
-        tex.upgIcons[2] = (mTexUpgTiresSize.GetWidth() > 0) ? &mTexUpgTiresSize : &mTexUpgTires;
-        tex.upgIcons[3] = &mTexUpgEngine;
+    if (vConfig) {
+        if (strcmp(vConfig->id, "electric") == 0) {
+            tex.upgIcons[1] = (mTexUpgBatteryCar.GetWidth() > 0) ? &mTexUpgBatteryCar : &mTexUpgFuel;
+            tex.upgIcons[2] = (mTexUpgTiresSize.GetWidth() > 0) ? &mTexUpgTiresSize : &mTexUpgTires;
+            tex.upgIcons[3] = &mTexUpgEngine;
+        } else if (strcmp(vConfig->id, "tractor") == 0) {
+            tex.upgIcons[1] = &mTexUpgTires;
+            tex.upgIcons[2] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgTires;
+            tex.upgIcons[3] = (mTexUpgDownforce.GetWidth() > 0) ? &mTexUpgDownforce : &mTexUpgAWD;
+        } else if (strcmp(vConfig->id, "hippievan") == 0) {
+            tex.upgIcons[2] = (mTexUpgBoost.GetWidth() > 0) ? &mTexUpgBoost : &mTexUpgTires;
+            tex.upgIcons[3] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgAWD;
+        } else if (strcmp(vConfig->id, "onewheeler") == 0) {
+            tex.upgIcons[3] = (mTexUpgBattery.GetWidth() > 0) ? &mTexUpgBattery : &mTexUpgFuel;
+        } else if (strcmp(vConfig->id, "screwfinger") == 0) {
+            tex.upgIcons[1] = &mTexUpgSusp;
+            tex.upgIcons[2] = (mTexUpgScrew.GetWidth() > 0) ? &mTexUpgScrew : &mTexUpgTires;
+            tex.upgIcons[3] = (mTexUpgFuel.GetWidth() > 0) ? &mTexUpgFuel : &mTexUpgAWD;
+        }
     }
 
     Game::RenderGarageOverlay(g, mFont, tex);
@@ -1318,18 +1356,6 @@ void Game::UpdatePhysicsStep(float dt) {
                                   mCar->GetConfig()->front_wheel_radius : 0.40f;
                 emitSplashOrDirt(mCar->GetFrontWheelBody(), fwRadius);
             }
-            // Exhaust smoke puff (per-vehicle tailpipe/stack offset)
-            b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
-            b2Vec2 exPos;
-            const char* cid = (mCar->GetConfig()) ? mCar->GetConfig()->id : "";
-            bool noExhaust = (strcmp(cid, "onewheeler") == 0 || strcmp(cid, "dieseltruck") == 0);
-            if (!noExhaust && mCar->GetExhaustWorldPos(&exPos)) {
-                bool isDiesel = (strcmp(cid, "tractor") == 0 || strcmp(cid, "screwfinger") == 0);
-                ParticleSystem::EmitExhaust(exPos.x, exPos.y, cVel.x, cVel.y, isDiesel);
-                if (isDiesel) {
-                    ParticleSystem::EmitExhaust(exPos.x, exPos.y, cVel.x, cVel.y, true);
-                }
-            }
         }
     }
     int curWeather = (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) ? Config::Stages[mCurrentStage].weather_type : 0;
@@ -1418,10 +1444,32 @@ void Game::UpdatePlaying(float frameTime) {
                                                   mCar->GetDieselTurbo(),
                                                   engineOn, frameTime);
             }
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "rallycar") == 0) {
+            bool engineOn = mCar->IsRallyEngineOn();
+            float base = engineOn ? 1.0f : 0.0f;
+            float revMinusBase = mCar->GetRallyRPM() - base;
+            if (revMinusBase < 0.0f) revMinusBase = 0.0f;
+            AudioEngine::UpdateRallyCarSound(revMinusBase, mCar->GetRallyBoost(), engineOn);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
         } else {
             AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
             AudioEngine::UpdateTurboSound(0.0f, false);
             AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "tractor") == 0 || strcmp(mCar->GetConfig()->id, "hippievan") == 0)) {
+                b2Vec2 exPos;
+                if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
+                    b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                    ParticleSystem::EmitContinuousDieselSmoke(exPos.x, exPos.y, cVel.x, cVel.y, carActive, frameTime);
+                }
+            } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "screwfinger") == 0) {
+                b2Vec2 exPos;
+                if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
+                    b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                    ParticleSystem::EmitScrewFingerExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                         mCar->GetHudBoost(), mCar->GetEngineLevel(),
+                                                         carActive, frameTime);
+                }
+            }
         }
 
         if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "ambulance") == 0)) {
@@ -1464,39 +1512,28 @@ void Game::UpdatePlaying(float frameTime) {
         AudioEngine::UpdateMusicStream();
 
         mHudTime += frameTime;
-        float targetRpm = carActive ? mCar->GetEngineRev() : 0.0f;
+        float targetRpm = carActive ? mCar->GetHUDRPM() : 0.0f;
         if (targetRpm < 0.0f) targetRpm = 0.0f;
         if (targetRpm > 1.0f) targetRpm = 1.0f;
 
-        float targetBoost = 0.0f;
-        if (carActive) {
-            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "electric") == 0 || strcmp(mCar->GetConfig()->id, "dieseltruck") == 0)) {
-                targetBoost = mCar->GetBoostGauge();
-            } else {
-                float speedNorm = mCar->GetSpeedKmH() / 70.0f;
-                if (speedNorm < 0.0f) speedNorm = 0.0f;
-                if (speedNorm > 1.0f) speedNorm = 1.0f;
-                if (mCar->IsThrottleActive() || mCar->IsThrusterActive()) {
-                    targetBoost = 0.30f + 0.70f * speedNorm;
-                } else {
-                    targetBoost = 0.25f * speedNorm;
-                }
-            }
-        }
+        float targetBoost = carActive ? mCar->GetBoostGauge() : 0.0f;
         float hudAlpha = 1.0f - powf(0.82f, frameTime * 60.0f);
+        if (targetBoost < 0.0f) targetBoost = 0.0f;
+        if (targetBoost > 1.0f) targetBoost = 1.0f;
         mHudRpmSmooth += (targetRpm - mHudRpmSmooth) * hudAlpha;
         mHudBoostSmooth += (targetBoost - mHudBoostSmooth) * hudAlpha;
 
         if (carActive && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "electric") == 0) {
             float rawBoost = mCar->GetBoostGauge();
-            if (mCar->IsThrottleActive() && !mCar->IsOutOfFuel() && rawBoost >= 0.999f) {
+            const float kElecMax = 5.0f * 0.56f * (87.0f / 270.0f);
+            if (mCar->IsThrottleActive() && !mCar->IsOutOfFuel() && rawBoost >= (kElecMax - 0.001f)) {
                 sElectricOverheatTimerEst += frameTime * 1.6f;
                 if (sElectricOverheatTimerEst > 5.0f) sElectricOverheatTimerEst = 5.0f;
             } else {
                 sElectricOverheatTimerEst -= frameTime * 2.0f;
                 if (sElectricOverheatTimerEst < 0.0f) sElectricOverheatTimerEst = 0.0f;
             }
-            if (rawBoost >= (2.0f / 2.80f)) {
+            if (rawBoost >= (2.0f / 2.80f) * kElecMax) {
                 float blinkRate = 2.0f + 8.0f * (sElectricOverheatTimerEst / 5.0f);
                 sElectricOverheatBlinkAccum += frameTime * blinkRate;
             } else {
@@ -1508,12 +1545,10 @@ void Game::UpdatePlaying(float frameTime) {
         }
     }
 
-    // Camera follow (dt-normalized smoothing + adaptive vehicle framing)
+    // Camera follow (dt-normalized smoothing + HCR 1.30.0 unified zoom)
     if (mCar) {
         b2Vec2 interpPos = mCar->GetInterpolatedPosition(mRenderAlpha);
         float vehW = (mCar->GetConfig() && mCar->GetConfig()->sprite_width > 0.0f) ? mCar->GetConfig()->sprite_width : 3.5f;
-        float sizeZoomFactor = (vehW > 3.5f) ? (3.5f / vehW) : 1.0f;
-        if (sizeZoomFactor < 0.78f) sizeZoomFactor = 0.78f;
         float leadScale = (vehW > 3.5f) ? (vehW / 3.5f) : 1.0f;
         if (leadScale > 1.35f) leadScale = 1.35f;
 
@@ -1528,15 +1563,12 @@ void Game::UpdatePlaying(float frameTime) {
         mCameraX += (targetCamX - mCameraX) * camAlpha;
         mCameraY += (targetCamY - mCameraY) * camAlpha;
 
-        float speed = mCar->GetSpeedKmH() / 3.6f;
-        float groundY = mTerrain ? mTerrain->GetBridgeOrTerrainHeightAtX(interpPos.x) : interpPos.y;
-        float hAboveGround = fmaxf(0.0f, interpPos.y - groundY - 0.8f);
-        float heightZoomOut = fminf(0.28f, hAboveGround * 0.035f);
-        float targetZoom = (Config::Physics.zoom_base * sizeZoomFactor) - (speed * Config::Physics.zoom_speed_factor) - heightZoomOut;
-        float effMinZoom = fminf(Config::Physics.min_zoom * sizeZoomFactor, 0.62f);
-        if (targetZoom < effMinZoom) targetZoom = effMinZoom;
-        if (targetZoom > Config::Physics.max_zoom) targetZoom = Config::Physics.max_zoom;
-        mCameraZoom += (targetZoom - mCameraZoom) * camAlpha;
+        float speed = mCar->GetChassisSpeed();
+        if (speed > 20.0f) speed = 20.0f;
+        if (mCar->IsDead()) speed *= 0.5f;
+        float targetZoom = Config::Physics.zoom_base * (1.0f - 0.01875f * speed);
+        float zoomAlpha = 1.0f - powf(0.95f, frameTime * 60.0f);
+        mCameraZoom += (targetZoom - mCameraZoom) * zoomAlpha;
     }
 
 #if defined(__PSP__)
@@ -1699,7 +1731,8 @@ void Game::RenderHUD() {
 
     if (isElectric && mTexMeterOverheatElectric.GetWidth() > 0 && mCar && !mCar->IsDead()) {
         float rawBoost = mCar->GetBoostGauge();
-        if (rawBoost >= (2.0f / 2.80f) && (((int)sElectricOverheatBlinkAccum) & 1) == 0) {
+        const float kElecMax = 5.0f * 0.56f * (87.0f / 270.0f);
+        if (rawBoost >= (2.0f / 2.80f) * kElecMax && (((int)sElectricOverheatBlinkAccum) & 1) == 0) {
             const float dialScale = 58.0f / 256.0f;
             Renderer2D::DrawSpriteScreen(&mTexMeterOverheatElectric,
                                          244.0f + 99.0f * dialScale,

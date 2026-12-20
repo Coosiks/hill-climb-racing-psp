@@ -117,6 +117,8 @@ private:
     b2RevoluteJoint* mKneeJoint;
     b2RevoluteJoint* mAnkleJoint;
     b2RevoluteJoint* mFootPegJoint;
+    b2DistanceJoint* mOneWheelerSupportJoint;
+    b2Joint* mOneWheelerRopeJoint;
 
     DriverTransform mPrevTorso;
     DriverTransform mPrevHead;
@@ -146,7 +148,6 @@ private:
     Texture mTexLegUpper;
     Texture mTexLegLower;
     Texture mTexShoe;
-    Texture mTexHippieHair;
     Texture mTexHippieLeg;
     Texture mTexHippieArm;
     Texture mTexHippieHand;
@@ -155,19 +156,16 @@ private:
     b2Body* mHippieArm;
     b2Body* mHippieHand;
     b2Body* mHippieLeg;
-    b2Body* mHippieHair;
     b2RevoluteJoint* mHippieTorsoJoint;
     b2DistanceJoint* mHippieTorsoDistJoint;
     b2RevoluteJoint* mHippieArmJoint;
     b2RevoluteJoint* mHippieHandJoint;
     b2RevoluteJoint* mHippieLegJoint;
-    b2RevoluteJoint* mHippieHairJoint;
 
     DriverTransform mPrevHippieTorso;
     DriverTransform mPrevHippieArm;
     DriverTransform mPrevHippieHand;
     DriverTransform mPrevHippieLeg;
-    DriverTransform mPrevHippieHair;
 
     PassengerSlot mPassengers[MAX_PASSENGERS];
     int mPassengerCount;

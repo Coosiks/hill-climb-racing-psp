@@ -40,12 +40,13 @@ DriverRig::DriverRig()
       mHipJoint(NULL), mNeckJoint(NULL), mTorsoDistJoint(NULL), mHeadDistJoint(NULL),
       mShoulderJoint(NULL), mElbowJoint(NULL), mHandBarJoint(NULL),
       mHipThighJoint(NULL), mKneeJoint(NULL), mAnkleJoint(NULL), mFootPegJoint(NULL),
+      mOneWheelerSupportJoint(NULL), mOneWheelerRopeJoint(NULL),
       mPrevChassisVel(0.0f, 0.0f), mPrevChassisAngVel(0.0f), mTorsoLen(0.35f),
       mBikeLegPart1YOff(-7.0f),
       mLimpArmAngle(-1.2f), mLimpArmVel(0.0f), mLimpLegAngle(-1.5f), mLimpLegVel(0.0f),
-      mHippieTorso(NULL), mHippieArm(NULL), mHippieHand(NULL), mHippieLeg(NULL), mHippieHair(NULL),
+      mHippieTorso(NULL), mHippieArm(NULL), mHippieHand(NULL), mHippieLeg(NULL),
       mHippieTorsoJoint(NULL), mHippieTorsoDistJoint(NULL),
-      mHippieArmJoint(NULL), mHippieHandJoint(NULL), mHippieLegJoint(NULL), mHippieHairJoint(NULL),
+      mHippieArmJoint(NULL), mHippieHandJoint(NULL), mHippieLegJoint(NULL),
       mPassengerCount(0) {
     for (int i = 0; i < MAX_PASSENGERS; ++i) {
         mPassengers[i].active = false;
@@ -79,7 +80,6 @@ DriverRig::~DriverRig() {
 
 void DriverRig::Destroy() {
     if (mWorld) {
-        if (mHippieHairJoint)      { mWorld->DestroyJoint(mHippieHairJoint);      mHippieHairJoint = NULL; }
         if (mHippieLegJoint)       { mWorld->DestroyJoint(mHippieLegJoint);       mHippieLegJoint = NULL; }
         if (mHippieHandJoint)      { mWorld->DestroyJoint(mHippieHandJoint);      mHippieHandJoint = NULL; }
         if (mHippieArmJoint)       { mWorld->DestroyJoint(mHippieArmJoint);       mHippieArmJoint = NULL; }
@@ -111,11 +111,12 @@ void DriverRig::Destroy() {
                 mPassengers[i].headBody = NULL;
             }
         }
-        if (mHippieHair)           { mWorld->DestroyBody(mHippieHair);            mHippieHair = NULL; }
         if (mHippieLeg)            { mWorld->DestroyBody(mHippieLeg);             mHippieLeg = NULL; }
         if (mHippieHand)           { mWorld->DestroyBody(mHippieHand);            mHippieHand = NULL; }
         if (mHippieArm)            { mWorld->DestroyBody(mHippieArm);             mHippieArm = NULL; }
         if (mHippieTorso)          { mWorld->DestroyBody(mHippieTorso);           mHippieTorso = NULL; }
+        if (mOneWheelerRopeJoint)    { mWorld->DestroyJoint(mOneWheelerRopeJoint);    mOneWheelerRopeJoint = NULL; }
+        if (mOneWheelerSupportJoint) { mWorld->DestroyJoint(mOneWheelerSupportJoint); mOneWheelerSupportJoint = NULL; }
         if (mFootPegJoint)   { mWorld->DestroyJoint(mFootPegJoint);   mFootPegJoint = NULL; }
         if (mAnkleJoint)     { mWorld->DestroyJoint(mAnkleJoint);     mAnkleJoint = NULL; }
         if (mKneeJoint)      { mWorld->DestroyJoint(mKneeJoint);      mKneeJoint = NULL; }
@@ -227,7 +228,7 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
                     tfd.density = 1.0f;
                     tfd.friction = 0.0f;
                     tfd.restitution = 0.33f;
-                    tfd.filter.categoryBits = CAT_DEBRIS;
+                    tfd.filter.categoryBits = CAT_TORSO;
                     tfd.filter.maskBits = CAT_OBSTACLE;
                     ps.torsoBody->CreateFixture(&tfd);
 
@@ -269,7 +270,7 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
                     pfd.density = 1.0f;
                     pfd.friction = 0.0f;
                     pfd.restitution = 0.33f;
-                    pfd.filter.categoryBits = CAT_DEBRIS;
+                    pfd.filter.categoryBits = CAT_TORSO;
                     pfd.filter.maskBits = CAT_TERRAIN | CAT_OBSTACLE;
                     ps.headBody->CreateFixture(&pfd);
 
@@ -341,7 +342,6 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
         if (!ps0.texTorso.LoadPNG("assets/passenger-hippie-body.png")) {
             ps0.texTorso.LoadPNG("assets/passenger2-torso.png");
         }
-        mTexHippieHair.LoadPNG("assets/passenger-hippie-hair.png");
         mTexHippieLeg.LoadPNG("assets/passenger-hippie-leg.png");
         mTexHippieArm.LoadPNG("assets/passenger-hippie-arm.png");
         mTexHippieHand.LoadPNG("assets/passenger-hippie-hand.png");
@@ -504,21 +504,6 @@ void DriverRig::InitPassengers(const b2Vec2& startPos) {
                 jd.upperAngle = 1.22173f;
                 jd.enableMotor = false;
                 mHippieLegJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
-            }
-
-            // 5. Hippie Hair (0x0eb880..0x0ebacb: SetAsBox(0.015, 0.075), angle = PI, limits [-2.5, 0.5])
-            b2Vec2 hPos0 = ps0.headBody->GetPosition();
-            mHippieHair = makeHippieBox(hPos0 + b2Vec2(-0.15f, -0.025f), kPi, 0.015f, 0.075f, 0.5f);
-            {
-                b2RevoluteJointDef jd;
-                jd.Initialize(ps0.headBody, mHippieHair, hPos0 + b2Vec2(-0.15f, -0.10f));
-                jd.referenceAngle = 0.0f;
-                jd.collideConnected = false;
-                jd.enableLimit = true;
-                jd.lowerAngle = -2.5f;
-                jd.upperAngle =  0.5f;
-                jd.enableMotor = false;
-                mHippieHairJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
             }
         }
 
@@ -693,16 +678,17 @@ void DriverRig::Init(b2World* world, b2Body* chassis, const VehicleConfig* confi
 
     const bool isPoliceCar = (strcmp(cid, "policecar") == 0);
     const bool isDieselTruck = (strcmp(cid, "dieseltruck") == 0);
+    const bool isRallyCar = (strcmp(cid, "rallycar") == 0);
     mIsAmbulance = (strcmp(cid, "ambulance") == 0);
     mIsElectric = (strcmp(cid, "electric") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric || isDieselTruck) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || isPoliceCar || mIsAmbulance || mIsElectric || isDieselTruck || isRallyCar) {
         const float kPi = 3.14159265f;
         const bool isSmallDriver = (mIsHippie || mIsAmbulance || isPoliceCar);
         const float r = isSmallDriver ? 0.285f : 0.30f;
         b2Vec2 chassisPos = mChassis ? mChassis->GetPosition() : startPos;
         b2Vec2 driverOrigin = mIsHippie
             ? (startPos + b2Vec2(1.52f, 0.31f))
-            : (isDieselTruck ? (chassisPos + b2Vec2(-0.20f, 0.20f)) : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.00f)) : (mIsTractor ? (startPos + b2Vec2(-0.99578f, 0.983f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f))))))))));
+            : (isRallyCar ? (chassisPos + b2Vec2(-0.25f, -0.10f)) : (isDieselTruck ? (chassisPos + b2Vec2(0.10f, 0.25f)) : (mIsElectric ? (chassisPos + b2Vec2(-0.38f, -0.52f)) : (mIsAmbulance ? (chassisPos + b2Vec2(1.40f, -0.35f)) : (isPoliceCar ? (chassisPos + b2Vec2(0.35f, 0.10f)) : (mIsTractor ? (startPos + b2Vec2(-1.175775f, 1.013f)) : (mIsRaceCar ? (startPos + b2Vec2(0.15f, -0.35f)) : (mIsScrewFinger ? (chassisPos + b2Vec2(0.50f, -0.22f)) : ((mIsJeep || mIsMonsterTruck) ? (startPos + b2Vec2(-0.10f, -0.20f)) : (startPos + b2Vec2(2.55f, 1.55f)))))))))));
         mTorsoLen = 2.0f * r;
 
         b2BodyDef tbd;
@@ -1091,7 +1077,7 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
     if (!mWorld || !mChassis) return;
     const float kPi = 3.14159265f;
     // Standing OneWheeler rider origin: aligns hand-bar grip to (+0.61, +0.91) and footpeg to (-0.06, -0.60)
-    b2Vec2 driverOrigin = startPos + b2Vec2(-0.05f, 0.70f);
+    b2Vec2 driverOrigin = startPos + b2Vec2(-0.20f, 0.85f);
 
     auto makeBoxBody = [&](const b2Vec2& pos, float angle, float hx, float hy) -> b2Body* {
         b2BodyDef bd;
@@ -1133,35 +1119,40 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         mHead->CreateFixture(&hfd);
     }
 
-    // Joint 1: Hip Revolute (chassis <-> torso)
-    {
-        b2RevoluteJointDef jd;
-        jd.bodyA = mChassis;
-        jd.bodyB = mTorso;
-        jd.localAnchorA = mChassis->GetLocalPoint(driverOrigin);
-        jd.localAnchorB.Set(0.0f, 0.30f);
-        jd.referenceAngle = kPi;
-        jd.enableLimit = true;
-        jd.lowerAngle = -0.4f;
-        jd.upperAngle = 0.4f;
-        jd.enableMotor = false;
-        jd.collideConnected = false;
-        mHipJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
-    }
-    // Joint 2: Torso-Chassis Distance (freq=2.0, damp=1.0)
+    // Joint 1: Chassis-Torso rigid-length Distance (len=hypot(-0.20, 1.15)=1.167262, freq=0, damp=0)
     {
         b2DistanceJointDef djd;
         djd.bodyA = mChassis;
         djd.bodyB = mTorso;
-        b2Vec2 wAnchor = mTorso->GetWorldPoint(b2Vec2(0.0f, 0.30f));
-        djd.localAnchorA = mChassis->GetLocalPoint(wAnchor);
-        djd.localAnchorB.Set(0.0f, 0.30f);
-        djd.length = 0.0f;
-        djd.frequencyHz = 2.0f;
+        djd.localAnchorA.Set(0.0f, 0.0f);
+        djd.localAnchorB.Set(0.0f, 0.0f);
+        djd.length = (mTorso->GetPosition() - mChassis->GetPosition()).Length();
+        djd.frequencyHz = 0.0f;
+        djd.dampingRatio = 0.0f;
+        djd.collideConnected = false;
+        mOneWheelerSupportJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
+    }
+    // Joint 2: Chassis-Torso Rope Joint (maxLength=2.0f)
+    {
+        b2RopeJointDef rjd;
+        rjd.bodyA = mChassis;
+        rjd.bodyB = mTorso;
+        rjd.localAnchorA.Set(-2.0f, 2.0f);
+        rjd.localAnchorB = mChassis->GetLocalPoint(mTorso->GetPosition());
+        rjd.maxLength = 2.0f;
+        rjd.collideConnected = false;
+        mOneWheelerRopeJoint = mWorld->CreateJoint(&rjd);
+    }
+    // Joint 3: Torso-Chassis Spring Distance (anchorA=(0.5, 0.7), anchorB=(0,0), freq=5.1, damp=1.0)
+    {
+        b2DistanceJointDef djd;
+        djd.Initialize(mChassis, mTorso, mChassis->GetWorldPoint(b2Vec2(0.5f, 0.7f)), mTorso->GetPosition());
+        djd.frequencyHz = 5.1f;
         djd.dampingRatio = 1.0f;
         djd.collideConnected = false;
         mTorsoDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
     }
+    mHipJoint = NULL;
     // Joint 3: Neck Revolute (torso <-> head)
     {
         b2RevoluteJointDef jd;
@@ -1171,8 +1162,8 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.localAnchorB.Set(0.0f, 0.30f);
         jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.3f;
-        jd.upperAngle = 0.3f;
+        jd.lowerAngle = -0.4f;
+        jd.upperAngle = 0.0f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mNeckJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1343,7 +1334,6 @@ void DriverRig::CapturePreviousTransforms() {
     if (mHippieArm)   { mPrevHippieArm.position   = mHippieArm->GetPosition();   mPrevHippieArm.angle   = mHippieArm->GetAngle(); }
     if (mHippieHand)  { mPrevHippieHand.position  = mHippieHand->GetPosition();  mPrevHippieHand.angle  = mHippieHand->GetAngle(); }
     if (mHippieLeg)   { mPrevHippieLeg.position   = mHippieLeg->GetPosition();   mPrevHippieLeg.angle   = mHippieLeg->GetAngle(); }
-    if (mHippieHair)  { mPrevHippieHair.position  = mHippieHair->GetPosition();  mPrevHippieHair.angle  = mHippieHair->GetAngle(); }
 }
 
 void DriverRig::UpdatePassengers(float dt, const b2Vec2& chassisAccel, const Terrain* terrain) {
@@ -1434,7 +1424,7 @@ void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Te
 
     UpdatePassengers(dt, chassisAccel, terrain);
 
-    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
+    if (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0))) {
         return;
     }
 
@@ -1542,7 +1532,7 @@ void DriverRig::Kill(const b2Vec2& chassisVel) {
     if (mIsDead) return;
     mIsDead = true;
 
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0))) {
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "ambulance") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 || strcmp(mConfig->id, "rallycar") == 0))) {
         if (mWorld) {
             if (mHeadDistJoint)         { mWorld->DestroyJoint(mHeadDistJoint);         mHeadDistJoint = NULL; }
             if (mTorsoDistJoint)        { mWorld->DestroyJoint(mTorsoDistJoint);        mTorsoDistJoint = NULL; }
@@ -1578,10 +1568,12 @@ void DriverRig::Kill(const b2Vec2& chassisVel) {
 
     if (mIsOneWheeler) {
         if (mWorld) {
-            if (mHeadDistJoint)  { mWorld->DestroyJoint(mHeadDistJoint);  mHeadDistJoint = NULL; }
-            if (mTorsoDistJoint) { mWorld->DestroyJoint(mTorsoDistJoint); mTorsoDistJoint = NULL; }
-            if (mHandBarJoint)   { mWorld->DestroyJoint(mHandBarJoint);   mHandBarJoint = NULL; }
-            if (mFootPegJoint)   { mWorld->DestroyJoint(mFootPegJoint);   mFootPegJoint = NULL; }
+            if (mHeadDistJoint)          { mWorld->DestroyJoint(mHeadDistJoint);          mHeadDistJoint = NULL; }
+            if (mTorsoDistJoint)         { mWorld->DestroyJoint(mTorsoDistJoint);         mTorsoDistJoint = NULL; }
+            if (mOneWheelerSupportJoint) { mWorld->DestroyJoint(mOneWheelerSupportJoint); mOneWheelerSupportJoint = NULL; }
+            if (mOneWheelerRopeJoint)    { mWorld->DestroyJoint(mOneWheelerRopeJoint);    mOneWheelerRopeJoint = NULL; }
+            if (mHandBarJoint)           { mWorld->DestroyJoint(mHandBarJoint);           mHandBarJoint = NULL; }
+            if (mFootPegJoint)           { mWorld->DestroyJoint(mFootPegJoint);           mFootPegJoint = NULL; }
         }
         if (mHipJoint) {
             mHipJoint->EnableMotor(false);
@@ -1853,11 +1845,6 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
                     b2Vec2 drawLegPos = lPos + b2Mul(b2Rot(lDrawAng), lOff);
                     Renderer2D::DrawSprite(&mTexHippieLeg, drawLegPos.x, drawLegPos.y, lw, lh, lDrawAng);
                 }
-                if (mHippieHair && mTexHippieHair.GetWidth() > 0) {
-                    b2Vec2 hrPos = (1.0f - alpha) * mPrevHippieHair.position + alpha * mHippieHair->GetPosition();
-                    float hrAng = LerpAngleRig(mPrevHippieHair.angle, mHippieHair->GetAngle(), alpha);
-                    Renderer2D::DrawSprite(&mTexHippieHair, hrPos.x, hrPos.y, 30.0f / kBaseScale, 27.0f / kBaseScale, hrAng + kPi);
-                }
                 if (ps.texHead.GetWidth() > 0) {
                     b2Vec2 hPos = (1.0f - alpha) * ps.prevPos + alpha * ps.headBody->GetPosition();
                     float hAng = LerpAngleRig(ps.prevHeadAngle, ps.headBody->GetAngle(), alpha);
@@ -1971,7 +1958,8 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
 
     const bool isPoliceCar = (mConfig && strcmp(mConfig->id, "policecar") == 0);
     const bool isDieselTruck = (mConfig && strcmp(mConfig->id, "dieseltruck") == 0);
-    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck) {
+    const bool isRallyCar = (mConfig && strcmp(mConfig->id, "rallycar") == 0);
+    if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck || isRallyCar) {
         const float kPi = 3.14159265f;
         if (mHead && mTexHead.GetWidth() > 0) {
             b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();

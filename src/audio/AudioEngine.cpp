@@ -762,7 +762,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         { "policecar",     "assets/audio/engine-police" },
         { "ambulance",     "assets/audio/engine-ambulance5" },
         { "electric",      "assets/audio/engine-electric" },
-        { "dieseltruck",   "assets/audio/engine-diesel" }
+        { "dieseltruck",   "assets/audio/engine-diesel" },
+        { "rallycar",      "assets/audio/engine-rallycar" }
     };
 
     const char* targetBase = "assets/audio/engine";
@@ -779,6 +780,7 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     bool isPolice = (vehicleId && strcmp(vehicleId, "policecar") == 0);
     bool isAmbulance = (vehicleId && strcmp(vehicleId, "ambulance") == 0);
     bool isDieselTruck = (vehicleId && strcmp(vehicleId, "dieseltruck") == 0);
+    bool isRallyCar = (vehicleId && strcmp(vehicleId, "rallycar") == 0);
     int nextMode = isElectric ? 1 : (isPolice ? 2 : (isAmbulance ? 3 : 0));
     if (isElectric) {
         sEnginePitchMin = 0.50f;
@@ -811,6 +813,8 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         LoadAudioFile("assets/audio/turbo-electric3", &nextTurboBuf);
     } else if (isDieselTruck) {
         LoadAudioFile("assets/audio/engine-diesel-turbo", &nextTurboBuf);
+    } else if (isRallyCar) {
+        LoadAudioFile("assets/audio/turbo", &nextTurboBuf);
     }
     SoundBuffer nextSquealBuf = { 0 };
     if (isPolice || isAmbulance) {
@@ -984,6 +988,29 @@ void AudioEngine::UpdateDieselTruckSound(float revMinusBase, float throttleSmoot
         if (tc > 1.0f) tc = 1.0f;
         mTurboPitch = 1.0f + turbo / 6.0f;
         mTurboGain = tc * 0.95f * 0.40f * (0.7f + 0.5f * (1.0f - t));
+        mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
+    }
+}
+
+void AudioEngine::UpdateRallyCarSound(float revMinusBase, float boost, bool engineOn) {
+    mEngineActive = engineOn;
+    float p = 0.5f + revMinusBase * 0.115f;
+    if (p < 0.5f) p = 0.5f;
+    if (p > 2.0f) p = 2.0f;
+    mTargetPitch = p;
+    mEnginePitch = p;
+    mEngineGain = ((0.7f - (p - 0.5f) / 9.5f) * 0.65f) * (256.0f / 180.0f);
+
+    if (!engineOn) {
+        mTurboActive = false;
+        mTurboGain = 0.0f;
+        mTurboPitch = 1.0f;
+    } else {
+        float tc = 0.05f + 0.5f * boost;
+        if (tc < 0.0f) tc = 0.0f;
+        if (tc > 1.0f) tc = 1.0f;
+        mTurboPitch = 0.75f + 0.5f * boost;
+        mTurboGain = tc * 0.35f * 0.40f;
         mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
     }
 }

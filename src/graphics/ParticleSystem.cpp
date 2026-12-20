@@ -140,20 +140,16 @@ void ParticleSystem::Render() {
 
             uint32_t color;
             if (p.isDiesel) {
-                // Start: RGBA(220,220,220,210) -> Mid(t=0.55): RGBA(30,30,30,120) -> End(t=1.0): RGBA(0,0,0,0)
-                float rgbF, aF;
-                if (t < 0.55f) {
-                    float u = t / 0.55f;
-                    rgbF = 220.0f + u * (30.0f - 220.0f);
-                    aF   = 210.0f + u * (120.0f - 210.0f);
-                } else {
-                    float u = (t - 0.55f) / 0.45f;
-                    rgbF = 30.0f * (1.0f - u);
-                    aF   = 120.0f * (1.0f - u);
-                }
-                uint8_t c = (uint8_t)rgbF;
-                uint8_t a = (uint8_t)aF;
-                color = ((uint32_t)a << 24) | ((uint32_t)c << 16) | ((uint32_t)c << 8) | (uint32_t)c;
+                uint8_t r0 = (uint8_t)(p.color & 0xFF);
+                uint8_t g0 = (uint8_t)((p.color >> 8) & 0xFF);
+                uint8_t b0 = (uint8_t)((p.color >> 16) & 0xFF);
+                uint8_t a0 = (uint8_t)((p.color >> 24) & 0xFF);
+                float invT = 1.0f - t;
+                uint8_t r = (uint8_t)((float)r0 * invT);
+                uint8_t g = (uint8_t)((float)g0 * invT);
+                uint8_t b = (uint8_t)((float)b0 * invT);
+                uint8_t a = (uint8_t)((float)a0 * invT);
+                color = ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
             } else {
                 uint8_t origA = (uint8_t)((p.color >> 24) & 0xFF);
                 uint8_t a = (uint8_t)((float)origA * (1.0f - t));
@@ -246,6 +242,10 @@ void ParticleSystem::EmitDieselExhaust(float x, float y, float chassisVx, float 
     float u = s * 0.25f;
     if (u < 0.0f) u = 0.0f;
     if (u > 1.0f) u = 1.0f;
+    if (u <= 0.005f) {
+        sDieselSmokeAccum = 0.0f;
+        return;
+    }
 
     float rate = 30.0f + 20.0f * u;
     sDieselSmokeAccum += rate * dt;
@@ -264,6 +264,62 @@ void ParticleSystem::EmitDieselExhaust(float x, float y, float chassisVx, float 
         float vx = 0.35f * chassisVx - 0.75f * s + RandFloat(-1.0f, 1.0f);
         float vy = 0.35f * chassisVy + 0.85f * s + RandFloat(-1.0f, 1.0f);
         SpawnParticle(x, y, vx, vy, 0.75f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+        sParticles[lastIdx].isDiesel = true;
+    }
+}
+
+void ParticleSystem::EmitContinuousDieselSmoke(float x, float y, float chassisVx, float chassisVy, bool engineOn, float dt) {
+    static float sContDieselAccum = 0.0f;
+    if (!engineOn || dt <= 0.0f) {
+        sContDieselAccum = 0.0f;
+        return;
+    }
+    sContDieselAccum += 10.0f * dt;
+    if (sContDieselAccum > 4.0f) sContDieselAccum = 4.0f;
+    while (sContDieselAccum >= 1.0f) {
+        sContDieselAccum -= 1.0f;
+        float vx = 0.35f * chassisVx + RandFloat(-0.6f, 0.6f);
+        float vy = 0.35f * chassisVy + RandFloat(0.6f, 1.4f);
+        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, 1.50f, 0xC0DCDCDCu, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+        sParticles[lastIdx].isDiesel = true;
+    }
+}
+
+void ParticleSystem::EmitScrewFingerExhaust(float x, float y, float chassisVx, float chassisVy, float hudBoost, int engineLevel, bool engineOn, float dt) {
+    static float sScrewSmokeAccum = 0.0f;
+    if (!engineOn || dt <= 0.0f) {
+        sScrewSmokeAccum = 0.0f;
+        return;
+    }
+    float rBoost = hudBoost * 0.02f;
+    if (rBoost < 0.0f) rBoost = 0.0f;
+    if (rBoost > 1.25f) rBoost = 1.25f;
+    float rate = 30.0f + (float)engineLevel + 20.0f * rBoost;
+    sScrewSmokeAccum += rate * dt;
+    if (sScrewSmokeAccum > 8.0f) sScrewSmokeAccum = 8.0f;
+
+    float u = (hudBoost + 0.5f) * 0.25f;
+    if (u < 0.0f) u = 0.0f;
+    if (u > 1.0f) u = 1.0f;
+    float c = 1.0f - 0.80f * u;
+    if (c < 0.0f) c = 0.0f;
+    if (c > 1.0f) c = 1.0f;
+    uint8_t rgb = (uint8_t)(c * 255.0f);
+    uint8_t a = (uint8_t)(u * 255.0f);
+    uint32_t col = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
+
+    float u2 = hudBoost * 0.1f;
+    if (u2 < 0.0f) u2 = 0.0f;
+    if (u2 > 1.0f) u2 = 1.0f;
+    float finishSize = 0.85f + (float)engineLevel * 0.02f + 0.85f * u2;
+
+    while (sScrewSmokeAccum >= 1.0f) {
+        sScrewSmokeAccum -= 1.0f;
+        float vx = 0.25f * chassisVx - 1.35f * (0.6f + 0.5f * u) + RandFloat(-0.35f, 0.35f);
+        float vy = 0.25f * chassisVy + 0.55f * (0.6f + 0.5f * u) + RandFloat(-0.25f, 0.35f);
+        SpawnParticle(x, y, vx, vy, 0.55f, 0.36f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
         int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
         sParticles[lastIdx].isDiesel = true;
     }

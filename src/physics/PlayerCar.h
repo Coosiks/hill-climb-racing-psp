@@ -37,27 +37,27 @@ public:
     float GetAngle() const { return mChassis ? mChassis->GetAngle() : 0.0f; }
     float GetInterpolatedAngle(float alpha) const;
     float GetSpeedKmH() const;
-    float GetEngineRev() const { return mIsDieselTruck ? (mDieselEngineRev * 1.6f) : mEngineRev; }
+    float GetHippieBoostMult() const { return mHippieBoostMult; }
+    bool IsHippieBoostActive() const { return mHippieBoostActive; }
+    float GetEngineRev() const { return mIsDieselTruck ? (mDieselEngineRev * 1.6f * (23.0f / 270.0f)) : (mIsRallyCar ? (mRallyRPM * 0.86f * (23.0f / 270.0f)) : mEngineRev); }
+    float GetHUDRPM() const;
     float GetChassisSpeed() const { return mChassis ? mChassis->GetLinearVelocity().Length() : 0.0f; }
     float GetWheelRPM() const {
         float rw = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
         float fw = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
         return (rw > fw) ? rw : fw;
     }
-    float GetBoostGauge() const {
-        if (mIsPoliceCar) return 0.755f * mPoliceTurbo;
-        if (mIsDieselTruck) return 0.755f * mDieselTurbo;
-        if (mIsElectric) {
-            float r = mElectricBoost / 5.0f;
-            return (r < 0.0f) ? 0.0f : ((r > 1.0f) ? 1.0f : r);
-        }
-        return -1.0f;
-    }
+    float GetBoostGauge() const;
+    float GetHudBoost() const { return mHudBoost; }
     bool IsDieselTruck() const { return mIsDieselTruck; }
     float GetDieselTurbo() const { return mIsDieselTruck ? mDieselTurbo : 0.0f; }
     float GetDieselEngineRev() const { return mIsDieselTruck ? mDieselEngineRev : 0.0f; }
     float GetDieselThrottleSmooth() const { return mIsDieselTruck ? mDieselThrottleSmooth : 0.0f; }
     bool IsDieselEngineOn() const { return mIsDieselTruck && !mOutOfFuel && !mIsDead; }
+    bool IsRallyCar() const { return mIsRallyCar; }
+    float GetRallyBoost() const { return mIsRallyCar ? mRallyBoost : 0.0f; }
+    float GetRallyRPM() const { return mIsRallyCar ? mRallyRPM : 0.0f; }
+    bool IsRallyEngineOn() const { return mIsRallyCar && !mOutOfFuel && !mIsDead; }
     float GetElectricChargeRatio() const {
         if (!mIsElectric) return 0.0f;
         float r = mElectricBoost / 5.0f;
@@ -98,6 +98,7 @@ public:
     float GetMaxFuel() const { return mMaxFuel; }
     float GetFuelConsumptionMultiplier() const;
     const VehicleConfig* GetConfig() const { return mConfig; }
+    int GetEngineLevel() const { return mEngineLevel; }
     void AddFuel(float amount);
     bool IsDead() const { return mIsDead; }
     bool IsDriverDead() const { return mIsDead; }
@@ -137,7 +138,7 @@ public:
     b2Body* GetFrontWheelBody() const { return mFrontWheel; }
     int GetExtraWheelCount() const { return mExtraWheelCount; }
     const Texture& GetChassisTexture() const { return mTexChassis; }
-    int GetPartCount() const { return mIsPoliceCar ? 5 : (mIsAmbulance ? 7 : (mIsElectric ? 3 : mPartCount)); }
+    int GetPartCount() const { return mIsPoliceCar ? 5 : (mIsAmbulance ? 7 : (mIsElectric ? 3 : (mIsHippieVan ? 7 : mPartCount))); }
     bool GetPartMetrics(int idx, float* outW, float* outH, int* outTexW, int* outTexH) const {
         if (mIsPoliceCar) {
             if (idx < 0 || idx >= 5) return false;
@@ -161,6 +162,14 @@ public:
             if (outH) *outH = mElectricParts[idx].height;
             if (outTexW) *outTexW = mElectricParts[idx].tex.GetWidth();
             if (outTexH) *outTexH = mElectricParts[idx].tex.GetHeight();
+            return true;
+        }
+        if (mIsHippieVan) {
+            if (idx < 0 || idx >= 7) return false;
+            if (outW) *outW = mHippieParts[idx].width;
+            if (outH) *outH = mHippieParts[idx].height;
+            if (outTexW) *outTexW = mHippieParts[idx].tex.GetWidth();
+            if (outTexH) *outTexH = mHippieParts[idx].tex.GetHeight();
             return true;
         }
         if (idx < 0 || idx >= mPartCount) return false;
@@ -215,6 +224,8 @@ private:
     float mFuel;
     float mMaxFuel;
     float mEngineRev;
+    float mHudRPM;
+    float mHudBoost;
     bool mIsDead;
     bool mOutOfFuel;
     bool mThrottleActive;
@@ -309,6 +320,53 @@ private:
     float mAntennaSegVel[4];
     b2Vec2 mPrevAntennaVel;
     float mAntennaAccSmooth;
+    bool mHasBox2DAntenna;
+    b2Body* mAntennaBodies[4];
+    b2Joint* mAntennaJoints[8];
+    BodyTransform mPrevAntenna[4];
+    void InitBox2DAntenna(const b2Vec2& startPos, float anchorX, float baseY);
+
+    b2Body* mScrewSubHull;
+    BodyTransform mPrevScrewSubHull;
+    b2Body* mScrewIdlers[2];
+    b2Joint* mScrewIdlerJoints[2];
+    b2Joint* mScrewIdlerDistJoints[4];
+    b2Body* mScrewExhaust;
+    b2Joint* mScrewExhaustJoints[2];
+    BodyTransform mPrevScrewExhaust;
+    Texture mTexScrewExhaust;
+    Texture mTexScrewBg;
+    Texture mTexScrewCover;
+
+    struct HippiePart {
+        b2Body* body;
+        b2Joint* joint;
+        Texture tex;
+        float width;
+        float height;
+        bool isRoof;
+        bool isCockpit;
+        bool isLamp;
+        bool pendingDetach;
+        bool detached;
+        float fadeTimer;
+        b2Vec2 prevPos;
+        float prevAngle;
+        int crashSfx;
+    };
+    bool mIsHippieVan;
+    float mHippieCrashTimer;
+    bool mHippieBoostActive;
+    float mHippieBoostTimer;
+    float mHippieBoostCooldown;
+    float mHippieBoostDuration;
+    float mHippieBoostMult;
+    HippiePart mHippieParts[7];
+
+    void InitHippieParts(const b2Vec2& startPos);
+    void UpdateHippieParts(float dt);
+    void DetachHippiePart(int idx);
+
     b2Body* mTractorExhaustBody;
     b2RevoluteJoint* mTractorExhaustJoint;
     Texture mTexTractorExhaust;
@@ -429,6 +487,10 @@ private:
     float mDieselEngineRev;
     float mDieselThrottleSmooth;
     bool mDieselEngineActive;
+    bool mIsRallyCar;
+    float mRallyBoost;
+    float mRallyRPM;
+    bool mRallyEngineActive;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;

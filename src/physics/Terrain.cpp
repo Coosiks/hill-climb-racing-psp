@@ -1328,7 +1328,7 @@ float Terrain::GetRawHeightAtX(float x) const {
             double v19 = sin(tm / 30.0 + cos(tm / 32.14));
             double v21 = v19 * 4.0 * clampd(tm * 0.0007, 0.0, 1.0);
             double h = (clampd(tm / 2000.0, 0.0, 1.5) + 0.5) * (v2 + v6 + v10 + v15 + v21 - 1.0);
-            return (float)ApplyMudBasinDip(x, h, 18.0f, 32.0f, 1.8);
+            return (float)h;
         }
 
         case STAGE_COUNTRYSIDE:
@@ -1357,6 +1357,9 @@ float Terrain::GetRawHeightAtX(float x) const {
 
 float Terrain::GetHeightAtX(float x) const {
     double h = (double)GetRawHeightAtX(x);
+    if (mStageType == STAGE_MUDPOOL) {
+        h = ApplyMudBasinDip(x, h, 18.0f, 32.0f, 1.8);
+    }
     if (mStageConfig && mStageConfig->has_bridges == 1 && x >= 30.0f) {
         float modX = fmodf(x, 120.0f);
         if (modX < 0.0f) modX += 120.0f;
@@ -1373,32 +1376,21 @@ float Terrain::GetHeightAtX(float x) const {
 
 float Terrain::GetCeilingHeightAtX(float x) const {
     float floorY = GetRawHeightAtX(x);
-    if (mStageType == STAGE_MARS) {
-        // Mars alternating open-sky & cave roof (StageMars::slot[68] @ 0x147292..0x147624)
+    if (mStageType == STAGE_CAVE || mStageType == STAGE_MARS) {
+        // 1:1 StageCave (0x14843c) & StageMars (0x147292) ceiling clearance formula
         float distFactor = powf(clampf(fabsf(x) / 50.0f, 0.0f, 1.0f), 0.15f);
         float caveWave = (cosf(x / 12.21f) + 1.0f) * 0.175f
                        + (cosf(sinf(x * 0.421f) + x * 0.0952f) + 1.0f) * 0.25f
-                       + (cosf(sinf(x * 0.751f) + x * 0.127f) + 1.0f) * 0.75f * (1.0f - clampf(x / 1700.0f, 0.0f, 1.0f))
-                       + (cosf(sinf(x * 0.21f) + x * 0.1952f) + 1.0f) * (1.0f - clampf(x / 1900.0f, 0.0f, 1.0f))
+                       + (cosf(sinf(x * 0.751f) + x * 0.127f) + 1.0f) * (1.0f - clampf(x / 1700.0f, 0.0f, 0.75f))
+                       + (cosf(sinf(x * 0.21f) + x * 0.1952f) + 1.0f) * (1.0f - clampf(x / 1900.0f, 0.0f, 0.85f))
                        + (sinf(x / 25.0f + cosf(x / 19.14f)) + 1.0f) * 0.75f * (1.0f - clampf(x / 1000.0f, 0.0f, 1.0f));
-        float openSkyLift = clampf(sinf(x / 100.0f) * 50.0f, 0.0f, 50.0f);
+        float openSkyLift = (mStageType == STAGE_MARS) ? clampf(sinf(x / 100.0f) * 50.0f, 0.0f, 50.0f) : 0.0f;
         float rawClearance = 3.0f + caveWave + openSkyLift;
         float clearance = (rawClearance - 50.0f) * distFactor + 50.0f;
-        float minClear = (fabsf(x) < 30.0f) ? 5.0f : 4.5f;
-        if (clearance < minClear) {
-            clearance = minClear;
-        }
         return floorY + clearance;
     }
     float offset = (mStageConfig && mStageConfig->ceiling_offset > 0.0f) ? mStageConfig->ceiling_offset : 6.5f;
-    // Cave ceiling undulations (extracted from libgame.so @ 0x14269e)
-    float undulation = cosf(x / 12.76214f) * 0.75f + sinf(x * 0.05f) * 0.35f;
-    float ceilY = floorY + offset + undulation;
-    // Guaranteed minimum clearance >= 4.5m
-    if (ceilY < floorY + 4.5f) {
-        ceilY = floorY + 4.5f;
-    }
-    return ceilY;
+    return floorY + offset;
 }
 
 void Terrain::InitBridgePool() {

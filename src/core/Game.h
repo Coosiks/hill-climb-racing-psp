@@ -325,6 +325,8 @@ private:
     Texture mTexUpgThruster;
     Texture mTexUpgBatteryCar;
     Texture mTexUpgTiresSize;
+    Texture mTexUpgBattery;
+    Texture mTexUpgScrew;
     Texture mTexStageCarousel[3];
     Texture mTexVehicleCarousel[3];
     Texture mTexMenuTitlebar;
