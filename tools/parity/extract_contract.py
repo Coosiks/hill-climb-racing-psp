@@ -65,8 +65,18 @@ PORTED_STAGES = [
     ('moon',        6,  0x404940),
     ('mars',        8,  0x404dc0),
     ('forest',      12, 0x4056c0),
-    ('mountain',    13, 0x405900),
-    ('mudpool',     15, 0x405d80),
+    ('mountain',      13, 0x405900),
+    ('mudpool',       15, 0x405d80),
+    ('xmas',          9,  0x405000),
+    ('alienplanet',   10, 0x405240),
+    ('arcticcave',    11, 0x405480),
+    ('volcano',       16, 0x405fc0),
+    ('beach',         17, 0x406200),
+    ('rollercoaster', 19, 0x406680),
+    ('night',         20, 0x4068c0),
+    ('rooftops',      21, 0x4072e0),
+    ('haunted',       25, 0x4079c0),
+    ('northpole',     26, 0x406d40),
 ]
 
 

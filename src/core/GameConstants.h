@@ -37,7 +37,17 @@ enum StageType {
     STAGE_FOREST        = 7,
     STAGE_MOUNTAIN      = 8,
     STAGE_MUDPOOL       = 9,
-    STAGE_COUNT         = 10
+    STAGE_XMAS          = 10,
+    STAGE_ALIENPLANET   = 11,
+    STAGE_ARCTICCAVE    = 12,
+    STAGE_VOLCANO       = 13,
+    STAGE_BEACH         = 14,
+    STAGE_ROLLERCOASTER = 15,
+    STAGE_NIGHT         = 16,
+    STAGE_ROOFTOPS      = 17,
+    STAGE_HAUNTED       = 18,
+    STAGE_NORTHPOLE     = 19,
+    STAGE_COUNT         = 20
 };
 
 // Upgrade pricing: Cost = baseCost * (level + 1)^2 (default 1000)

@@ -53,7 +53,10 @@ static void RunHeightfieldHashBenchmark() {
     const char* stageNames[STAGE_COUNT] = {
         "Countryside", "Desert", "Arctic", "Moon",
         "Highway", "Cave", "Mars", "Forest",
-        "Mountain", "Mudpool"
+        "Mountain", "Mudpool",
+        "Xmas", "AlienPlanet", "ArcticCave", "Volcano",
+        "Beach", "Rollercoaster", "Night", "Rooftops",
+        "Haunted", "Northpole"
     };
 
     const uint64_t EXPECTED_STAGE_HASHES[STAGE_COUNT] = {
@@ -66,7 +69,17 @@ static void RunHeightfieldHashBenchmark() {
         0xbaf64507ac4ff128ULL, // 6: Mars
         0x27500954c10c8438ULL, // 7: Forest
         0xe1bc138992363747ULL, // 8: Mountain
-        0xc94ce23642f1f046ULL  // 9: Mudpool
+        0xc94ce23642f1f046ULL, // 9: Mudpool
+        0x5440b87b17c5cbc0ULL, // 10: Xmas
+        0x9d1725c2bfae7a97ULL, // 11: AlienPlanet
+        0x6651fd9bcc9fad4aULL, // 12: ArcticCave
+        0x200faae64dbf530eULL, // 13: Volcano
+        0x0e05daaea92a48d1ULL, // 14: Beach
+        0xb7fd75ffed5aa25dULL, // 15: Rollercoaster
+        0x3a64fecfe2343314ULL, // 16: Night
+        0x332e7c57faadd5f5ULL, // 17: Rooftops
+        0xd691c668a03a8651ULL, // 18: Haunted
+        0x482ff127244d11eeULL  // 19: Northpole
     };
 
     FILE* hf = fopen("heightfield_hashes_psp.txt", "w");

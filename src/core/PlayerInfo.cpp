@@ -19,7 +19,10 @@ int PlayerInfo::HighScores[STAGE_COUNT] = { 0 };
 static const char* const kStageTags[] = {
     "countryside", "desert", "arctic", "moon",
     "highway", "cave", "mars", "forest",
-    "mountain", "mudpool"
+    "mountain", "mudpool",
+    "xmas", "alienplanet", "arcticcave", "volcano",
+    "beach", "rollercoaster", "night", "rooftops",
+    "haunted", "northpole"
 };
 static_assert(sizeof(kStageTags)/sizeof(kStageTags[0]) == STAGE_COUNT, "kStageTags count must match STAGE_COUNT");
 

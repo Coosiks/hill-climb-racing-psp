@@ -35,8 +35,18 @@ inline StageType StageIdToType(const char* id) {
     if (strcmp(id, "cave") == 0)        return STAGE_CAVE;
     if (strcmp(id, "mars") == 0)        return STAGE_MARS;
     if (strcmp(id, "forest") == 0)      return STAGE_FOREST;
-    if (strcmp(id, "mountain") == 0)    return STAGE_MOUNTAIN;
-    if (strcmp(id, "mudpool") == 0)     return STAGE_MUDPOOL;
+    if (strcmp(id, "mountain") == 0)      return STAGE_MOUNTAIN;
+    if (strcmp(id, "mudpool") == 0)       return STAGE_MUDPOOL;
+    if (strcmp(id, "xmas") == 0)          return STAGE_XMAS;
+    if (strcmp(id, "alienplanet") == 0)   return STAGE_ALIENPLANET;
+    if (strcmp(id, "arcticcave") == 0)    return STAGE_ARCTICCAVE;
+    if (strcmp(id, "volcano") == 0)       return STAGE_VOLCANO;
+    if (strcmp(id, "beach") == 0)         return STAGE_BEACH;
+    if (strcmp(id, "rollercoaster") == 0) return STAGE_ROLLERCOASTER;
+    if (strcmp(id, "night") == 0)         return STAGE_NIGHT;
+    if (strcmp(id, "rooftops") == 0)      return STAGE_ROOFTOPS;
+    if (strcmp(id, "haunted") == 0)       return STAGE_HAUNTED;
+    if (strcmp(id, "northpole") == 0)     return STAGE_NORTHPOLE;
     return STAGE_COUNTRYSIDE;
 }
 

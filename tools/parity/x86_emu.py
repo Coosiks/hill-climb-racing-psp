@@ -631,6 +631,9 @@ class X86Emulator:
             if not self.fpu:
                 raise RuntimeError(f'Empty FPU stack at 0x{ins.address:06x}')
             self.fpu[-1] = -self.fpu[-1]
+        elif m == 'leave':
+            self.regs['esp'] = self.regs['ebp']
+            self.regs['ebp'] = self.pop32()
         else:
             raise RuntimeError(f'Unhandled instruction at 0x{ins.address:06x}: {ins.mnemonic} {ins.op_str}')
 

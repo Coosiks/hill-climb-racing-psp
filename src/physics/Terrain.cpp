@@ -1331,6 +1331,150 @@ float Terrain::GetRawHeightAtX(float x) const {
             return (float)h;
         }
 
+        case STAGE_XMAS: {
+            float s = cosf(x / 37.0f + 1.13f) * clampf((x - 1000.0f) * 0.0073f, 0.0f, 5.0f);
+            s += cosf(x / 43.0f + sinf(x * 0.023f)) * clampf((x - 1500.0f) * 0.0081f, 0.0f, 5.5f);
+            s += (float)cos((double)(x / 29.0f + 0.53f) + sin((double)x * 0.21)) * clampf(x * 0.0051f, 0.0f, 3.0f);
+            s += cosf(x / 31.0f + 0.91f) * clampf(x * 0.0063f, 0.0f, 3.5f);
+            s *= clampf((x - 1000.0f) / 1000.0f, 1.0f, 2.0f);
+            s += cosf(x / 11.0f) * 1.2f;
+            s += cosf(x / 13.0f + sinf(x / 5.0f)) * 1.5f;
+            s += cosf(x / 17.0f + sinf(x / 3.0f)) * clampf(x * 0.01f, 0.0f, 2.0f);
+            s += cosf(x / 23.0f) * clampf(x * 0.005f, 0.0f, 2.5f);
+            s *= (clampf(x / 2000.0f, 0.0f, 0.6f) + 0.4f);
+            s += cosf(x + sinf(x * 0.25f)) * 0.2f;
+            return s;
+        }
+
+        case STAGE_ALIENPLANET: {
+            float tx = x + 3.0f;
+            float u = tx * 22.7f;
+            float v = tx * 2.5f;
+            const float pi = 3.1415901f;
+            float base = 0.5f * cosf((u / 80.0f + pi) * 0.45f);
+            base += 1.6f * cosf((u / 73.0f + pi) * 0.81f);
+            base += 1.6f * cosf((u / 57.0f + pi) / 2.126f) * clampf(v / 300.0f, 0.0f, 1.0f);
+            base += 1.6f * cosf((u / 78.0f + pi) / 2.895f) * clampf(v / 600.0f, 0.0f, 1.0f);
+            base += 2.6f * cosf((u / 57.0f + pi) / 4.721f) * clampf(v / 1200.0f, 0.0f, 1.0f);
+            base += 1.35f * cosf((u / 86.0f + pi) / 4.791f) * clampf(v / 1400.0f, 0.0f, 1.0f);
+            base += 1.25f * sinf((u / 67.0f + pi) / 3.971f) * clampf(v / 1500.0f, 0.0f, 1.0f);
+            float alt = 0.5f * cosf((u / 95.1f + pi) * 0.35f);
+            alt += 1.6f * cosf((u / 33.0f + pi) * 0.51f);
+            alt += 1.6f * cosf((u / 87.0f + pi) / 3.126f) * clampf(v / 300.0f, 0.0f, 1.0f);
+            alt += 1.6f * cosf((u / 84.2f + pi) / 1.895f) * clampf(v / 600.0f, 0.0f, 1.0f);
+            alt += 2.6f * cosf((u / 77.7f + pi) / 5.721f) * clampf(v / 1200.0f, 0.0f, 1.0f);
+            alt += 1.35f * cosf((u / 84.35f + pi) / 4.791f) * clampf(v / 1400.0f, 0.0f, 1.0f);
+            alt += 1.25f * sinf((u / 96.7f + pi) / 3.971f) * clampf(v / 1500.0f, 0.0f, 1.0f);
+            float m = sinf(v / 100.0f) * 0.5f + 0.5f;
+            float s = base + m * (alt - base);
+            return s * (clampf(v / 2050.0f, 0.0f, 2.25f) + 0.95f);
+        }
+
+        case STAGE_ARCTICCAVE: {
+            float tx = 1.5f * x + 10.0f;
+            if (tx > 1569.0f) tx = 1569.0f + (tx - 1569.0f) * 0.875f;
+            float amp = fabsf((float)sin((double)x * 0.2 + (double)(cosf(x * 0.016f) * 10.0f)) * clampf(x / 1000.0f, 0.5f, 2.0f));
+            float s = cosf(tx / 7.21f + sinf(tx / 17.0f)) * (sinf(tx / 185.0f) + 1.5f);
+            s += 0.25f * cosf(tx + sinf(tx * 0.1565f)) * sinf(tx / 200.0f) * clampf(x / 100.0f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx / 8.651f + sinf(tx / 28.521f)) * clampf(x / 900.0f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx / 13.518f + sinf(tx / 14.412f)) * clampf(x / 1900.0f, 0.0f, 1.0f);
+            s += 5.0f * sinf(tx / 37.0f + cosf(tx / 62.14f)) * clampf(x / 2500.0f, 0.0f, 1.0f) - 1.0f;
+            s += amp;
+            float p = clampf(powf(0.5f * sinf(x / 95.0f) + 0.5f, 8.0f), 0.0f, 1.0f);
+            s = s + p * (0.05f * s - s);
+            return s * (clampf(tx / 1200.0f, 0.0f, 2.5f) + 0.75f);
+        }
+
+        case STAGE_VOLCANO: {
+            float tx = 1.5f * x + 10.0f;
+            float amp = clampf(tx / 4000.0f, 0.0f, 1.8f);
+            float s = 2.0f * cosf(tx / 6.41f);
+            s += 0.2f * sinf(tx + sinf(tx * 0.415f)) * clampf(tx * 0.0015f, 0.0f, 1.0f);
+            s += 0.25f * cosf(tx * 0.855f + sinf(tx * 0.215f)) * clampf(tx * 0.0015f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.30f + sinf(tx * 0.3515f) + 2.411f) * clampf(tx * 0.00075f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.2052f + sinf(tx * 1.215f) + 5.6f) * clampf(tx * 0.00275f, 0.0f, 0.1f);
+            s += tx / 6.0f;
+            return s * (0.2f + amp);
+        }
+
+        case STAGE_BEACH: {
+            float tx = 1.3f * x + 10.0f;
+            float s = 0.35f * cosf(tx * 0.25f + sinf(tx / 7.56f));
+            s += 0.7f * 0.3f * cosf(tx + sinf(tx * 0.095f)) * clampf(tx * 0.0015f, 0.0f, 1.0f);
+            s += 2.5f * 0.3f * cosf(tx * 0.11f + sinf(tx * 0.0315f)) * clampf(tx * 0.00075f, 0.0f, 1.0f);
+            s += 3.5f * sinf(tx * 0.102f + cosf(tx * 0.0101f)) * clampf(tx * 0.00275f, 0.0f, 1.0f);
+            s += 2.5f * sinf(tx / 50.0f + cosf(tx / 84.14f)) * clampf(tx * 0.00175f, 0.0f, 1.0f) - 1.0f;
+            float k = clampf(tx * 0.001f, 0.0f, 1.0f);
+            s += (10.0f * sinf(tx / 100.0f) * 2.5f + tx / 15.0f) * k;
+            return s * (clampf(tx / 2000.0f, 0.0f, 1.5f) + 0.5f);
+        }
+
+        case STAGE_ROLLERCOASTER: {
+            float a = clampf(sinf(x * 0.08f), 0.0f, 1.0f);
+            float b = sinf(x * 0.03f);
+            float s = clampf(x * 0.04f, 0.0f, 30.0f) * a * a;
+            s += clampf(x * 0.08f, 0.0f, 30.0f) * b * b;
+            float d = (x > 1000.0f) ? (x - 1000.0f) : 0.0f;
+            s += (d * 0.1f) * sinf(d * 0.01f) + x / 10.0f;
+            return s;
+        }
+
+        case STAGE_NIGHT: {
+            float tx = x + 3.0f;
+            float u = tx * 6.7f;
+            float v = tx * 2.5f;
+            const float pi = 3.1415901f;
+            float s = cosf((u / 60.0f + pi) * 4.0f);
+            s += 2.6f * cosf(u / 53.0f + pi);
+            s += 2.2f * cosf((u / 37.0f + pi) * 0.5f) * clampf(v / 300.0f, 0.0f, 1.0f);
+            s += 2.8f * cosf((u / 98.0f + pi) / 3.0f) * clampf(v / 600.0f, 0.0f, 1.0f);
+            s += 2.6f * cosf((u / 87.0f + pi) / 7.0f) * clampf(v / 1200.0f, 0.0f, 1.0f);
+            s += 2.35f * cosf((u / 56.0f + pi) * 0.25f) * clampf(v / 1400.0f, 0.0f, 1.0f);
+            s += 3.25f * sinf((u / 27.0f + pi) * 0.25f) * clampf(v / 2000.0f, 0.0f, 1.0f);
+            s += 6.25f * sinf((u / 110.0f + pi) * 0.25f) * clampf((tx - 2000.0f) / 2000.0f, 0.0f, 2.0f);
+            s += 4.25f * sinf((u / 73.0f + pi) * 0.25f) * clampf((tx - 1500.0f) / 1500.0f, 0.0f, 4.0f);
+            s += 5.25f * sinf((u / 62.0f + pi) * 0.25f) * clampf((tx - 4000.0f) / 1000.0f, 0.0f, 4.0f);
+            float p = clampf(powf(0.5f * sinf(v / 225.0f) + 0.5f, 8.0f), 0.0f, 1.0f);
+            s = s + p * (1.5f * s - s);
+            s *= (clampf(v / 1350.0f, 0.0f, 2.25f) + 1.35f);
+            s *= clampf(v / 500.0f, 0.0f, 1.0f);
+            return s * 0.4f + u / 90.0f;
+        }
+
+        case STAGE_ROOFTOPS:
+            return 0.0f;
+
+        case STAGE_HAUNTED: {
+            float tx = 1.3f * x + 10.0f;
+            float sw = fabsf(sinf(x / 400.0f));
+            float s = 2.0f * cosf(tx / 10.0f);
+            s += 0.15f * cosf(tx + sinf(tx * 0.24f)) * clampf(tx * 0.0012f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.21f + sinf(tx * 0.15f)) * clampf(tx * 0.0008f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.11f + sinf(tx * 0.19f)) * clampf(tx * 0.00245f, 0.0f, 1.0f);
+            s += 4.0f * sinf(tx / 26.0f + cosf(tx / 28.14f)) * clampf(tx * 0.00059f, 0.0f, 1.2f) - 1.0f;
+            s *= (clampf(tx / 2000.0f, 0.0f, 1.5f) + 0.4f);
+            s += 1.5f * sw * (sinf(tx * 0.25f) * cosf(tx / 9.0f) + cosf(tx * 0.25f));
+            s += 60.0f * sinf(tx / 200.0f) * clampf(tx / 1500.0f, 0.0f, 1.0f);
+            return s;
+        }
+
+        case STAGE_NORTHPOLE: {
+            float tx = 1.3f * x + 10.0f;
+            float sw = fabsf(sinf(x / 800.0f));
+            float s = 2.0f * cosf(tx / 10.0f);
+            s += 2.0f * cosf(tx * 0.01f + sinf(tx * 0.15f)) * clampf(tx * 0.0008f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.11f + sinf(tx * 0.09f)) * clampf(tx * 0.00045f, 0.0f, 1.0f);
+            s += 2.0f * cosf(tx * 0.10f) * clampf(tx * 0.00145f, 0.0f, 1.0f) * clampf(500.0f / tx, 0.0f, 1.0f);
+            s += 3.0f * sinf(tx / 26.0f + cosf(tx / 28.14f)) * clampf(tx * 0.00059f, 0.0f, 1.2f) - 1.0f;
+            s *= (clampf(tx / 2000.0f, 0.0f, 1.5f) + 0.4f);
+            if (tx > 2000.0f) {
+                s += 1.2f * cosf(tx * 0.2f + sinf(tx * 0.24f)) * clampf((tx - 2000.0f) * 0.045f, 0.0f, 1.0f);
+            }
+            s += 0.5f * sw * cosf(tx * 0.25f);
+            s += 65.0f * sinf(tx / 330.0f) * clampf(tx / 1700.0f, 0.0f, 1.0f);
+            return s;
+        }
+
         case STAGE_COUNTRYSIDE:
         default: {
             double w1 = 2.0 * cos((double)(t * 0.10f));
@@ -1376,8 +1520,8 @@ float Terrain::GetHeightAtX(float x) const {
 
 float Terrain::GetCeilingHeightAtX(float x) const {
     float floorY = GetRawHeightAtX(x);
-    if (mStageType == STAGE_CAVE || mStageType == STAGE_MARS) {
-        // 1:1 StageCave (0x14843c) & StageMars (0x147292) ceiling clearance formula
+    if (mStageType == STAGE_CAVE || mStageType == STAGE_MARS || mStageType == STAGE_ARCTICCAVE) {
+        // 1:1 StageCave (0x14843c), StageMars (0x147292) & StageArcticCave (0x146a38) ceiling clearance
         float distFactor = powf(clampf(fabsf(x) / 50.0f, 0.0f, 1.0f), 0.15f);
         float caveWave = (cosf(x / 12.21f) + 1.0f) * 0.175f
                        + (cosf(sinf(x * 0.421f) + x * 0.0952f) + 1.0f) * 0.25f
@@ -1385,7 +1529,8 @@ float Terrain::GetCeilingHeightAtX(float x) const {
                        + (cosf(sinf(x * 0.21f) + x * 0.1952f) + 1.0f) * (1.0f - clampf(x / 1900.0f, 0.0f, 0.85f))
                        + (sinf(x / 25.0f + cosf(x / 19.14f)) + 1.0f) * 0.75f * (1.0f - clampf(x / 1000.0f, 0.0f, 1.0f));
         float openSkyLift = (mStageType == STAGE_MARS) ? clampf(sinf(x / 100.0f) * 50.0f, 0.0f, 50.0f) : 0.0f;
-        float rawClearance = 3.0f + caveWave + openSkyLift;
+        float baseClear = (mStageType == STAGE_ARCTICCAVE) ? 4.0f : 3.0f;
+        float rawClearance = baseClear + caveWave + openSkyLift;
         float clearance = (rawClearance - 50.0f) * distFactor + 50.0f;
         return floorY + clearance;
     }
