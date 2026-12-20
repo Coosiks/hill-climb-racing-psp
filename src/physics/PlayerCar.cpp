@@ -2203,7 +2203,12 @@ float PlayerCar::GetHUDRPM() const {
         else if (strcmp(id, "race_car") == 0) raw = mHudRPM * 1.09f;
         else if (strcmp(id, "quadbike") == 0) raw = mHudRPM * 1.2f;
         else if (strcmp(id, "tractor") == 0 || strcmp(id, "hippievan") == 0 || strcmp(id, "touristbus") == 0) raw = mHudRPM * 1.6f;
-        else {
+        else if (strcmp(id, "screwfinger") == 0) {
+            // 1:1 libgame_x86.so PlayerCarScrewFinger::vt[18] (0x115250..0x1152b8):
+            // double(clamp(mHudRPM, 0, 100)) * 1.25 * 3.3 - 3.0  (note: SUBTRACT 3.0!)
+            float c = clampf(mHudRPM, 0.0f, 100.0f);
+            raw = (float)((double)c * 1.25 * 3.299999952316284 - 3.0);
+        } else {
             raw = mHudRPM;
         }
     }
@@ -3307,11 +3312,27 @@ void PlayerCar::Update(float dt) {
         bool active = (mThrottleActive || mBrakeActive) && engineOn;
         if (active) {
             float div = 5.0f;
+            float rpmOmega = mRearWheel->GetAngularVelocity();
             if (mConfig) {
-                if (strcmp(mConfig->id, "screwfinger") == 0) div = 15.0f;
-                else if (strcmp(mConfig->id, "hippievan") == 0 || strcmp(mConfig->id, "touristbus") == 0) div = 10.0f;
+                if (strcmp(mConfig->id, "screwfinger") == 0) {
+                    div = 15.0f;
+                    // 1:1 libgame_x86.so [esi+0x280] (0x11500f..0x115051): avg omega of 4 inner rollers
+                    if (mExtraWheelCount > 0) {
+                        float sum = 0.0f;
+                        int cnt = 0;
+                        for (int i = 0; i < mExtraWheelCount; ++i) {
+                            if (mExtraWheels[i]) {
+                                sum += mExtraWheels[i]->GetAngularVelocity();
+                                ++cnt;
+                            }
+                        }
+                        if (cnt > 0) rpmOmega = sum / (float)cnt;
+                    }
+                } else if (strcmp(mConfig->id, "hippievan") == 0 || strcmp(mConfig->id, "touristbus") == 0) {
+                    div = 10.0f;
+                }
             }
-            float target = idle + fabsf(mRearWheel->GetAngularVelocity()) / div;
+            float target = idle + fabsf(rpmOmega) / div;
             mHudRPM += clampf(6.0f * dt, 0.0f, 1.0f) * (target - mHudRPM);
         } else {
             mHudRPM += clampf(3.0f * dt, 0.0f, 1.0f) * (idle - mHudRPM);

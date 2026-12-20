@@ -320,6 +320,19 @@ static void CheckGaugesAndBoost(int& failures, const ContractVehicle& rv,
         ReportDiff(failures, "gauge", rv.id, buf);
     }
 
+    // ScrewFinger 1:1 vt[18] RPM formula: (4.125 * clamp(mHudRPM, 0, 100) - 3.0) * (23/270)
+    if (strcmp(rv.id, "screwfinger") == 0) {
+        if (rpmIdle < 0.05f || rpmIdle > 0.16f) {
+            snprintf(buf, sizeof(buf), "%s.screwfinger idleRPM=%.3f expected ~0.096", tierName, rpmIdle);
+            ReportDiff(failures, "gauge", rv.id, buf);
+        }
+        float minGasRpm = (strcmp(tierName, "max") == 0) ? 0.90f : 0.45f;
+        if (rpmGas < minGasRpm) {
+            snprintf(buf, sizeof(buf), "%s.screwfinger gasRPM=%.3f expected >= %.2f", tierName, rpmGas, minGasRpm);
+            ReportDiff(failures, "gauge", rv.id, buf);
+        }
+    }
+
     // HippieVan BOOST (slot 2) automatic periodic activation check: 1.04x (L1) -> 1.40x (L10)
     if (strcmp(rv.id, "hippievan") == 0) {
         bool sawBoost = false;

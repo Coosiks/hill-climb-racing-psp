@@ -781,6 +781,7 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     bool isAmbulance = (vehicleId && strcmp(vehicleId, "ambulance") == 0);
     bool isDieselTruck = (vehicleId && strcmp(vehicleId, "dieseltruck") == 0);
     bool isRallyCar = (vehicleId && strcmp(vehicleId, "rallycar") == 0);
+    bool isScrewFinger = (vehicleId && strcmp(vehicleId, "screwfinger") == 0);
     int nextMode = isElectric ? 1 : (isPolice ? 2 : (isAmbulance ? 3 : 0));
     if (isElectric) {
         sEnginePitchMin = 0.50f;
@@ -791,6 +792,10 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     } else if (isAmbulance) {
         sEnginePitchMin = 0.50f;
         sEnginePitchRange = 1.50f;
+    } else if (isScrewFinger) {
+        // 1:1 libgame_x86.so (0x11818c..0x1181b0): base 0.65, +0.225*(mHudRPM-idle) clamped [0.5, 2.0]
+        sEnginePitchMin = 0.65f;
+        sEnginePitchRange = 0.92f;
     } else if (strstr(targetBase, "diesel")) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.55f;
