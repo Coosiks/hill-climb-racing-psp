@@ -386,7 +386,8 @@ void ParticleSystem::EmitDragsterExhaust(float x, float y, float chassisVx, floa
         sDrgFireAccum = 0.0f;
         return;
     }
-    // 1:1 libgame_x86.so PlayerCarDragster (0xdb060..0xdb150)
+    // 1:1 libgame_x86.so PlayerCarDragster (0xdb060..0xdb150) & car-icon-dragster.png:
+    // Soft-to-medium grey billowing exhaust smoke + brief flame pops only at high throttle/boost
     float s = rpm * 0.4f + hudBoost;
     float uSmoke = s * 0.25f;
     if (uSmoke < 0.0f) uSmoke = 0.0f;
@@ -395,35 +396,35 @@ void ParticleSystem::EmitDragsterExhaust(float x, float y, float chassisVx, floa
     if (uFire < 0.0f) uFire = 0.0f;
     if (uFire > 1.0f) uFire = 1.0f;
 
-    float sRate = 10.0f + 35.0f * (throttle ? fmaxf(uSmoke, 0.4f) : 0.2f);
+    float sRate = 8.0f + 22.0f * (throttle ? fmaxf(uSmoke, 0.35f) : 0.15f);
     sDrgSmokeAccum += sRate * dt;
-    if (sDrgSmokeAccum > 8.0f) sDrgSmokeAccum = 8.0f;
-    float c = 1.0f - 0.80f * uSmoke;
+    if (sDrgSmokeAccum > 6.0f) sDrgSmokeAccum = 6.0f;
+    float c = 0.85f - 0.35f * uSmoke;
     uint8_t rgb = (uint8_t)(c * 255.0f);
-    uint8_t a = (uint8_t)(clampf_ps(0.25f + 0.70f * uSmoke, 0.0f, 1.0f) * 255.0f);
+    uint8_t a = (uint8_t)(clampf_ps(0.22f + 0.48f * uSmoke, 0.0f, 1.0f) * 255.0f);
     uint32_t smokeCol = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
     while (sDrgSmokeAccum >= 1.0f) {
         sDrgSmokeAccum -= 1.0f;
-        float px = x + RandFloat(-0.45f, 0.45f);
-        float py = y + RandFloat(-0.18f, 0.08f);
-        float vx = 0.30f * chassisVx - RandFloat(1.4f, 2.8f);
-        float vy = 0.30f * chassisVy + RandFloat(1.5f, 3.2f);
-        SpawnParticle(px, py, vx, vy, RandFloat(0.45f, 0.75f), 0.38f, 1.35f + 1.2f * uSmoke, smokeCol, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        float px = x + RandFloat(-0.35f, 0.35f);
+        float py = y + RandFloat(-0.12f, 0.06f);
+        float vx = 0.30f * chassisVx - RandFloat(1.0f, 2.2f);
+        float vy = 0.30f * chassisVy + RandFloat(1.2f, 2.6f);
+        SpawnParticle(px, py, vx, vy, RandFloat(0.45f, 0.72f), 0.34f, 1.15f + 0.8f * uSmoke, smokeCol, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
         int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
         sParticles[lastIdx].isDiesel = true;
     }
 
-    if (throttle) {
-        sDrgFireAccum += (22.0f + 28.0f * uFire) * dt;
-        if (sDrgFireAccum > 8.0f) sDrgFireAccum = 8.0f;
+    if (throttle && uFire > 0.35f) {
+        sDrgFireAccum += (6.0f + 12.0f * uFire) * dt;
+        if (sDrgFireAccum > 4.0f) sDrgFireAccum = 4.0f;
         while (sDrgFireAccum >= 1.0f) {
             sDrgFireAccum -= 1.0f;
-            float px = x + RandFloat(-0.42f, 0.42f);
-            float py = y + RandFloat(-0.10f, 0.05f);
-            float vx = 0.35f * chassisVx - RandFloat(0.8f, 1.8f);
-            float vy = 0.35f * chassisVy + RandFloat(2.0f, 4.4f);
-            uint32_t fireCol = (rand() % 2 == 0) ? 0xE82080FFu : 0xF020D8FFu; // orange-yellow ABGR
-            SpawnParticle(px, py, vx, vy, RandFloat(0.08f, 0.14f), 0.38f + 0.25f * uFire, 0.14f, fireCol, PARTICLE_THRUSTER, PTEX_THRUSTER, 0.0f);
+            float px = x + RandFloat(-0.32f, 0.32f);
+            float py = y + RandFloat(-0.08f, 0.04f);
+            float vx = 0.35f * chassisVx - RandFloat(0.6f, 1.4f);
+            float vy = 0.35f * chassisVy + RandFloat(1.4f, 2.8f);
+            uint32_t fireCol = (rand() % 2 == 0) ? 0xB82080FFu : 0xC020D8FFu; // subtle orange-yellow ABGR
+            SpawnParticle(px, py, vx, vy, RandFloat(0.06f, 0.11f), 0.24f + 0.12f * uFire, 0.10f, fireCol, PARTICLE_THRUSTER, PTEX_THRUSTER, 0.0f);
         }
     } else {
         sDrgFireAccum = 0.0f;

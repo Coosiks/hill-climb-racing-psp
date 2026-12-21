@@ -1012,7 +1012,11 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.bodyA = mLowerArm;
         jd.bodyB = mChassis;
         jd.localAnchorA.Set(0.10f, -0.30f);
-        jd.localAnchorB = mChassis->GetLocalPoint(mLowerArm->GetWorldPoint(b2Vec2(0.10f, -0.30f)));
+        if (isMini) {
+            jd.localAnchorB.Set(0.35f, 0.36f);
+        } else {
+            jd.localAnchorB = mChassis->GetLocalPoint(mLowerArm->GetWorldPoint(b2Vec2(0.10f, -0.30f)));
+        }
         jd.enableLimit = false;
         jd.enableMotor = false;
         jd.collideConnected = false;
@@ -1759,6 +1763,10 @@ void DriverRig::RenderBikeIK(const b2Vec2& chassisPos, float chassisAngle, const
         if (strcmp(cid, "quadbike") == 0) {
             gripLocal.Set(0.28f, 0.58f);
             footLocal.Set(-0.14f, -0.24f);
+        } else if (strcmp(cid, "minibike") == 0) {
+            // Exact brown handlebar grip measured from minibike_small.png (512x256 -> 2.56x1.28m)
+            gripLocal.Set(0.35f, 0.36f);
+            footLocal.Set(-0.08f, -0.28f);
         }
         gripTarget = chassisPos + b2Mul(cRot, gripLocal);
         footTarget = chassisPos + b2Mul(cRot, footLocal);

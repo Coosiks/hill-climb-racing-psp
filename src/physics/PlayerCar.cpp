@@ -59,7 +59,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mIsDieselTruck(false), mDieselTurbo(0.0f), mDieselEngineRev(1.0f),
       mDieselThrottleSmooth(0.0f), mDieselEngineActive(false),
       mIsRallyCar(false), mRallyBoost(0.0f), mRallyRPM(1.0f), mRallyEngineActive(false),
-      mAuxBody(NULL), mAuxJoint(NULL), mAuxW(0.0f), mAuxH(0.0f)
+      mAuxBody(NULL), mAuxJoint(NULL), mAuxW(0.0f), mAuxH(0.0f),
+      mBigFingerCageHealth(0.0f), mBigFingerCageMaxHealth(0.0f), mBigFingerCageStage(0), mBigFingerCageBroken(false)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
@@ -684,7 +685,15 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     if (isBigFingerVeh && mChassis && mWorld) {
         // 1:1 libgame.so PlayerCarBigMonster welded roll cage (B1)
+        // 1:1 libgame.so PlayerCarBigFinger 3-stage breakable roll cage (0xd1e73, 0xd0272..0xd0416)
         mTexAux.LoadPNG("assets/car-bigfinger-cage0.png");
+        mTexAuxDmg[0].LoadPNG("assets/car-bigfinger-cage1.png");
+        mTexAuxDmg[1].LoadPNG("assets/car-bigfinger-cage2.png");
+        int cageLvl = (mTireLevel < 1) ? 1 : ((mTireLevel > 10) ? 10 : mTireLevel);
+        mBigFingerCageMaxHealth = 25.0f * (float)cageLvl;
+        mBigFingerCageHealth = mBigFingerCageMaxHealth;
+        mBigFingerCageStage = 0;
+        mBigFingerCageBroken = false;
         mAuxW = 2.694737f;
         mAuxH = 2.694737f;
         b2BodyDef cbd;
@@ -1901,6 +1910,31 @@ void PlayerCar::ProcessPendingImpact() {
     mHasPendingImpact = false;
     mPendingImpactImpulse = 0.0f;
 
+    if (mConfig && strcmp(mConfig->id, "bigfinger") == 0 && !mBigFingerCageBroken && mAuxBody) {
+        // 1:1 libgame_x86.so PlayerCarBigFinger roll cage durability (0xd0272..0xd0416)
+        b2Vec2 cPos = mChassis->GetPosition();
+        if (pt.y > cPos.y + 0.10f || fabsf(mChassis->GetAngle()) > 1.0f) {
+            mBigFingerCageHealth -= imp;
+            if (mBigFingerCageHealth <= 0.0f) {
+                mBigFingerCageHealth = 0.0f;
+                mBigFingerCageBroken = true;
+                mBigFingerCageStage = 2;
+                if (mAuxJoint && mWorld) {
+                    mWorld->DestroyJoint(mAuxJoint);
+                    mAuxJoint = NULL;
+                }
+                AudioEngine::PlaySFX(SFX_CRASH2);
+            } else if (mBigFingerCageHealth < 0.40f * mBigFingerCageMaxHealth && mBigFingerCageStage < 2) {
+                mBigFingerCageStage = 2;
+                AudioEngine::PlaySFX(SFX_CRASH2);
+            } else if (mBigFingerCageHealth < 0.80f * mBigFingerCageMaxHealth && mBigFingerCageStage < 1) {
+                mBigFingerCageStage = 1;
+                AudioEngine::PlaySFX(SFX_CRASH);
+            }
+        }
+        return;
+    }
+
     if (mIsPoliceCar) {
         if (imp > 0.5f) {
             int bestIdx = -1;
@@ -2374,7 +2408,7 @@ bool PlayerCar::GetExhaustWorldPos(b2Vec2* outPos) const {
         local.Set(-2.24f, 0.695f);
     }
     else if (mIsDieselTruck) local.Set(-0.881720f, 0.989247f);
-    else if (strcmp(cid, "truck") == 0) local.Set(0.22f, 2.63f);
+    else if (strcmp(cid, "truck") == 0) local.Set(-0.02f, 2.58f);
     else if (strcmp(cid, "touristbus") == 0) local.Set(-3.10f, -0.55f);
     else if (strcmp(cid, "minibike") == 0) local.Set(-1.08f, -0.08f);
     else if (strcmp(cid, "dragster") == 0) local.Set(-3.16f, 1.72f);
@@ -3989,10 +4023,15 @@ void PlayerCar::Render(float alpha) {
         }
     }
 
-    if (mAuxBody && mTexAux.GetWidth() > 0 && strcmp(cid, "bigfinger") != 0) {
+    if (mAuxBody && mTexAux.GetWidth() > 0) {
         b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
         float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
-        Renderer2D::DrawSprite(&mTexAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
+        Texture* drawAux = &mTexAux;
+        if (strcmp(cid, "bigfinger") == 0) {
+            if (mBigFingerCageStage == 1 && mTexAuxDmg[0].GetWidth() > 0) drawAux = &mTexAuxDmg[0];
+            else if (mBigFingerCageStage >= 2 && mTexAuxDmg[1].GetWidth() > 0) drawAux = &mTexAuxDmg[1];
+        }
+        Renderer2D::DrawSprite(drawAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
     }
 
     if (mTractorExhaustBody && mTexTractorExhaust.GetWidth() > 0) {
@@ -4144,13 +4183,6 @@ void PlayerCar::Render(float alpha) {
                 Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
             }
         }
-    }
-
-    // 4b. BigFinger roll cage in FRONT of body/driver (matching car-icon-bigfinger.png)
-    if (mAuxBody && mTexAux.GetWidth() > 0 && strcmp(cid, "bigfinger") == 0) {
-        b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
-        float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
-        Renderer2D::DrawSprite(&mTexAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
     }
 
     // 4b. ScrewFinger exhaust pipe (Z-order = 2 in libgame.so 0x117206: drawn IN FRONT of hull so curved elbow mounts visibly)

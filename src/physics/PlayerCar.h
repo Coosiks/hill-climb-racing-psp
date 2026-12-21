@@ -495,10 +495,15 @@ private:
     b2Body* mAuxBody;
     b2Joint* mAuxJoint;
     Texture mTexAux;
+    Texture mTexAuxDmg[2];
     Texture mTexDuneFlag;
     float mAuxW;
     float mAuxH;
     BodyTransform mPrevAux;
+    float mBigFingerCageHealth;
+    float mBigFingerCageMaxHealth;
+    int mBigFingerCageStage;
+    bool mBigFingerCageBroken;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;

@@ -818,11 +818,12 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.85f;
     } else if (isDragster) {
-        sEnginePitchMin = 0.58f;
-        sEnginePitchRange = 1.32f;
+        // 1:1 libgame_x86.so PlayerCarDragster (0xdab5c): engine-muscle base pitch is 0.95f (NOT 0.58f diesel rumble!)
+        sEnginePitchMin = 0.95f;
+        sEnginePitchRange = 0.65f;
     } else if (isDuneBuggy) {
-        sEnginePitchMin = 0.50f;
-        sEnginePitchRange = 0.95f;
+        sEnginePitchMin = 0.55f;
+        sEnginePitchRange = 0.90f;
     } else if (strstr(targetBase, "diesel")) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.55f;
@@ -954,13 +955,24 @@ void AudioEngine::UpdateDualEngineSound(const char* vehicleId, float rev, float 
     }
     if (sDualAudioStyle == 1) {
         // 1:1 turbo / supercharger layer (jeep, motocross, quadbike, monster_truck, race_car, screwfinger, dunebuggy)
-        float g = (0.05f + 0.5f * b);
-        if (g > 1.0f) g = 1.0f;
-        mTurboGain = g * 0.32f;
-        mTurboPitch = 0.5f + 0.5f * b;
-        if (mTurboPitch < 0.5f) mTurboPitch = 0.5f;
-        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
-        mTurboActive = (mTurboGain > 0.005f);
+        if (vehicleId && strcmp(vehicleId, "dunebuggy") == 0) {
+            // 1:1 libgame_x86.so dunebuggy (0xdc057..0xdc197): quiet diesel base + prominent supercharger whine!
+            mEngineGain = 0.14f + 0.20f * r;
+            float sg = 0.22f + 0.45f * b + 0.18f * r;
+            if (sg > 0.72f) sg = 0.72f;
+            mTurboGain = sg;
+            mTurboPitch = 0.55f + 0.55f * b + 0.25f * r;
+            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+            mTurboActive = true;
+        } else {
+            float g = (0.05f + 0.5f * b);
+            if (g > 1.0f) g = 1.0f;
+            mTurboGain = g * 0.32f;
+            mTurboPitch = 0.5f + 0.5f * b;
+            if (mTurboPitch < 0.5f) mTurboPitch = 0.5f;
+            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+            mTurboActive = (mTurboGain > 0.005f);
+        }
     } else if (sDualAudioStyle == 2) {
         // 1:1 engine-diesel-turbo layer (tractor, touristbus, truck)
         float g = (0.05f + 0.45f * b);
@@ -978,13 +990,24 @@ void AudioEngine::UpdateDualEngineSound(const char* vehicleId, float rev, float 
         mTurboPitch = 0.85f + 0.45f * r;
         mTurboActive = (mTurboGain > 0.005f);
     } else if (sDualAudioStyle == 4) {
-        // 1:1 engine-roar secondary layer (bigfinger, dragster)
-        float g = 0.12f + 0.65f * r + 0.25f * b;
-        if (g > 1.0f) g = 1.0f;
-        mTurboGain = g * 0.42f;
-        mTurboPitch = 0.60f + 0.85f * r + 0.15f * b;
-        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
-        mTurboActive = (mTurboGain > 0.005f);
+        // 1:1 engine-roar secondary layer (bigfinger, dragster) — 0xdab82..0xdacb4
+        if (vehicleId && strcmp(vehicleId, "dragster") == 0) {
+            mEngineGain = 0.95f + 0.25f * b;
+            if (mEngineGain > 1.0f) mEngineGain = 1.0f;
+            float rg = (0.35f + 0.75f * b) * 0.55f * (0.45f + 0.55f * r);
+            if (rg > 0.75f) rg = 0.75f;
+            mTurboGain = rg;
+            mTurboPitch = 0.50f + 0.75f * r + 0.12f * b;
+            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+            mTurboActive = (mTurboGain > 0.005f);
+        } else {
+            float g = 0.12f + 0.65f * r + 0.25f * b;
+            if (g > 1.0f) g = 1.0f;
+            mTurboGain = g * 0.42f;
+            mTurboPitch = 0.60f + 0.85f * r + 0.15f * b;
+            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+            mTurboActive = (mTurboGain > 0.005f);
+        }
     }
 }
 
