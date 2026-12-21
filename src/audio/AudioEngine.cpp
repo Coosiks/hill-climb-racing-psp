@@ -745,37 +745,43 @@ void AudioEngine::PlaySFX(SoundEffect sfx) {
 
 static float sEnginePitchMin = 0.55f;
 static float sEnginePitchRange = 0.70f;
+static int   sDualAudioStyle = 0; // 0=none, 1=turbo/supercharger, 2=diesel-turbo, 3=minibike-idle-crossfade, 4=roar
 
 void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
-    struct EngineMap { const char* id; const char* asset; };
+    struct EngineMap { const char* id; const char* asset; const char* secondary; int dualStyle; };
+    // 1:1 exact audio mapping extracted from libgame_x86.so (all 20 vehicles)
     static const EngineMap kMap[] = {
-        { "jeep",          "assets/audio/engine" },
-        { "motocross",     "assets/audio/engine" },
-        { "monster_truck", "assets/audio/engine-monster" },
-        { "race_car",      "assets/audio/supercharger" },
-        { "tractor",       "assets/audio/engine-diesel" },
-        { "hippievan",     "assets/audio/engine-hippievan" },
-        { "quadbike",      "assets/audio/engine" },
-        { "touristbus",    "assets/audio/engine-diesel" },
-        { "onewheeler",    "assets/audio/engine-diesel-turbo" },
-        { "screwfinger",   "assets/audio/engine-rallycar" },
-        { "policecar",     "assets/audio/engine-police" },
-        { "ambulance",     "assets/audio/engine-ambulance5" },
-        { "electric",      "assets/audio/engine-electric" },
-        { "dieseltruck",   "assets/audio/engine-diesel" },
-        { "rallycar",      "assets/audio/engine-rallycar" },
-        { "dunebuggy",     "assets/audio/engine-diesel" },
-        { "truck",         "assets/audio/engine-diesel" },
-        { "minibike",      "assets/audio/minibike_running" },
-        { "bigfinger",     "assets/audio/engine-bigmonster" },
-        { "dragster",      "assets/audio/engine-muscle" }
+        { "jeep",          "assets/audio/engine",             "assets/audio/turbo",               1 },
+        { "motocross",     "assets/audio/engine",             "assets/audio/turbo",               1 },
+        { "monster_truck", "assets/audio/engine-monster",     "assets/audio/supercharger",        1 },
+        { "race_car",      "assets/audio/supercharger",       "assets/audio/turbo",               1 },
+        { "tractor",       "assets/audio/engine-diesel",      "assets/audio/engine-diesel-turbo", 2 },
+        { "hippievan",     "assets/audio/engine-hippievan",   NULL,                               0 },
+        { "quadbike",      "assets/audio/engine",             "assets/audio/turbo",               1 },
+        { "touristbus",    "assets/audio/engine-diesel",      "assets/audio/engine-diesel-turbo", 2 },
+        { "onewheeler",    "assets/audio/engine-diesel-turbo",NULL,                               0 },
+        { "screwfinger",   "assets/audio/engine-rallycar",    "assets/audio/supercharger",        1 },
+        { "policecar",     "assets/audio/engine-police",      NULL,                               0 },
+        { "ambulance",     "assets/audio/engine-ambulance5",  NULL,                               0 },
+        { "electric",      "assets/audio/engine-electric",    "assets/audio/turbo-electric3",     0 },
+        { "dieseltruck",   "assets/audio/engine-diesel",      "assets/audio/engine-diesel-turbo", 2 },
+        { "rallycar",      "assets/audio/engine-rallycar",    "assets/audio/turbo",               1 },
+        { "dunebuggy",     "assets/audio/engine-diesel",      "assets/audio/supercharger",        1 },
+        { "truck",         "assets/audio/engine-diesel",      "assets/audio/engine-diesel-turbo", 2 },
+        { "minibike",      "assets/audio/minibike_running",   "assets/audio/minibike_idle",       3 },
+        { "bigfinger",     "assets/audio/engine-bigmonster",  "assets/audio/engine-roar",         4 },
+        { "dragster",      "assets/audio/engine-muscle",      "assets/audio/engine-roar",         4 }
     };
 
     const char* targetBase = "assets/audio/engine";
+    const char* secondaryBase = NULL;
+    sDualAudioStyle = 0;
     if (vehicleId) {
         for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
             if (strcmp(vehicleId, kMap[i].id) == 0) {
                 targetBase = kMap[i].asset;
+                secondaryBase = kMap[i].secondary;
+                sDualAudioStyle = kMap[i].dualStyle;
                 break;
             }
         }
@@ -787,6 +793,10 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     bool isDieselTruck = (vehicleId && strcmp(vehicleId, "dieseltruck") == 0);
     bool isRallyCar = (vehicleId && strcmp(vehicleId, "rallycar") == 0);
     bool isScrewFinger = (vehicleId && strcmp(vehicleId, "screwfinger") == 0);
+    bool isMinibike = (vehicleId && strcmp(vehicleId, "minibike") == 0);
+    bool isBigFinger = (vehicleId && strcmp(vehicleId, "bigfinger") == 0);
+    bool isDragster = (vehicleId && strcmp(vehicleId, "dragster") == 0);
+    bool isDuneBuggy = (vehicleId && strcmp(vehicleId, "dunebuggy") == 0);
     int nextMode = isElectric ? 1 : (isPolice ? 2 : (isAmbulance ? 3 : 0));
     if (isElectric) {
         sEnginePitchMin = 0.50f;
@@ -801,6 +811,18 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
         // 1:1 libgame_x86.so (0x11818c..0x1181b0): base 0.65, +0.225*(mHudRPM-idle) clamped [0.5, 2.0]
         sEnginePitchMin = 0.65f;
         sEnginePitchRange = 0.92f;
+    } else if (isMinibike) {
+        sEnginePitchMin = 0.60f;
+        sEnginePitchRange = 1.15f;
+    } else if (isBigFinger) {
+        sEnginePitchMin = 0.52f;
+        sEnginePitchRange = 0.85f;
+    } else if (isDragster) {
+        sEnginePitchMin = 0.58f;
+        sEnginePitchRange = 1.32f;
+    } else if (isDuneBuggy) {
+        sEnginePitchMin = 0.50f;
+        sEnginePitchRange = 0.95f;
     } else if (strstr(targetBase, "diesel")) {
         sEnginePitchMin = 0.52f;
         sEnginePitchRange = 0.55f;
@@ -819,7 +841,9 @@ void AudioEngine::LoadVehicleEngine(const char* vehicleId) {
     if (!nextBuf.samples || nextBuf.sampleCount <= 0) return;
 
     SoundBuffer nextTurboBuf = { 0 };
-    if (isElectric) {
+    if (secondaryBase && secondaryBase[0]) {
+        LoadAudioFile(secondaryBase, &nextTurboBuf);
+    } else if (isElectric) {
         LoadAudioFile("assets/audio/turbo-electric3", &nextTurboBuf);
     } else if (isDieselTruck) {
         LoadAudioFile("assets/audio/engine-diesel-turbo", &nextTurboBuf);
@@ -914,6 +938,54 @@ void AudioEngine::UpdateEngineSound(float rev, bool active, float dt) {
     mEnginePitch += (mTargetPitch - mEnginePitch) * (lerpSpeed * dt);
     if (mEnginePitch < minPitch) mEnginePitch = minPitch;
     if (mEnginePitch > 2.00f) mEnginePitch = 2.00f;
+}
+
+void AudioEngine::UpdateDualEngineSound(const char* vehicleId, float rev, float boost, bool active, float dt) {
+    (void)vehicleId;
+    UpdateEngineSound(rev, active, dt);
+    float b = (boost < 0.0f) ? 0.0f : ((boost > 3.0f) ? 3.0f : boost);
+    float r = (rev < 0.0f) ? 0.0f : ((rev > 1.0f) ? 1.0f : rev);
+    bool hasSec = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1);
+    if (!active || !hasSec || sDualAudioStyle == 0) {
+        mTurboActive = false;
+        mTurboGain = 0.0f;
+        mTurboPitch = 1.0f;
+        return;
+    }
+    if (sDualAudioStyle == 1) {
+        // 1:1 turbo / supercharger layer (jeep, motocross, quadbike, monster_truck, race_car, screwfinger, dunebuggy)
+        float g = (0.05f + 0.5f * b);
+        if (g > 1.0f) g = 1.0f;
+        mTurboGain = g * 0.32f;
+        mTurboPitch = 0.5f + 0.5f * b;
+        if (mTurboPitch < 0.5f) mTurboPitch = 0.5f;
+        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+        mTurboActive = (mTurboGain > 0.005f);
+    } else if (sDualAudioStyle == 2) {
+        // 1:1 engine-diesel-turbo layer (tractor, touristbus, truck)
+        float g = (0.05f + 0.45f * b);
+        if (g > 1.0f) g = 1.0f;
+        mTurboGain = g * 0.36f;
+        mTurboPitch = 0.90f + b / 5.5f;
+        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+        mTurboActive = (mTurboGain > 0.005f);
+    } else if (sDualAudioStyle == 3) {
+        // 1:1 minibike_idle <-> minibike_running crossfade (0xff804..0xffa14)
+        float runW = (r < 0.12f) ? 0.0f : ((r - 0.12f) / 0.88f);
+        if (runW > 1.0f) runW = 1.0f;
+        mEngineGain = 0.20f + 0.80f * runW;
+        mTurboGain = (1.0f - runW * 0.78f) * 0.72f;
+        mTurboPitch = 0.85f + 0.45f * r;
+        mTurboActive = (mTurboGain > 0.005f);
+    } else if (sDualAudioStyle == 4) {
+        // 1:1 engine-roar secondary layer (bigfinger, dragster)
+        float g = 0.12f + 0.65f * r + 0.25f * b;
+        if (g > 1.0f) g = 1.0f;
+        mTurboGain = g * 0.42f;
+        mTurboPitch = 0.60f + 0.85f * r + 0.15f * b;
+        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+        mTurboActive = (mTurboGain > 0.005f);
+    }
 }
 
 void AudioEngine::UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt) {

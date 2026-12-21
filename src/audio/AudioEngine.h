@@ -45,6 +45,7 @@ public:
 
     static void PlaySFX(SoundEffect sfx);
     static void UpdateEngineSound(float rev, bool active, float dt = 0.0166667f);
+    static void UpdateDualEngineSound(const char* vehicleId, float rev, float boost, bool active, float dt = 0.0166667f);
     static void UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt = 0.0166667f);
     static void UpdatePoliceEngineSound(float rev, float wheelRpm, float throttle, bool active, float dt = 0.0166667f);
     static void UpdateAmbulanceEngineSound(float speed, bool airborne, float wheelRpm, float throttle, bool active, float dt = 0.0166667f);

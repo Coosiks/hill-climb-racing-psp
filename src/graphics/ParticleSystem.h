@@ -57,6 +57,8 @@ public:
     static void EmitDieselExhaust(float x, float y, float chassisVx, float chassisVy, float throttleSmooth, float turbo, bool engineOn, float dt);
     static void EmitContinuousDieselSmoke(float x, float y, float chassisVx, float chassisVy, bool engineOn, float dt);
     static void EmitScrewFingerExhaust(float x, float y, float chassisVx, float chassisVy, float hudBoost, int engineLevel, bool engineOn, float dt);
+    static void EmitMinibikeExhaust(float x, float y, float chassisVx, float chassisVy, float rpm, float hudBoost, bool throttle, bool engineOn, float dt);
+    static void EmitDragsterExhaust(float x, float y, float chassisVx, float chassisVy, float rpm, float hudBoost, bool throttle, bool engineOn, float dt);
     static void EmitElectricPodSmoke(float x, float y, float vx, float sizeScale, uint32_t abgrColor);
     static void EmitWeather(float camX, float camY, int weatherType, float dt);
 

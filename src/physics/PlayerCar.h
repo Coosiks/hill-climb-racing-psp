@@ -495,6 +495,7 @@ private:
     b2Body* mAuxBody;
     b2Joint* mAuxJoint;
     Texture mTexAux;
+    Texture mTexDuneFlag;
     float mAuxW;
     float mAuxH;
     BodyTransform mPrevAux;

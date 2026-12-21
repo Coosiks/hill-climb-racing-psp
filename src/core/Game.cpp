@@ -1483,22 +1483,31 @@ void Game::UpdatePlaying(float frameTime) {
             AudioEngine::UpdateRallyCarSound(revMinusBase, mCar->GetRallyBoost(), engineOn);
             AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
         } else {
-            AudioEngine::UpdateEngineSound(mCar->GetEngineRev(), carActive, frameTime);
-            AudioEngine::UpdateTurboSound(0.0f, false);
+            const char* cid = (mCar->GetConfig() && mCar->GetConfig()->id[0]) ? mCar->GetConfig()->id : "";
+            AudioEngine::UpdateDualEngineSound(cid, mCar->GetEngineRev(), mCar->GetHudBoost(), carActive, frameTime);
             AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
-            if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "tractor") == 0 || strcmp(mCar->GetConfig()->id, "hippievan") == 0)) {
-                b2Vec2 exPos;
-                if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
-                    b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+            b2Vec2 exPos;
+            if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
+                b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                if (strcmp(cid, "tractor") == 0 || strcmp(cid, "hippievan") == 0 || strcmp(cid, "touristbus") == 0) {
                     ParticleSystem::EmitContinuousDieselSmoke(exPos.x, exPos.y, cVel.x, cVel.y, carActive, frameTime);
-                }
-            } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "screwfinger") == 0) {
-                b2Vec2 exPos;
-                if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
-                    b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                } else if (strcmp(cid, "truck") == 0) {
+                    float thr = mCar->IsThrottleActive() ? 1.0f : 0.20f;
+                    ParticleSystem::EmitDieselExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                      thr, mCar->GetHudBoost() * 2.0f,
+                                                      carActive, frameTime);
+                } else if (strcmp(cid, "screwfinger") == 0) {
                     ParticleSystem::EmitScrewFingerExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
                                                          mCar->GetHudBoost(), mCar->GetEngineLevel(),
                                                          carActive, frameTime);
+                } else if (strcmp(cid, "minibike") == 0) {
+                    ParticleSystem::EmitMinibikeExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                        mCar->GetEngineRev(), mCar->GetHudBoost(),
+                                                        mCar->IsThrottleActive(), carActive, frameTime);
+                } else if (strcmp(cid, "dragster") == 0) {
+                    ParticleSystem::EmitDragsterExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                        mCar->GetEngineRev(), mCar->GetHudBoost(),
+                                                        mCar->IsThrottleActive(), carActive, frameTime);
                 }
             }
         }

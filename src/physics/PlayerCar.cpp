@@ -230,6 +230,9 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
         mTexExtraDetail.LoadPNG("assets/antenna.png");
     } else if (strcmp(cid, "jeep") == 0 || strcmp(cid, "race_car") == 0 || strcmp(cid, "monster_truck") == 0 || strcmp(cid, "dunebuggy") == 0) {
         mTexExtraDetail.LoadPNG("assets/antenna.png");
+        if (strcmp(cid, "dunebuggy") == 0) {
+            mTexDuneFlag.LoadPNG("assets/flag.png");
+        }
     }
 
     if (!mIsPoliceCar && !mIsAmbulance && !mIsElectric && !mIsDieselTruck && !mIsRallyCar) {
@@ -2371,6 +2374,10 @@ bool PlayerCar::GetExhaustWorldPos(b2Vec2* outPos) const {
         local.Set(-2.24f, 0.695f);
     }
     else if (mIsDieselTruck) local.Set(-0.881720f, 0.989247f);
+    else if (strcmp(cid, "truck") == 0) local.Set(0.22f, 2.63f);
+    else if (strcmp(cid, "touristbus") == 0) local.Set(-3.10f, -0.55f);
+    else if (strcmp(cid, "minibike") == 0) local.Set(-1.08f, -0.08f);
+    else if (strcmp(cid, "dragster") == 0) local.Set(-3.16f, 1.72f);
     else if (mConfig) local.Set(mConfig->rear_wheel_offset[0] - 0.25f, mConfig->rear_wheel_offset[1] + 0.22f);
 
     b2Rot rot(mChassis->GetAngle());
@@ -3240,19 +3247,21 @@ void PlayerCar::Update(float dt) {
                 rearShare = 0.25f;
                 frontShare = 0.50f;
             }
-            float gasBoostMult = isTractorVeh ? (0.5f + 0.5f * rawBoost) : (0.5f + rawBoost);
+            float gasBoostMultRear = isTractorVeh ? (0.5f + 0.5f * rawBoost)
+                : ((strcmp(mConfig->id, "truck") == 0) ? (0.50f + 2.0f * rawBoost) : (0.5f + rawBoost));
+            float gasBoostMultFront = gasBoostMultRear;
             mRearJoint->SetMotorSpeed(-maxSpeed);
-            mRearJoint->SetMaxMotorTorque(engineTorque * gasBoostMult * rearShare * rearRatio * airMult);
+            mRearJoint->SetMaxMotorTorque(engineTorque * gasBoostMultRear * rearShare * rearRatio * airMult);
             mRearJoint->EnableMotor(true);
 
             mFrontJoint->SetMotorSpeed(-frontMaxSpeed);
-            mFrontJoint->SetMaxMotorTorque(engineTorque * gasBoostMult * frontShare * frontRatio * airMult);
+            mFrontJoint->SetMaxMotorTorque(engineTorque * gasBoostMultFront * frontShare * frontRatio * airMult);
             mFrontJoint->EnableMotor(true);
             for (int i = 0; i < mExtraWheelCount; ++i) {
                 if (mExtraJoints[i] && mExtraWheels[i]) {
                     float exRatio = clampf(maxSpeed - fabsf(mExtraWheels[i]->GetAngularVelocity()), 0.0f, 1.0f);
                     mExtraJoints[i]->SetMotorSpeed(-maxSpeed);
-                    mExtraJoints[i]->SetMaxMotorTorque(engineTorque * gasBoostMult * rearShare * exRatio * airMult);
+                    mExtraJoints[i]->SetMaxMotorTorque(engineTorque * gasBoostMultRear * rearShare * exRatio * airMult);
                     mExtraJoints[i]->EnableMotor(true);
                 }
             }
@@ -3537,6 +3546,10 @@ void PlayerCar::Update(float dt) {
                 maxB = 0.87f * powf(1.14f, eng);
                 rate = 1.33f * powf(1.10f, (eng > 1.0f) ? (eng - 1.0f) : 0.0f);
                 mBoostK = 0.25f;
+            } else if (strcmp(id, "minibike") == 0) {
+                // 1:1 libgame_x86.so PlayerCarMiniBike (0xff756..0xff7bb): maxB=0.50, rate=0.60
+                maxB = 0.50f;
+                rate = 0.60f;
             }
             bool gasActive = (mThrottleActive || mBrakeActive) && !mOutOfFuel && !mIsDead;
             if (gasActive) {
@@ -3592,6 +3605,37 @@ void PlayerCar::Update(float dt) {
             mRallyRPM += (base - mRallyRPM) * fminf(1.0f, 3.0f * dt);
         }
         mEngineRev = mRallyRPM * 0.86f;
+    }
+    if (mChassis && mConfig && !mIsDead) {
+        if (strcmp(mConfig->id, "minibike") == 0) {
+            // 1:1 libgame_x86.so PlayerCarMiniBike::update() (0xffdc2..0xffe39):
+            // Hard angular velocity clamp [-1.5, +1.5] prevents instant backflips on gas!
+            float w = mChassis->GetAngularVelocity();
+            if (w > 1.5f)  mChassis->SetAngularVelocity(1.5f);
+            if (w < -1.5f) mChassis->SetAngularVelocity(-1.5f);
+        } else if (strcmp(mConfig->id, "dragster") == 0) {
+            // 1:1 libgame_x86.so PlayerCarDragster aerodynamic downforce (0xda8a0..0xdaa20)
+            b2Vec2 v = mChassis->GetLinearVelocity();
+            float cAng = mChassis->GetAngle();
+            float fwdSpd = v.x * cosf(cAng) + v.y * sinf(cAng);
+            if (fwdSpd > 0.75f) {
+                int stab1 = (mAWDLevel < 1) ? 1 : ((mAWDLevel > 18) ? 18 : mAWDLevel);
+                float stabFrac = (float)stab1 / 18.0f;
+                float df = clampf((fwdSpd - 0.75f) * (0.45f + 0.55f * stabFrac), 0.0f, 35.0f);
+                mChassis->ApplyForceToCenter(b2Vec2(sinf(cAng) * df, -cosf(cAng) * df), true);
+            }
+        } else if (strcmp(mConfig->id, "bigfinger") == 0) {
+            // 1:1 libgame_x86.so PlayerCarBigFinger downforce (0xd2a5a..0xd2b2e)
+            b2Vec2 v = mChassis->GetLinearVelocity();
+            float cAng = mChassis->GetAngle();
+            float fwdSpd = v.x * cosf(cAng) + v.y * sinf(cAng);
+            if (fwdSpd > 0.75f) {
+                int stab1 = (mSuspensionLevel < 1) ? 1 : ((mSuspensionLevel > 18) ? 18 : mSuspensionLevel);
+                float stabFrac = (float)stab1 / 18.0f;
+                float df = clampf((fwdSpd - 0.75f) * 3.0f * stabFrac, 0.0f, 40.0f);
+                mChassis->ApplyForceToCenter(b2Vec2(sinf(cAng) * df, -cosf(cAng) * df), true);
+            }
+        }
     }
 
     float atmoDensity = 1.0f;
@@ -3919,14 +3963,19 @@ void PlayerCar::Render(float alpha) {
 
     bool isHippie = (strcmp(cid, "hippievan") == 0);
 
-    // 2c. Flexible 4-segment whip antenna BEHIND chassis (Box2D on Monster Truck, Race Car, Screw Finger; procedural on Jeep)
+    // 2c. Flexible 4-segment whip antenna BEHIND chassis (Box2D on Monster Truck, Race Car, Screw Finger, Dune Buggy; procedural on Jeep)
     if (mHasBox2DAntenna && mAntennaBodies[0] && mTexExtraDetail.GetWidth() > 0) {
         const float kPi = 3.14159265f;
         for (int s = 0; s < 4; ++s) {
             if (!mAntennaBodies[s]) continue;
             b2Vec2 segPos = (1.0f - alpha) * mPrevAntenna[s].position + alpha * mAntennaBodies[s]->GetPosition();
             float segAng = LerpAngle(mPrevAntenna[s].angle, mAntennaBodies[s]->GetAngle(), alpha) - kPi;
-            Renderer2D::DrawSprite(&mTexExtraDetail, segPos.x, segPos.y, 0.15f, 0.385f, segAng);
+            if (s == 3 && mTexDuneFlag.GetWidth() > 0) {
+                // 1:1 libgame_x86.so dunebuggy flag centered directly on body 6 (flagpole bar sits at x=0 center of flag.png)
+                Renderer2D::DrawSprite(&mTexDuneFlag, segPos.x, segPos.y, 1.0f, 0.5f, segAng);
+            } else {
+                Renderer2D::DrawSprite(&mTexExtraDetail, segPos.x, segPos.y, 0.15f, 0.385f, segAng);
+            }
         }
     } else if (isJeep && mTexExtraDetail.GetWidth() > 0) {
         b2Vec2 anchorLocal(-1.00f, 0.175f);
@@ -3940,7 +3989,7 @@ void PlayerCar::Render(float alpha) {
         }
     }
 
-    if (mAuxBody && mTexAux.GetWidth() > 0) {
+    if (mAuxBody && mTexAux.GetWidth() > 0 && strcmp(cid, "bigfinger") != 0) {
         b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
         float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
         Renderer2D::DrawSprite(&mTexAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
@@ -4095,6 +4144,13 @@ void PlayerCar::Render(float alpha) {
                 Renderer2D::DrawSprite(drawTex, partWorld.x, partWorld.y, p.width, p.height, chassisAngle);
             }
         }
+    }
+
+    // 4b. BigFinger roll cage in FRONT of body/driver (matching car-icon-bigfinger.png)
+    if (mAuxBody && mTexAux.GetWidth() > 0 && strcmp(cid, "bigfinger") == 0) {
+        b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
+        float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
+        Renderer2D::DrawSprite(&mTexAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
     }
 
     // 4b. ScrewFinger exhaust pipe (Z-order = 2 in libgame.so 0x117206: drawn IN FRONT of hull so curved elbow mounts visibly)

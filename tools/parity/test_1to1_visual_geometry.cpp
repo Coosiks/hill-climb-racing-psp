@@ -126,6 +126,15 @@ int main() {
                 ReportDiff(failures, "geometry", vc.id, buf);
             }
         }
+        // Guard BigFinger driver head visibility (never buried behind red door)
+        if (strcmp(vc.id, "bigfinger") == 0) {
+            float doorTopY = chPos.y + vc.sprite_offset_y + 1.012f;
+            float headY = car.GetDriverHeadBody() ? car.GetDriverHeadBody()->GetPosition().y : -999.0f;
+            if (headY < doorTopY + 0.15f) {
+                snprintf(buf, sizeof(buf), "bigfinger driver occluded by door: headY=%.3f doorTopY=%.3f", headY, doorTopY);
+                ReportDiff(failures, "visibility", vc.id, buf);
+            }
+        }
     }
 
     printf("[3/3] Checking camera speed-zoom formula & garage vehicle IDs...\n");

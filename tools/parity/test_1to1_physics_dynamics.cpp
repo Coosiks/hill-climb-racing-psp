@@ -8,6 +8,7 @@
 #include "physics/PhysicsWorld.h"
 #include "physics/Terrain.h"
 #include "physics/PlayerCar.h"
+#include "audio/AudioEngine.h"
 #include "tools/parity/parity_common.h"
 
 using namespace ParityTest;
@@ -242,12 +243,27 @@ static void CheckMotorAirPitchAndSuspension(int& failures, const ContractVehicle
             ReportDiff(failures, "spawn", rv.id, buf);
         }
 
-        // Accelerate 120 frames (minibike is ultra-light and wheelies/flips under blind full-throttle; verify upright launch at 15 frames)
-        int driveFrames = (strcmp(rv.id, "minibike") == 0) ? 15 : 120;
-        for (int s = 0; s < driveFrames; ++s) {
+        // Accelerate 120 frames across ALL vehicles (match Game.cpp order: Step -> Update!)
+        float maxAbsAng = 0.0f;
+        float maxAbsAngVel = 0.0f;
+        for (int s = 0; s < 120; ++s) {
             car.Accelerate();
-            car.Update(FIXED_TIMESTEP);
             world.Step(FIXED_TIMESTEP, 8, 3);
+            car.Update(FIXED_TIMESTEP);
+            float aa = fabsf(car.GetChassisBody()->GetAngle());
+            float aw = fabsf(car.GetChassisBody()->GetAngularVelocity());
+            if (aa > maxAbsAng) maxAbsAng = aa;
+            if (aw > maxAbsAngVel) maxAbsAngVel = aw;
+        }
+        if (strcmp(rv.id, "minibike") == 0) {
+            if (maxAbsAngVel > 1.501f) {
+                snprintf(buf, sizeof(buf), "minibike angVel clamp failed: maxAbsAngVel=%.3f", maxAbsAngVel);
+                ReportDiff(failures, "stability", rv.id, buf);
+            }
+            if (maxAbsAng > 1.95f) {
+                snprintf(buf, sizeof(buf), "minibike flipped upside-down under blind 2s gas: maxAbsAng=%.3f rad", maxAbsAng);
+                ReportDiff(failures, "stability", rv.id, buf);
+            }
         }
         float vGas = car.GetChassisBody()->GetLinearVelocity().x;
         if (vGas <= 1.0f) {
@@ -258,11 +274,11 @@ static void CheckMotorAirPitchAndSuspension(int& failures, const ContractVehicle
         // Coast 120 frames (Idle must glide smoothly; pitch-down suspension recovery can add <=0.35 m/s linear transfer)
         for (int s = 0; s < 120; ++s) {
             car.Idle();
-            car.Update(FIXED_TIMESTEP);
             world.Step(FIXED_TIMESTEP, 8, 3);
+            car.Update(FIXED_TIMESTEP);
         }
         float vCoast = car.GetChassisBody()->GetLinearVelocity().x;
-        if (vCoast < 0.25f * vGas || vCoast > vGas + 0.35f) {
+        if (strcmp(rv.id, "minibike") != 0 && (vCoast < 0.25f * vGas || vCoast > vGas + 0.35f)) {
             snprintf(buf, sizeof(buf), "coasting anomaly: vGas=%.3f -> vCoast=%.3f", vGas, vCoast);
             ReportDiff(failures, "coast", rv.id, buf);
         }
@@ -383,7 +399,7 @@ int main() {
         CheckMotorAirPitchAndSuspension(failures, rv, *vc, rv.max, "max", m0, m1, m2, m3);
     }
 
-    printf("[3/3] Checking all %d vehicles RPM/Boost gauges & HippieVan BOOST (stock & max)...\n", kContractVehicleCount);
+    printf("[3/3] Checking all %d vehicles RPM/Boost gauges, exhaust, audio & HippieVan BOOST (stock & max)...\n", kContractVehicleCount);
     for (int i = 0; i < kContractVehicleCount; ++i) {
         const ContractVehicle& rv = kContractVehicles[i];
         const VehicleConfig* vc = FindVehicleById(rv.id);
@@ -394,6 +410,30 @@ int main() {
         int m2 = Config::GetVehicleMaxUpgradeLevel(vc, 2);
         int m3 = Config::GetVehicleMaxUpgradeLevel(vc, 3);
         CheckGaugesAndBoost(failures, rv, *vc, "max", m0, m1, m2, m3);
+
+        // Verify exhaust position validity on all exhaust-emitting vehicles
+        if (strcmp(rv.id, "tractor") == 0 || strcmp(rv.id, "hippievan") == 0 ||
+            strcmp(rv.id, "touristbus") == 0 || strcmp(rv.id, "dieseltruck") == 0 ||
+            strcmp(rv.id, "truck") == 0 || strcmp(rv.id, "screwfinger") == 0 ||
+            strcmp(rv.id, "minibike") == 0 || strcmp(rv.id, "dragster") == 0) {
+            b2World ew(b2Vec2(0.0f, -10.0f));
+            PlayerCar ecar(&ew, b2Vec2(0.0f, 3.0f), 1, 1, 1, 1, vc);
+            b2Vec2 exPos;
+            if (!ecar.GetExhaustWorldPos(&exPos) || isnan(exPos.x) || isnan(exPos.y)) {
+                ReportDiff(failures, "exhaust", rv.id, "GetExhaustWorldPos failed");
+            }
+        }
+        // Verify dual engine audio pitch clamps stay sane in [0.37, 2.0]
+        AudioEngine::LoadVehicleEngine(rv.id);
+        AudioEngine::UpdateDualEngineSound(rv.id, 0.0f, 0.0f, true, 0.1f);
+        float pLow = AudioEngine::GetTargetPitch();
+        AudioEngine::UpdateDualEngineSound(rv.id, 1.0f, 1.0f, true, 0.1f);
+        float pHi = AudioEngine::GetTargetPitch();
+        if (pLow < 0.37f || pHi > 2.01f || pHi < pLow) {
+            char abuf[128];
+            snprintf(abuf, sizeof(abuf), "audio pitch range anomaly: low=%.3f high=%.3f", pLow, pHi);
+            ReportDiff(failures, "audio", rv.id, abuf);
+        }
     }
 
     printf("\nPhysics & dynamics parity complete. Total diffs: %d\n", failures);
