@@ -3876,15 +3876,15 @@ void PlayerCar::Update(float dt) {
     // Single-wheel gyro self-balancing & exact 1:1 libgame_x86.so OneWheeler update (0x106982..0x106c09)
     if (isOneWheelerVeh && mChassis) {
         if (!mIsDead && !mOutOfFuel && mThrottleActive) {
-            mOneWheelerTilt = clampf(mOneWheelerTilt + 0.15f, -1.0f, 1.0f);
+            mOneWheelerTilt = clampf(mOneWheelerTilt + 0.06f, -1.0f, 1.0f);
         } else if (!mIsDead && !mOutOfFuel && mBrakeActive) {
-            mOneWheelerTilt = clampf(mOneWheelerTilt - 0.15f, -1.0f, 1.0f);
+            mOneWheelerTilt = clampf(mOneWheelerTilt - 0.06f, -1.0f, 1.0f);
         } else {
-            // Exact idle decay (0x105f48..0x105f88): step toward 0 by 0.1 per frame
-            if (fabsf(mOneWheelerTilt) <= 0.1f) {
+            // Smooth idle decay toward 0
+            if (fabsf(mOneWheelerTilt) <= 0.06f) {
                 mOneWheelerTilt = 0.0f;
             } else {
-                mOneWheelerTilt += (mOneWheelerTilt > 0.0f) ? -0.1f : 0.1f;
+                mOneWheelerTilt += (mOneWheelerTilt > 0.0f) ? -0.06f : 0.06f;
             }
         }
         // Exact 0x106bde..0x106c01: driver actively leans forward/back on gas/brake!

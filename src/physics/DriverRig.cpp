@@ -1112,6 +1112,9 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         bd.type = b2_dynamicBody;
         bd.position = pos;
         bd.angle = angle;
+        // Damp feather-light (density=0.08) ragdoll limbs while alive to prevent start/gas whiplash
+        bd.angularDamping = 20.0f;
+        bd.linearDamping = 6.0f;
         b2Body* b = mWorld->CreateBody(&bd);
         b2PolygonShape poly;
         poly.SetAsBox(hx, hy);
@@ -1134,6 +1137,8 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
     hbd.type = b2_dynamicBody;
     hbd.position = driverOrigin + b2Vec2(0.0f, 0.90f);
     hbd.angle = kPi;
+    hbd.angularDamping = 20.0f;
+    hbd.linearDamping = 6.0f;
     mHead = mWorld->CreateBody(&hbd);
     {
         b2CircleShape circle;
