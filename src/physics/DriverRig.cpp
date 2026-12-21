@@ -1248,11 +1248,12 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         mElbowJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
     }
     {
+        // Exact 1:1 libgame_x86.so hcr_1300_contract.h Joint 8 (hand <-> handlebar grip)
         b2RevoluteJointDef jd;
         jd.bodyA = mLowerArm;
         jd.bodyB = mChassis;
-        jd.localAnchorA.Set(0.0f, -0.30f);
-        jd.localAnchorB = mChassis->GetLocalPoint(mLowerArm->GetWorldPoint(b2Vec2(0.0f, -0.30f)));
+        jd.localAnchorA.Set(0.10f, -0.30f);
+        jd.localAnchorB.Set(0.641785f, 1.162206f);
         jd.enableLimit = false;
         jd.enableMotor = false;
         jd.collideConnected = false;
@@ -1309,8 +1310,8 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.localAnchorB = mShoe->GetLocalPoint(ankleWorld);
         jd.referenceAngle = shoeAng - lowerLegAng;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.5f;
-        jd.upperAngle = 0.5f;
+        jd.lowerAngle = 0.0f;
+        jd.upperAngle = 0.0f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mAnkleJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);

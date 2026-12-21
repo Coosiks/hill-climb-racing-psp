@@ -814,7 +814,8 @@ struct VehiclePartSpec {
 
 void PlayerCar::InitAttachments() {
     static const VehiclePartSpec kPartSpecs[] = {
-        { "tractor",     "assets/car-tractor-steering-wheel.png",NULL, -0.0977f, 1.0719f, 0.8366f, 0.8366f, LAYER_BEHIND_CHASSIS, false, false, false },
+        // Exact 1:1 libgame_x86.so (0x12c5f3..0x12c696 / 0x12c9c0): (130,105) on 256x128 -> (+0.0523, +1.0719)m, 128*0.5/256*6.692572 = 1.6731m
+        { "tractor",     "assets/car-tractor-steering-wheel.png",NULL,  0.0523f, 1.0719f, 1.6731f, 1.6731f, LAYER_BEHIND_CHASSIS, false, false, false },
         { "hippievan",   "assets/car-hippievan-mirror.png",      NULL,  2.105f,  0.960f, 0.341f, 0.776f, LAYER_FRONT_CHASSIS,  false, false, false }
     };
     const char* cid = (mConfig && mConfig->id[0]) ? mConfig->id : "";
@@ -3337,9 +3338,14 @@ void PlayerCar::Update(float dt) {
                 mChassis->ApplyTorque(20.0f * targetOmega * err, true);
             }
         } else if (isOneWheelerVeh && mChassis) {
+            // Exact 1:1 libgame_x86.so PlayerCarOneWheeler::UpdateGas (0x105fea..0x1060a4):
+            // ramps smoothly over frames 20..30 (airFactor) & 5..20 (targetOmega ramp)
             if (mAirFrames > 20) {
-                float err = clampf(5.0f - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
-                mChassis->ApplyTorque(-20.0f * 5.0f * err, true);
+                float airFactor = clampf(((float)mAirFrames - 20.0f) / 10.0f, 0.0f, 1.0f);
+                float ramp = clampf(((float)mAirFrames - 5.0f) / 15.0f, 0.0f, 1.0f);
+                float targetOmega = 5.0f * ramp;
+                float err = clampf(targetOmega - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
+                mChassis->ApplyTorque(-airFactor * targetOmega * 20.0f * err, true);
             }
         } else if (mAirFrames > 5 && mChassis) {
             float err = clampf(1.0f - mChassis->GetAngularVelocity(), 0.0f, 1.0f);
@@ -3489,9 +3495,12 @@ void PlayerCar::Update(float dt) {
             }
 
             if (isOneWheelerVeh && mChassis) {
+                // Exact 1:1 libgame_x86.so PlayerCarOneWheeler::UpdateBrake (0x1060da..0x106189)
                 if (mAirFrames > 10) {
-                    float err = clampf(-5.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
-                    mChassis->ApplyTorque(-20.0f * 5.0f * err, true);
+                    float ramp = clampf(((float)mAirFrames - 5.0f) / 15.0f, 0.0f, 1.0f);
+                    float targetOmega = -5.0f * ramp;
+                    float err = clampf(targetOmega - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
+                    mChassis->ApplyTorque(targetOmega * 20.0f * err, true);
                 }
             } else if (mAirFrames > 5 && mChassis) {
                 float err = clampf(-1.0f - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
@@ -3761,6 +3770,10 @@ void PlayerCar::Update(float dt) {
             // Lightweight visual squish drive signal (0 extra bodies, 0 allocations)
             float targetSquish = (mRearWheel && mAirFrames <= 2) ? (mThrottleActive ? 0.085f : 0.035f) : 0.0f;
             mDragsterRearSquish += (targetSquish - mDragsterRearSquish) * fminf(1.0f, 14.0f * dt);
+        } else if (strcmp(mConfig->id, "tractor") == 0) {
+            // Same zero-extra-body visual tire squish/bulge signal as dragster
+            float targetSquish = (mRearWheel && mAirFrames <= 2) ? (mThrottleActive ? 0.075f : 0.030f) : 0.0f;
+            mDragsterRearSquish += (targetSquish - mDragsterRearSquish) * fminf(1.0f, 14.0f * dt);
         } else if (strcmp(mConfig->id, "bigfinger") == 0) {
             // Exact 1:1 libgame_x86.so PlayerCarBigFinger downforce (0xd2a5a..0xd2b2e)
             b2Vec2 v = mChassis->GetLinearVelocity();
@@ -3839,7 +3852,7 @@ void PlayerCar::Update(float dt) {
         mChassis->ApplyTorque(-mChassis->GetAngularVelocity() * 0.5f * (float)mAWDLevel, true);
     }
 
-    // Single-wheel gyro self-balancing (e.g. OneWheeler): keeps rider upright on hills while permitting flips in air
+    // Single-wheel gyro self-balancing: keeps rider upright on hills while permitting flips/crashes
     if (singleWheel && mChassis && !mIsDead && mAirTime <= 0.08f) {
         float cAng = mChassis->GetAngle();
         while (cAng > 3.14159265f)  cAng -= 6.2831853f;
@@ -4391,6 +4404,7 @@ void PlayerCar::Render(float alpha) {
                 if (mTerrain) {
                     const float kStep = 6.283185307f / 16.0f;
                     bool compressed[16];
+                    float squat = mDragsterRearSquish;
                     for (int k = 0; k < 16; ++k) {
                         compressed[k] = false;
                         float ak = rearAngle + (float)k * kStep;
@@ -4398,19 +4412,22 @@ void PlayerCar::Render(float alpha) {
                         float wx = rearPos.x + cs * softR;
                         float wy = rearPos.y + sn * softR;
                         float gy = mTerrain->GetBridgeOrTerrainHeightAtX(wx);
-                        if (wy < gy && sn < -0.15f) {
-                            float targetR = (gy - rearPos.y) / sn;
-                            float sc = clampf(targetR / softR, 0.72f, 1.0f);
-                            rimScale[k] = sc;
-                            if (sc < 0.98f) compressed[k] = true;
+                        if (sn < -0.15f) {
+                            float effGy = gy + squat * softR;
+                            if (wy < effGy) {
+                                float targetR = (effGy - rearPos.y) / sn;
+                                float sc = clampf(targetR / softR, 0.76f, 1.0f);
+                                rimScale[k] = sc;
+                                if (sc < 0.985f) compressed[k] = true;
+                            }
                         }
                     }
                     for (int k = 0; k < 16; ++k) {
                         if (compressed[k]) {
                             int prev = (k + 15) & 15;
                             int next = (k + 1) & 15;
-                            if (!compressed[prev]) rimScale[prev] = clampf(rimScale[prev] + 0.04f, 0.72f, 1.06f);
-                            if (!compressed[next]) rimScale[next] = clampf(rimScale[next] + 0.04f, 0.72f, 1.06f);
+                            if (!compressed[prev]) rimScale[prev] = clampf(rimScale[prev] + 0.04f, 0.76f, 1.06f);
+                            if (!compressed[next]) rimScale[next] = clampf(rimScale[next] + 0.04f, 0.76f, 1.06f);
                         }
                     }
                 }
