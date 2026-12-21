@@ -1117,9 +1117,10 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         poly.SetAsBox(hx, hy);
         b2FixtureDef fd;
         fd.shape = &poly;
-        fd.density = 0.75f;
-        fd.friction = 0.01f;
-        fd.restitution = 0.08f;
+        // Exact 1:1 hcr_1300_contract.h:174 (density=0.08, friction=0.75, restitution=0.00)
+        fd.density = 0.08f;
+        fd.friction = 0.75f;
+        fd.restitution = 0.0f;
         fd.filter.categoryBits = CAT_TORSO;
         fd.filter.maskBits = CAT_OBSTACLE;
         b->CreateFixture(&fd);
@@ -1139,9 +1140,10 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         circle.m_radius = 0.33f;
         b2FixtureDef hfd;
         hfd.shape = &circle;
-        hfd.density = 0.75f;
-        hfd.friction = 0.01f;
-        hfd.restitution = 0.08f;
+        // Exact 1:1 hcr_1300_contract.h:174 (density=0.08, friction=0.75, restitution=0.00)
+        hfd.density = 0.08f;
+        hfd.friction = 0.75f;
+        hfd.restitution = 0.0f;
         hfd.filter.categoryBits = CAT_DRIVER;
         hfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
         mHead->CreateFixture(&hfd);
