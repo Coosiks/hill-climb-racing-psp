@@ -656,6 +656,12 @@ void Game::OnChassisImpact(float normalImpulse, const b2Vec2& worldPoint) {
     }
 }
 
+void Game::OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint) {
+    if (mCar && mState == STATE_PLAYING) {
+        mCar->OnBodyImpact(body, normalImpulse, worldPoint);
+    }
+}
+
 void Game::Run() {
 #if defined(__PSP__)
     bool firstGarageFrame = true;
@@ -1482,6 +1488,26 @@ void Game::UpdatePlaying(float frameTime) {
             if (revMinusBase < 0.0f) revMinusBase = 0.0f;
             AudioEngine::UpdateRallyCarSound(revMinusBase, mCar->GetRallyBoost(), engineOn);
             AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "dunebuggy") == 0) {
+            float thr = mCar->GetDuneDragThrottleSmooth();
+            float rpmTerm = mCar->GetHudRPMRaw() - thr;
+            if (rpmTerm < 0.0f) rpmTerm = 0.0f;
+            AudioEngine::UpdateDuneBuggySound(rpmTerm, thr, mCar->GetHudBoost(), carActive);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+        } else if (mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "dragster") == 0) {
+            float thr = mCar->GetDuneDragThrottleSmooth();
+            float rpmRaw = mCar->GetHudRPMRaw();
+            float rpmTerm = rpmRaw - thr;
+            if (rpmTerm < 0.0f) rpmTerm = 0.0f;
+            AudioEngine::UpdateDragsterSound(rpmTerm, rpmRaw, thr, carActive);
+            AudioEngine::UpdateTireSqueal(0.0f, 1.0f);
+            b2Vec2 exPos;
+            if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
+                b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
+                ParticleSystem::EmitDragsterExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
+                                                    mCar->GetEngineRev(), mCar->GetHudBoost(),
+                                                    mCar->IsThrottleActive(), carActive, frameTime);
+            }
         } else {
             const char* cid = (mCar->GetConfig() && mCar->GetConfig()->id[0]) ? mCar->GetConfig()->id : "";
             AudioEngine::UpdateDualEngineSound(cid, mCar->GetEngineRev(), mCar->GetHudBoost(), carActive, frameTime);

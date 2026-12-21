@@ -60,7 +60,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mDieselThrottleSmooth(0.0f), mDieselEngineActive(false),
       mIsRallyCar(false), mRallyBoost(0.0f), mRallyRPM(1.0f), mRallyEngineActive(false),
       mAuxBody(NULL), mAuxJoint(NULL), mAuxW(0.0f), mAuxH(0.0f),
-      mBigFingerCageHealth(0.0f), mBigFingerCageMaxHealth(0.0f), mBigFingerCageStage(0), mBigFingerCageBroken(false)
+      mBigFingerCageHealth(0.0f), mBigFingerCageMaxHealth(0.0f), mBigFingerCageStage(0), mBigFingerCageBroken(false),
+      mBigFingerCageFadeTimer(0.0f),
+      mDuneDragThrottleSmooth(0.0f), mDuneGasHeldTime(0.0f),
+      mDragsterWingFactor(0.10f), mDragsterRearSquish(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
@@ -1903,6 +1906,26 @@ void PlayerCar::OnImpact(float normalImpulse, const b2Vec2& worldPoint) {
     }
 }
 
+void PlayerCar::OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint) {
+    (void)worldPoint;
+    if (!mConfig || strcmp(mConfig->id, "bigfinger") != 0 || !mAuxBody || body != mAuxBody) return;
+    if (mBigFingerCageHealth <= 0.0f) return;
+    // Exact 1:1 libgame_x86.so PlayerCarBigFinger cage damage (0xd0272..0xd0444):
+    // Raw normal impulse subtracted directly against mAuxBody; no artificial threshold!
+    mBigFingerCageHealth -= normalImpulse;
+    if (mBigFingerCageHealth < 0.0f) {
+        // 0xd02c6: detach/fade handled in Update() (0xd227a..0xd23bd)
+        return;
+    }
+    if (mBigFingerCageHealth < 0.40f * mBigFingerCageMaxHealth && mBigFingerCageStage != 2) {
+        mBigFingerCageStage = 2;
+        AudioEngine::PlaySFX(SFX_CRASH2);
+    } else if (mBigFingerCageHealth < 0.80f * mBigFingerCageMaxHealth && mBigFingerCageStage != 1) {
+        mBigFingerCageStage = 1;
+        AudioEngine::PlaySFX(SFX_CRASH);
+    }
+}
+
 void PlayerCar::ProcessPendingImpact() {
     if (!mHasPendingImpact || !mChassis) return;
     float imp = mPendingImpactImpulse;
@@ -1910,28 +1933,8 @@ void PlayerCar::ProcessPendingImpact() {
     mHasPendingImpact = false;
     mPendingImpactImpulse = 0.0f;
 
-    if (mConfig && strcmp(mConfig->id, "bigfinger") == 0 && !mBigFingerCageBroken && mAuxBody) {
-        // 1:1 libgame_x86.so PlayerCarBigFinger roll cage durability (0xd0272..0xd0416)
-        b2Vec2 cPos = mChassis->GetPosition();
-        if (pt.y > cPos.y + 0.10f || fabsf(mChassis->GetAngle()) > 1.0f) {
-            mBigFingerCageHealth -= imp;
-            if (mBigFingerCageHealth <= 0.0f) {
-                mBigFingerCageHealth = 0.0f;
-                mBigFingerCageBroken = true;
-                mBigFingerCageStage = 2;
-                if (mAuxJoint && mWorld) {
-                    mWorld->DestroyJoint(mAuxJoint);
-                    mAuxJoint = NULL;
-                }
-                AudioEngine::PlaySFX(SFX_CRASH2);
-            } else if (mBigFingerCageHealth < 0.40f * mBigFingerCageMaxHealth && mBigFingerCageStage < 2) {
-                mBigFingerCageStage = 2;
-                AudioEngine::PlaySFX(SFX_CRASH2);
-            } else if (mBigFingerCageHealth < 0.80f * mBigFingerCageMaxHealth && mBigFingerCageStage < 1) {
-                mBigFingerCageStage = 1;
-                AudioEngine::PlaySFX(SFX_CRASH);
-            }
-        }
+    if (mConfig && strcmp(mConfig->id, "bigfinger") == 0) {
+        // BigFinger cage damage is handled exclusively via OnBodyImpact(mAuxBody, ...) 1:1 with libgame_x86.so!
         return;
     }
 
@@ -3282,7 +3285,8 @@ void PlayerCar::Update(float dt) {
                 frontShare = 0.50f;
             }
             float gasBoostMultRear = isTractorVeh ? (0.5f + 0.5f * rawBoost)
-                : ((strcmp(mConfig->id, "truck") == 0) ? (0.50f + 2.0f * rawBoost) : (0.5f + rawBoost));
+                : ((strcmp(mConfig->id, "truck") == 0) ? (0.50f + 2.0f * rawBoost)
+                : ((strcmp(mConfig->id, "dragster") == 0) ? (1.0f + rawBoost) : (0.5f + rawBoost)));
             float gasBoostMultFront = gasBoostMultRear;
             mRearJoint->SetMotorSpeed(-maxSpeed);
             mRearJoint->SetMaxMotorTorque(engineTorque * gasBoostMultRear * rearShare * rearRatio * airMult);
@@ -3444,7 +3448,7 @@ void PlayerCar::Update(float dt) {
                     }
                     else if (strcmp(mConfig->id, "truck") == 0) { rearShare = 0.30f; frontShare = 0.50f; }
                     else if (strcmp(mConfig->id, "dragster") == 0) { rearShare = 0.50f; frontShare = 0.0f; }
-                    float revBoostMult = 0.5f + 0.5f * rawBoost;
+                    float revBoostMult = (strcmp(mConfig->id, "dragster") == 0) ? (1.0f + rawBoost) : (0.5f + 0.5f * rawBoost);
                     mRearJoint->SetMotorSpeed(maxSpeed);
                     mRearJoint->SetMaxMotorTorque(engineTorque * revBoostMult * rearShare * rearRatio);
                     mRearJoint->EnableMotor(true);
@@ -3584,12 +3588,40 @@ void PlayerCar::Update(float dt) {
                 // 1:1 libgame_x86.so PlayerCarMiniBike (0xff756..0xff7bb): maxB=0.50, rate=0.60
                 maxB = 0.50f;
                 rate = 0.60f;
+            } else if (strcmp(id, "dragster") == 0) {
+                // 1:1 libgame_x86.so PlayerCarDragster (0xda274..0xda2e3, 0xdaac5..0xdab25)
+                maxB = 1.5f * powf(1.15f, eng);
+                rate = 1.2f * powf(1.10f, eng);
             }
             bool gasActive = (mThrottleActive || mBrakeActive) && !mOutOfFuel && !mIsDead;
+            if (strcmp(id, "dunebuggy") == 0) {
+                if (gasActive) {
+                    mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth + 10.0f * dt, 0.0f, 1.0f);
+                    mDuneGasHeldTime += dt;
+                } else {
+                    mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth - 10.0f * dt, 0.0f, 1.0f);
+                    // 1:1 libgame_x86.so dunebuggy turbo-flutter (0xdbeda..0xdbf8b)
+                    if (mHudBoost > 0.6f && mDuneGasHeldTime > 0.25f) {
+                        AudioEngine::PlaySFX(SFX_TURBO_BLOWOFF);
+                    }
+                    mDuneGasHeldTime = 0.0f;
+                }
+            } else if (strcmp(id, "dragster") == 0) {
+                if (gasActive) {
+                    mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth + 10.0f * dt, 0.0f, 1.0f);
+                    mDragsterWingFactor = 1.0f;
+                } else {
+                    mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth - 10.0f * dt, 0.0f, 1.0f);
+                    mDragsterWingFactor = clampf(mDragsterWingFactor - 30.0f * dt, 0.05f, 1.0f);
+                }
+            }
             if (gasActive) {
                 mHudBoost = clampf(mHudBoost + (0.35f + mBoostK * mHudBoost) * rate * dt, 0.0f, maxB);
             } else if (slowDecay) {
                 mHudBoost = clampf(mHudBoost - (0.05f + 1.45f * mHudBoost) * dt, 0.0f, maxB);
+            } else if (strcmp(id, "dragster") == 0) {
+                // 1:1 libgame_x86.so dragster boost decay (0xdaf4..0xdb1c)
+                mHudBoost = clampf(mHudBoost - (0.15f + 4.5f * mHudBoost) * dt, 0.0f, maxB);
             } else {
                 mHudBoost = clampf(mHudBoost - (1.0f + 4.0f * mHudBoost) * dt, 0.0f, maxB);
             }
@@ -3648,26 +3680,67 @@ void PlayerCar::Update(float dt) {
             if (w > 1.5f)  mChassis->SetAngularVelocity(1.5f);
             if (w < -1.5f) mChassis->SetAngularVelocity(-1.5f);
         } else if (strcmp(mConfig->id, "dragster") == 0) {
-            // 1:1 libgame_x86.so PlayerCarDragster aerodynamic downforce (0xda8a0..0xdaa20)
-            b2Vec2 v = mChassis->GetLinearVelocity();
-            float cAng = mChassis->GetAngle();
-            float fwdSpd = v.x * cosf(cAng) + v.y * sinf(cAng);
-            if (fwdSpd > 0.75f) {
-                int stab1 = (mAWDLevel < 1) ? 1 : ((mAWDLevel > 18) ? 18 : mAWDLevel);
-                float stabFrac = (float)stab1 / 18.0f;
-                float df = clampf((fwdSpd - 0.75f) * (0.45f + 0.55f * stabFrac), 0.0f, 35.0f);
-                mChassis->ApplyForceToCenter(b2Vec2(sinf(cAng) * df, -cosf(cAng) * df), true);
+            // Exact 1:1 libgame_x86.so PlayerCarDragster aerodynamic downforce (0xda743..0xdaa63, 0xda386..0xda3c2)
+            if (mAuxBody) {
+                b2Vec2 v = mChassis->GetLinearVelocity();
+                float speed = v.Length();
+                float cAng = mChassis->GetAngle();
+                if (speed > 1.19209e-7f) {
+                    b2Vec2 velN = (1.0f / speed) * v;
+                    float fwdDot = velN.x * cosf(cAng) + velN.y * sinf(cAng);
+                    float speedTerm = clampf(speed - 3.0f, 0.0f, 150.0f);
+                    float angleTerm = clampf((fwdDot - 0.75f) * 3.0f, 0.0f, 1.0f);
+                    int stab1 = (mAWDLevel < 1) ? 1 : ((mAWDLevel > 18) ? 18 : mAWDLevel);
+                    float scalar = 7.0f * (float)stab1 / 15.0f;
+                    float forceMag = angleTerm * speedTerm * scalar;
+                    if (forceMag > 0.0f) {
+                        b2Vec2 downForce(sinf(cAng) * forceMag, -cosf(cAng) * forceMag);
+                        b2Vec2 appPt = mChassis->GetWorldPoint(b2Vec2((1.0f - mDragsterWingFactor) * (-0.45f), 0.0f));
+                        mChassis->ApplyForce(downForce, appPt, true);
+                    }
+                }
             }
+            // Lightweight visual squish drive signal (0 extra bodies, 0 allocations)
+            float targetSquish = (mRearWheel && mAirFrames <= 2) ? (mThrottleActive ? 0.085f : 0.035f) : 0.0f;
+            mDragsterRearSquish += (targetSquish - mDragsterRearSquish) * fminf(1.0f, 14.0f * dt);
         } else if (strcmp(mConfig->id, "bigfinger") == 0) {
-            // 1:1 libgame_x86.so PlayerCarBigFinger downforce (0xd2a5a..0xd2b2e)
+            // Exact 1:1 libgame_x86.so PlayerCarBigFinger downforce (0xd2a5a..0xd2b2e)
             b2Vec2 v = mChassis->GetLinearVelocity();
-            float cAng = mChassis->GetAngle();
-            float fwdSpd = v.x * cosf(cAng) + v.y * sinf(cAng);
-            if (fwdSpd > 0.75f) {
+            float speed = v.Length();
+            if (speed > 1.19209e-7f) {
+                float cAng = mChassis->GetAngle();
+                b2Vec2 velN = (1.0f / speed) * v;
+                float fwdDot = velN.x * cosf(cAng) + velN.y * sinf(cAng);
+                float angleTerm = clampf((fwdDot - 0.75f) * 3.0f, 0.0f, 1.0f);
                 int stab1 = (mSuspensionLevel < 1) ? 1 : ((mSuspensionLevel > 18) ? 18 : mSuspensionLevel);
-                float stabFrac = (float)stab1 / 18.0f;
-                float df = clampf((fwdSpd - 0.75f) * 3.0f * stabFrac, 0.0f, 40.0f);
-                mChassis->ApplyForceToCenter(b2Vec2(sinf(cAng) * df, -cosf(cAng) * df), true);
+                float df = angleTerm * (1.75f * (float)stab1 / 18.0f);
+                if (df > 0.0f) {
+                    mChassis->ApplyForceToCenter(b2Vec2(sinf(cAng) * df, -cosf(cAng) * df), true);
+                }
+            }
+            // Exact 1:1 libgame_x86.so BigFinger roll cage detach & 6s fade (0xd227a..0xd23bd)
+            if (mAuxBody && mBigFingerCageHealth < 0.0f) {
+                if (!mBigFingerCageBroken) {
+                    mBigFingerCageBroken = true;
+                    if (mAuxJoint && mWorld) {
+                        mWorld->DestroyJoint(mAuxJoint);
+                        mAuxJoint = NULL;
+                    }
+                    b2Fixture* fx = mAuxBody->GetFixtureList();
+                    if (fx) {
+                        b2Filter filt = fx->GetFilterData();
+                        filt.groupIndex = 0;
+                        fx->SetFilterData(filt);
+                    }
+                    mBigFingerCageFadeTimer = 6.0f;
+                    AudioEngine::PlaySFX(SFX_CRASH2);
+                } else {
+                    mBigFingerCageFadeTimer -= dt;
+                    if (mBigFingerCageFadeTimer <= 0.0f && mWorld) {
+                        mWorld->DestroyBody(mAuxBody);
+                        mAuxBody = NULL;
+                    }
+                }
             }
         }
     }
@@ -4027,11 +4100,16 @@ void PlayerCar::Render(float alpha) {
         b2Vec2 aPos = (1.0f - alpha) * mPrevAux.position + alpha * mAuxBody->GetPosition();
         float aAng = LerpAngle(mPrevAux.angle, mAuxBody->GetAngle(), alpha);
         Texture* drawAux = &mTexAux;
+        unsigned int auxCol = 0xFFFFFFFFu;
         if (strcmp(cid, "bigfinger") == 0) {
             if (mBigFingerCageStage == 1 && mTexAuxDmg[0].GetWidth() > 0) drawAux = &mTexAuxDmg[0];
             else if (mBigFingerCageStage >= 2 && mTexAuxDmg[1].GetWidth() > 0) drawAux = &mTexAuxDmg[1];
+            if (mBigFingerCageBroken && mBigFingerCageFadeTimer < 2.0f) {
+                float fade = clampf(mBigFingerCageFadeTimer * 0.5f, 0.0f, 1.0f);
+                auxCol = ((unsigned int)(fade * 255.0f) << 24) | 0x00FFFFFFu;
+            }
         }
-        Renderer2D::DrawSprite(drawAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng);
+        Renderer2D::DrawSprite(drawAux, aPos.x, aPos.y, mAuxW, mAuxH, aAng, auxCol);
     }
 
     if (mTractorExhaustBody && mTexTractorExhaust.GetWidth() > 0) {
@@ -4275,6 +4353,43 @@ void PlayerCar::Render(float alpha) {
                             int next = (k + 1) & 15;
                             if (!compressed[prev]) rimScale[prev] = clampf(rimScale[prev] + 0.04f, 0.72f, 1.06f);
                             if (!compressed[next]) rimScale[next] = clampf(rimScale[next] + 0.04f, 0.72f, 1.06f);
+                        }
+                    }
+                }
+                Renderer2D::DrawSoftWheel(&mTexTire, rearPos.x, rearPos.y, softR, rearAngle, rimScale);
+            } else if (strcmp(cid, "dragster") == 0) {
+                // Lightweight zero-extra-body deformable ("мятое") rear drag slick using single 16-tri batch
+                const float softR = rearRadius * 1.075f;
+                float rimScale[16];
+                for (int k = 0; k < 16; ++k) rimScale[k] = 1.0f;
+                if (mTerrain) {
+                    const float kStep = 6.283185307f / 16.0f;
+                    bool compressed[16];
+                    float squat = mDragsterRearSquish;
+                    for (int k = 0; k < 16; ++k) {
+                        compressed[k] = false;
+                        float ak = rearAngle + (float)k * kStep;
+                        float cs = cosf(ak), sn = sinf(ak);
+                        float wx = rearPos.x + cs * softR;
+                        float wy = rearPos.y + sn * softR;
+                        float gy = mTerrain->GetBridgeOrTerrainHeightAtX(wx);
+                        if (sn < -0.15f) {
+                            float effGy = gy + squat * softR;
+                            if (wy < effGy) {
+                                float targetR = (effGy - rearPos.y) / sn;
+                                float sc = clampf(targetR / softR, 0.80f, 1.0f);
+                                rimScale[k] = sc;
+                                if (sc < 0.985f) compressed[k] = true;
+                            }
+                        }
+                    }
+                    // Subtle sidewall bulge next to flattened contact patch
+                    for (int k = 0; k < 16; ++k) {
+                        if (compressed[k]) {
+                            int prev = (k + 15) & 15;
+                            int next = (k + 1) & 15;
+                            if (!compressed[prev]) rimScale[prev] = clampf(rimScale[prev] + 0.035f, 0.80f, 1.05f);
+                            if (!compressed[next]) rimScale[next] = clampf(rimScale[next] + 0.035f, 0.80f, 1.05f);
                         }
                     }
                 }

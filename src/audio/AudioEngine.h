@@ -51,6 +51,8 @@ public:
     static void UpdateAmbulanceEngineSound(float speed, bool airborne, float wheelRpm, float throttle, bool active, float dt = 0.0166667f);
     static void UpdateDieselTruckSound(float revMinusBase, float throttleSmooth, float turbo, bool engineOn);
     static void UpdateRallyCarSound(float revMinusBase, float boost, bool engineOn);
+    static void UpdateDuneBuggySound(float rpmMinusThrottle, float throttle, float boost, bool engineOn);
+    static void UpdateDragsterSound(float rpmMinusThrottle, float hudRpm, float throttleSmooth, bool engineOn);
     static void UpdateTurboSound(float boostRatio, bool active);
     static void StartSiren(bool isAmbulance);
     static void StopSiren();

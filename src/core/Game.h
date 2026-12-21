@@ -165,6 +165,7 @@ public:
     virtual void OnCoinCollected(int value);
     virtual void OnFuelCollected();
     virtual void OnChassisImpact(float normalImpulse, const b2Vec2& worldPoint);
+    virtual void OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint);
 
     // Race management & testability helpers (T-033, T-133)
     void StartRace();

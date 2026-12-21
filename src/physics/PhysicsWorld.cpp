@@ -182,18 +182,23 @@ void PhysicsWorld::PostSolve(b2Contact* contact, const b2ContactImpulse* impulse
         }
     }
 
-    // Report strong chassis-vs-terrain/obstacle impacts so breakable parts can detach into DebrisPool
-    if (mListener && normalImp >= 5.5f) {
+    // Report chassis/attachment impacts so BigFinger roll cage (no 5.5 threshold in libgame) & breakable parts react 1:1
+    if (mListener && normalImp >= 0.05f) {
         b2Fixture* fixA = contact->GetFixtureA();
         b2Fixture* fixB = contact->GetFixtureB();
         if (fixA && fixB && !fixA->IsSensor() && !fixB->IsSensor()) {
             uint16 catA = fixA->GetFilterData().categoryBits;
             uint16 catB = fixB->GetFilterData().categoryBits;
-            if ((catA == CAT_CHASSIS && (catB & (CAT_TERRAIN | CAT_OBSTACLE)) != 0) ||
-                (catB == CAT_CHASSIS && (catA & (CAT_TERRAIN | CAT_OBSTACLE)) != 0)) {
+            bool aIsChassis = (catA == CAT_CHASSIS && (catB & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
+            bool bIsChassis = (catB == CAT_CHASSIS && (catA & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
+            if (aIsChassis || bIsChassis) {
                 b2WorldManifold wm;
                 contact->GetWorldManifold(&wm);
-                mListener->OnChassisImpact(normalImp, wm.points[0]);
+                b2Body* hitBody = aIsChassis ? fixA->GetBody() : fixB->GetBody();
+                mListener->OnBodyImpact(hitBody, normalImp, wm.points[0]);
+                if (normalImp >= 5.5f) {
+                    mListener->OnChassisImpact(normalImp, wm.points[0]);
+                }
             }
         }
     }

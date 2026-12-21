@@ -956,14 +956,8 @@ void AudioEngine::UpdateDualEngineSound(const char* vehicleId, float rev, float 
     if (sDualAudioStyle == 1) {
         // 1:1 turbo / supercharger layer (jeep, motocross, quadbike, monster_truck, race_car, screwfinger, dunebuggy)
         if (vehicleId && strcmp(vehicleId, "dunebuggy") == 0) {
-            // 1:1 libgame_x86.so dunebuggy (0xdc057..0xdc197): quiet diesel base + prominent supercharger whine!
-            mEngineGain = 0.14f + 0.20f * r;
-            float sg = 0.22f + 0.45f * b + 0.18f * r;
-            if (sg > 0.72f) sg = 0.72f;
-            mTurboGain = sg;
-            mTurboPitch = 0.55f + 0.55f * b + 0.25f * r;
-            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
-            mTurboActive = true;
+            // Fallback if UpdateDuneBuggySound is not called directly; matches libgame_x86.so (0xdbfd0..0xdc197)
+            UpdateDuneBuggySound(r * 6.0f, r, b, active);
         } else {
             float g = (0.05f + 0.5f * b);
             if (g > 1.0f) g = 1.0f;
@@ -992,14 +986,7 @@ void AudioEngine::UpdateDualEngineSound(const char* vehicleId, float rev, float 
     } else if (sDualAudioStyle == 4) {
         // 1:1 engine-roar secondary layer (bigfinger, dragster) — 0xdab82..0xdacb4
         if (vehicleId && strcmp(vehicleId, "dragster") == 0) {
-            mEngineGain = 0.95f + 0.25f * b;
-            if (mEngineGain > 1.0f) mEngineGain = 1.0f;
-            float rg = (0.35f + 0.75f * b) * 0.55f * (0.45f + 0.55f * r);
-            if (rg > 0.75f) rg = 0.75f;
-            mTurboGain = rg;
-            mTurboPitch = 0.50f + 0.75f * r + 0.12f * b;
-            if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
-            mTurboActive = (mTurboGain > 0.005f);
+            UpdateDragsterSound(r * 8.0f, 1.0f + r * 6.0f, r, active);
         } else {
             float g = 0.12f + 0.65f * r + 0.25f * b;
             if (g > 1.0f) g = 1.0f;
@@ -1116,6 +1103,64 @@ void AudioEngine::UpdateRallyCarSound(float revMinusBase, float boost, bool engi
         if (tc > 1.0f) tc = 1.0f;
         mTurboPitch = 0.75f + 0.5f * boost;
         mTurboGain = tc * 0.35f * 0.40f;
+        mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
+    }
+}
+
+void AudioEngine::UpdateDuneBuggySound(float rpmMinusThrottle, float throttle, float boost, bool engineOn) {
+    // Exact 1:1 libgame_x86.so PlayerCarDuneBuggy (0xdbfd0..0xdc197)
+    mEngineActive = engineOn;
+    float t = (throttle < 0.0f) ? 0.0f : ((throttle > 1.0f) ? 1.0f : throttle);
+    float p = 0.5f + rpmMinusThrottle * 0.15f;
+    if (p < 0.5f) p = 0.5f;
+    if (p > 2.0f) p = 2.0f;
+    mTargetPitch = p;
+    mEnginePitch = p;
+    // Compensate 180/256 mixer scale so engine-diesel : supercharger ratio matches OpenAL 1:1
+    float engVol = 0.25f * t + (0.7f - (p - 0.5f) / 8.5f) * 0.15f * 0.3f;
+    mEngineGain = engineOn ? (engVol * (256.0f / 180.0f)) : 0.0f;
+
+    if (!engineOn) {
+        mTurboActive = false;
+        mTurboGain = 0.0f;
+        mTurboPitch = 1.0f;
+    } else {
+        float b = (boost < 0.0f) ? 0.0f : boost;
+        float tc = 0.05f + 0.5f * b;
+        if (tc > 1.0f) tc = 1.0f;
+        mTurboPitch = 0.5f + 0.5f * b;
+        if (mTurboPitch > 2.0f) mTurboPitch = 2.0f;
+        mTurboGain = tc * 0.35f * 0.20f;
+        mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
+    }
+}
+
+void AudioEngine::UpdateDragsterSound(float rpmMinusThrottle, float hudRpm, float throttleSmooth, bool engineOn) {
+    // Exact 1:1 libgame_x86.so PlayerCarDragster (0xdab4f..0xdacb4)
+    mEngineActive = engineOn;
+    float t = (throttleSmooth < 0.0f) ? 0.0f : ((throttleSmooth > 1.0f) ? 1.0f : throttleSmooth);
+    float p = 0.95f + rpmMinusThrottle * 0.055f;
+    if (p < 0.5f) p = 0.5f;
+    if (p > 2.0f) p = 2.0f;
+    mTargetPitch = p;
+    mEnginePitch = p;
+    float engVol = 0.95f + 0.35f * t;
+    if (engVol > 1.0f) engVol = 1.0f;
+    mEngineGain = engineOn ? (engVol * (256.0f / 180.0f)) : 0.0f;
+
+    if (!engineOn) {
+        mTurboActive = false;
+        mTurboGain = 0.0f;
+        mTurboPitch = 1.0f;
+    } else {
+        float rp = 0.5f + rpmMinusThrottle * 0.075f;
+        if (rp < 0.5f) rp = 0.5f;
+        if (rp > 2.0f) rp = 2.0f;
+        float hr = (hudRpm < 0.0f) ? 0.0f : hudRpm;
+        float rg = (0.35f + 0.75f * t) * hr * 0.55f;
+        if (rg > 1.0f) rg = 1.0f;
+        mTurboPitch = rp;
+        mTurboGain = rg;
         mTurboActive = (mTurboBuffer.samples != NULL && mTurboBuffer.sampleCount > 1 && mTurboGain > 0.001f);
     }
 }

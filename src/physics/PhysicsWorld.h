@@ -11,6 +11,7 @@ public:
     virtual void OnCoinCollected(int value) = 0;
     virtual void OnFuelCollected() = 0;
     virtual void OnChassisImpact(float normalImpulse, const b2Vec2& worldPoint) { (void)normalImpulse; (void)worldPoint; }
+    virtual void OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint) { (void)body; (void)normalImpulse; (void)worldPoint; }
 };
 
 class Terrain;

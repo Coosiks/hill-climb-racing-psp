@@ -886,31 +886,31 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         poly.SetAsBox(hx, hy);
         b2FixtureDef fd;
         fd.shape = &poly;
-        fd.density = 0.75f;
-        fd.friction = 0.2f;
-        fd.restitution = 0.01f;
+        fd.density = isMini ? 0.01f : 0.75f;
+        fd.friction = isMini ? 0.75f : 0.2f;
+        fd.restitution = isMini ? 0.0f : 0.01f;
         fd.filter.categoryBits = CAT_TORSO;
         fd.filter.maskBits = CAT_OBSTACLE;
         b->CreateFixture(&fd);
         return b;
     };
 
-    // 1. Torso & 2. Head (0x0d3cd2..0x0d41e2)
-    mTorso = makeBoxBody(driverOrigin + b2Vec2(0.0f, 0.30f), kPi, 0.30f, 0.30f);
+    // 1. Torso & 2. Head (1:1 libgame_x86.so new5_dump.json for minibike; 0x0d3cd2..0x0d41e2 for motocross)
+    mTorso = makeBoxBody(driverOrigin + b2Vec2(0.0f, 0.30f), isMini ? 2.94159f : kPi, 0.30f, 0.30f);
 
     b2BodyDef hbd;
     hbd.type = b2_dynamicBody;
     hbd.position = driverOrigin + b2Vec2(0.0f, 0.90f);
-    hbd.angle = kPi;
+    hbd.angle = isMini ? 2.94159f : kPi;
     mHead = mWorld->CreateBody(&hbd);
     {
         b2CircleShape circle;
         circle.m_radius = 0.33f;
         b2FixtureDef hfd;
         hfd.shape = &circle;
-        hfd.density = 0.75f;
-        hfd.friction = 0.2f;
-        hfd.restitution = 0.01f;
+        hfd.density = isMini ? 0.01f : 0.75f;
+        hfd.friction = isMini ? 0.75f : 0.2f;
+        hfd.restitution = isMini ? 0.0f : 0.01f;
         hfd.filter.categoryBits = CAT_DRIVER;
         hfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
         mHead->CreateFixture(&hfd);
@@ -925,8 +925,8 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.localAnchorB.Set(0.0f, 0.30f);
         jd.referenceAngle = kPi;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.4f;
-        jd.upperAngle = 0.4f;
+        jd.lowerAngle = isMini ? -0.6f : -0.4f;
+        jd.upperAngle = isMini ?  0.2f :  0.4f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mHipJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -952,7 +952,7 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mHead;
         jd.localAnchorA.Set(0.0f, -0.30f);
         jd.localAnchorB.Set(0.0f, 0.30f);
-        jd.referenceAngle = 0.0f;
+        jd.referenceAngle = isMini ? 0.087266f : 0.0f;
         jd.enableLimit = true;
         jd.lowerAngle = isMini ? -0.55f : -0.4f;
         jd.upperAngle = isMini ?  0.15f :  0.4f;
@@ -974,35 +974,37 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         mHeadDistJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
     }
 
-    // 3. Upper Arm & Joint 5: Shoulder Revolute (0x0d41e8..0x0d43f2)
-    mUpperArm = makeBoxBody(mTorso->GetWorldPoint(b2Vec2(0.0f, 0.0f)), 0.349066f, 0.10f, 0.25f);
+    // 3. Upper Arm & Joint 5: Shoulder Revolute (1:1 new5_dump.json for minibike)
+    mUpperArm = makeBoxBody(isMini ? (startPos + b2Vec2(-0.40f, 0.75f)) : mTorso->GetWorldPoint(b2Vec2(0.0f, 0.0f)),
+                            isMini ? 0.174533f : 0.349066f, 0.10f, 0.25f);
     {
         b2RevoluteJointDef jd;
         jd.bodyA = mTorso;
         jd.bodyB = mUpperArm;
         jd.localAnchorA.Set(0.0f, -0.25f);
         jd.localAnchorB.Set(0.0f, 0.25f);
-        jd.referenceAngle = -kPi;
+        jd.referenceAngle = isMini ? 0.0f : -kPi;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.785398f;
-        jd.upperAngle = kPi;
+        jd.lowerAngle = isMini ? -0.349066f : -0.785398f;
+        jd.upperAngle = isMini ?  0.349066f :  kPi;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mShoulderJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
     }
 
-    // 4. Lower Arm & Joints 6 (Elbow) & 7 (Hand-Handlebar) (0x0d43f2..0x0d46d7)
-    mLowerArm = makeBoxBody(mUpperArm->GetWorldPoint(b2Vec2(0.30f, -0.25f)), 1.91986f, 0.10f, 0.30f);
+    // 4. Lower Arm & Joints 6 (Elbow) & 7 (Hand-Handlebar)
+    mLowerArm = makeBoxBody(isMini ? (startPos + b2Vec2(-0.061146f, 0.555893f)) : mUpperArm->GetWorldPoint(b2Vec2(0.30f, -0.25f)),
+                            isMini ? 1.745329f : 1.91986f, 0.10f, 0.30f);
     {
         b2RevoluteJointDef jd;
         jd.bodyA = mUpperArm;
         jd.bodyB = mLowerArm;
         jd.localAnchorA.Set(0.0f, -0.30f);
         jd.localAnchorB.Set(0.0f, 0.30f);
-        jd.referenceAngle = 1.570796f;
+        jd.referenceAngle = isMini ? 1.047198f : 1.570796f;
         jd.enableLimit = true;
-        jd.lowerAngle = -1.570796f;
-        jd.upperAngle = 0.0f;
+        jd.lowerAngle = isMini ? -0.436332f : -1.570796f;
+        jd.upperAngle = isMini ?  0.436332f :  0.0f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mElbowJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1013,7 +1015,8 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mChassis;
         jd.localAnchorA.Set(0.10f, -0.30f);
         if (isMini) {
-            jd.localAnchorB.Set(0.35f, 0.36f);
+            // Exact 1:1 libgame_x86.so new5_dump.json J8 handlebar grip anchor
+            jd.localAnchorB.Set(0.435873f, 0.50137f);
         } else {
             jd.localAnchorB = mChassis->GetLocalPoint(mLowerArm->GetWorldPoint(b2Vec2(0.10f, -0.30f)));
         }
@@ -1023,52 +1026,59 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         mHandBarJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
     }
 
-    // 5. Upper Leg & Joint 8: Hip-Thigh Revolute (0x0d46d7..0x0d48d1)
-    mUpperLeg = makeBoxBody(mTorso->GetWorldPoint(b2Vec2(-0.22f, 0.40f)), 1.39626f, 0.175f, 0.325f);
+    // 5. Upper Leg & Joint 8: Hip-Thigh Revolute
+    mUpperLeg = makeBoxBody(isMini ? (startPos + b2Vec2(-0.263854f, 0.314266f)) : mTorso->GetWorldPoint(b2Vec2(-0.22f, 0.40f)),
+                            isMini ? 1.745329f : 1.39626f, 0.175f, 0.325f);
     {
         b2RevoluteJointDef jd;
         jd.bodyA = mTorso;
         jd.bodyB = mUpperLeg;
-        jd.localAnchorA.Set(0.0f, 0.40f);
+        jd.localAnchorA.Set(isMini ? 0.05f : 0.0f, 0.40f);
         jd.localAnchorB.Set(0.0f, 0.325f);
-        jd.referenceAngle = -kPi;
+        jd.referenceAngle = isMini ? -3.141587f : -kPi;
         jd.enableLimit = true;
         jd.lowerAngle = -0.785398f;
-        jd.upperAngle = 2.26893f;
+        jd.upperAngle = 2.268928f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mHipThighJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
     }
 
-    // 6. Lower Leg & Joint 9: Knee Revolute (0x0d48d1..0x0d4ad6)
-    mLowerLeg = makeBoxBody(mUpperLeg->GetWorldPoint(b2Vec2(-0.325f, -0.2275f)), -0.872665f, 0.175f, 0.325f);
+    // 6. Lower Leg & Joint 9: Knee Revolute
+    mLowerLeg = makeBoxBody(isMini ? (startPos + b2Vec2(0.016625f, 0.033708f)) : mUpperLeg->GetWorldPoint(b2Vec2(-0.325f, -0.2275f)),
+                            isMini ? -0.698132f : -0.872665f, 0.175f, 0.325f);
     {
         b2RevoluteJointDef jd;
         jd.bodyA = mUpperLeg;
         jd.bodyB = mLowerLeg;
         jd.localAnchorA.Set(0.0f, -0.2275f);
         jd.localAnchorB.Set(0.0f, 0.325f);
-        jd.referenceAngle = -kPi;
+        jd.referenceAngle = isMini ? -3.141587f : -kPi;
         jd.enableLimit = true;
         jd.lowerAngle = 0.523599f;
-        jd.upperAngle = kPi;
+        jd.upperAngle = isMini ? 1.570796f : kPi;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mKneeJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
     }
 
-    // 7. Shoe & Joints 10 (Ankle) & 11 (Foot-Chassis) (0x0d4ad6..0x0d4df7)
-    mShoe = makeBoxBody(mLowerLeg->GetWorldPoint(b2Vec2(0.125f, -0.375f)), -0.610865f, 0.25f, 0.10f);
+    // 7. Shoe & Joints 10 (Ankle) & 11 (Foot-Chassis)
+    mShoe = makeBoxBody(isMini ? (startPos + b2Vec2(-0.128665f, -0.333907f)) : mLowerLeg->GetWorldPoint(b2Vec2(0.125f, -0.375f)),
+                        -0.610865f, 0.25f, 0.10f);
     {
         b2RevoluteJointDef jd;
         jd.bodyA = mLowerLeg;
         jd.bodyB = mShoe;
         jd.localAnchorA.Set(0.0f, -0.325f);
-        jd.localAnchorB = mShoe->GetLocalPoint(mLowerLeg->GetWorldPoint(b2Vec2(0.0f, -0.325f)));
-        jd.referenceAngle = -kPi;
+        if (isMini) {
+            jd.localAnchorB.Set(-0.120167f, 0.060704f);
+        } else {
+            jd.localAnchorB = mShoe->GetLocalPoint(mLowerLeg->GetWorldPoint(b2Vec2(0.0f, -0.325f)));
+        }
+        jd.referenceAngle = isMini ? -3.141587f : -kPi;
         jd.enableLimit = true;
-        jd.lowerAngle = 2.61799f;
-        jd.upperAngle = 3.49066f;
+        jd.lowerAngle = 2.617994f;
+        jd.upperAngle = 3.490659f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mAnkleJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1078,7 +1088,12 @@ void DriverRig::InitBikeRagdoll(const b2Vec2& startPos) {
         jd.bodyA = mShoe;
         jd.bodyB = mChassis;
         jd.localAnchorA.Set(0.0f, 0.0f);
-        jd.localAnchorB = mChassis->GetLocalPoint(mShoe->GetWorldPoint(b2Vec2(0.0f, 0.0f)));
+        if (isMini) {
+            // Exact 1:1 libgame_x86.so new5_dump.json J12 footpeg anchor
+            jd.localAnchorB.Set(-0.24338f, -0.497738f);
+        } else {
+            jd.localAnchorB = mChassis->GetLocalPoint(mShoe->GetWorldPoint(b2Vec2(0.0f, 0.0f)));
+        }
         jd.enableLimit = false;
         jd.enableMotor = false;
         jd.collideConnected = false;

@@ -49,6 +49,8 @@ public:
     }
     float GetBoostGauge() const;
     float GetHudBoost() const { return mHudBoost; }
+    float GetHudRPMRaw() const { return mHudRPM; }
+    float GetDuneDragThrottleSmooth() const { return mDuneDragThrottleSmooth; }
     bool IsDieselTruck() const { return mIsDieselTruck; }
     float GetDieselTurbo() const { return mIsDieselTruck ? mDieselTurbo : 0.0f; }
     float GetDieselEngineRev() const { return mIsDieselTruck ? mDieselEngineRev : 0.0f; }
@@ -107,6 +109,7 @@ public:
     bool IsBrakeActive() const { return mBrakeActive; }
     void Kill();
     void OnImpact(float normalImpulse, const b2Vec2& worldPoint);
+    void OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint);
     bool GetExhaustWorldPos(b2Vec2* outPos) const;
     bool IsEmergencyLampIntact() const;
     int GetActiveDebrisCount() const;
@@ -504,6 +507,11 @@ private:
     float mBigFingerCageMaxHealth;
     int mBigFingerCageStage;
     bool mBigFingerCageBroken;
+    float mBigFingerCageFadeTimer;
+    float mDuneDragThrottleSmooth;
+    float mDuneGasHeldTime;
+    float mDragsterWingFactor;
+    float mDragsterRearSquish;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;
