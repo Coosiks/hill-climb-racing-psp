@@ -61,6 +61,7 @@ public:
 
     void CapturePreviousTransforms();
     void Update(float dt, bool throttleActive, bool brakeActive, const Terrain* terrain = NULL);
+    void SetOneWheelerTilt(float tilt);
     void Kill(const b2Vec2& chassisVel);
     void BreakPassengerNecks();
     void Render(float alpha, const b2Vec2& chassisPos, float chassisAngle, bool drawOverOnly, bool passPassengersOnly = false, bool ejectedOnly = false);

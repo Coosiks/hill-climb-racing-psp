@@ -278,7 +278,9 @@ static void CheckMotorAirPitchAndSuspension(int& failures, const ContractVehicle
             car.Update(FIXED_TIMESTEP);
         }
         float vCoast = car.GetChassisBody()->GetLinearVelocity().x;
-        if (strcmp(rv.id, "minibike") != 0 && (vCoast < 0.25f * vGas || vCoast > vGas + 0.35f)) {
+        // OneWheeler is a Segway-style self-balancing unicycle: on Idle its gyro pulls tilt->0° and actively brakes the wheel.
+        if (strcmp(rv.id, "minibike") != 0 && strcmp(rv.id, "onewheeler") != 0 &&
+            (vCoast < 0.25f * vGas || vCoast > vGas + 0.35f)) {
             snprintf(buf, sizeof(buf), "coasting anomaly: vGas=%.3f -> vCoast=%.3f", vGas, vCoast);
             ReportDiff(failures, "coast", rv.id, buf);
         }

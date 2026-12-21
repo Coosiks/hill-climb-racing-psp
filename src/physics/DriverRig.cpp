@@ -1220,9 +1220,9 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mUpperArm;
         jd.localAnchorA.Set(0.0f, -0.25f);
         jd.localAnchorB.Set(0.0f, 0.25f);
-        jd.referenceAngle = upperArmAng - kPi;
+        jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
-        jd.lowerAngle = -4.1888f;
+        jd.lowerAngle = -4.18879f;
         jd.upperAngle = 0.087266f;
         jd.enableMotor = false;
         jd.collideConnected = false;
@@ -1239,10 +1239,10 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mLowerArm;
         jd.localAnchorA.Set(0.0f, -0.30f);
         jd.localAnchorB.Set(0.0f, 0.30f);
-        jd.referenceAngle = lowerArmAng - upperArmAng;
+        jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
-        jd.lowerAngle = 0.17453f;
-        jd.upperAngle = 2.0944f;
+        jd.lowerAngle = 0.174533f;
+        jd.upperAngle = 2.094395f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mElbowJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1270,10 +1270,10 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mUpperLeg;
         jd.localAnchorA.Set(0.0f, 0.40f);
         jd.localAnchorB.Set(0.0f, 0.325f);
-        jd.referenceAngle = upperLegAng - kPi;
+        jd.referenceAngle = -kPi;
         jd.enableLimit = true;
-        jd.lowerAngle = -0.7854f;
-        jd.upperAngle = 2.2689f;
+        jd.lowerAngle = -0.785398f;
+        jd.upperAngle = 2.268928f;
         jd.enableMotor = false;
         jd.collideConnected = false;
         mHipThighJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&jd);
@@ -1289,9 +1289,9 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mLowerLeg;
         jd.localAnchorA.Set(0.0f, -0.2275f);
         jd.localAnchorB.Set(0.0f, 0.325f);
-        jd.referenceAngle = lowerLegAng - upperLegAng;
+        jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
-        jd.lowerAngle = -1.3963f;
+        jd.lowerAngle = -1.396263f;
         jd.upperAngle = -0.087266f;
         jd.enableMotor = false;
         jd.collideConnected = false;
@@ -1308,7 +1308,7 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         jd.bodyB = mShoe;
         jd.localAnchorA.Set(0.0f, -0.325f);
         jd.localAnchorB = mShoe->GetLocalPoint(ankleWorld);
-        jd.referenceAngle = shoeAng - lowerLegAng;
+        jd.referenceAngle = 0.0f;
         jd.enableLimit = true;
         jd.lowerAngle = 0.0f;
         jd.upperAngle = 0.0f;
@@ -1521,6 +1521,15 @@ void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Te
         mHead->ApplyTorque(tauNeck, true);
         mTorso->ApplyTorque(-tauNeck, true);
     }
+}
+
+void DriverRig::SetOneWheelerTilt(float tilt) {
+    if (!mIsOneWheeler || !mTorsoDistJoint || mIsDead) return;
+    // Exact 1:1 libgame_x86.so PlayerCarOneWheeler::update (0x106be5..0x106c01)
+    float clampedTilt = (tilt < -1.0f) ? -1.0f : ((tilt > 1.0f) ? 1.0f : tilt);
+    mTorsoDistJoint->SetLength(0.85f - 0.25f * clampedTilt);
+    if (mTorso) mTorso->SetAwake(true);
+    if (mHead) mHead->SetAwake(true);
 }
 
 void DriverRig::BreakPassengerNecks() {

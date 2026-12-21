@@ -63,7 +63,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mBigFingerCageHealth(0.0f), mBigFingerCageMaxHealth(0.0f), mBigFingerCageStage(0), mBigFingerCageBroken(false),
       mBigFingerCageFadeTimer(0.0f),
       mDuneDragThrottleSmooth(0.0f), mDuneGasHeldTime(0.0f),
-      mDragsterWingFactor(0.10f), mDragsterRearSquish(0.0f)
+      mDragsterWingFactor(0.10f), mDragsterRearSquish(0.0f),
+      mOneWheelerTilt(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
@@ -3280,6 +3281,10 @@ void PlayerCar::Update(float dt) {
                 mFrontJoint->SetMaxMotorTorque(frontTrq);
                 mFrontJoint->EnableMotor(true);
             }
+        } else if (isOneWheelerVeh) {
+            // Exact 1:1 libgame_x86.so PlayerCarOneWheeler::UpdateGas (0x105f98):
+            // Does NOT drive wheel motor directly; gyro/lean Update() (0x106b35) drives wheel when mAirFrames <= 9.
+            mRearJoint->EnableMotor(false);
         } else if (singleWheel || !mFrontJoint) {
             float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
             float rearRatio = clampf(maxSpeed - rearOmega, 0.0f, 1.0f);
@@ -3352,7 +3357,23 @@ void PlayerCar::Update(float dt) {
             mChassis->ApplyTorque(airTorque * err, true);
         }
     } else if (mBrakeActive && !mOutOfFuel) {
-        if (isBikeQuad) {
+        if (isOneWheelerVeh) {
+            // Exact 1:1 libgame_x86.so PlayerCarOneWheeler::UpdateBrake (0x1060b8..0x10622d)
+            float vx = mChassis->GetLinearVelocity().x;
+            if (vx > 2.5f) {
+                mRearJoint->SetMaxMotorTorque((mAirFrames <= 5) ? 10.0f : 0.5f);
+                mRearJoint->SetMotorSpeed(0.0f);
+                mRearJoint->EnableMotor(true);
+            } else {
+                mRearJoint->EnableMotor(false);
+            }
+            if (mChassis && mAirFrames > 10) {
+                float ramp = clampf(((float)mAirFrames - 5.0f) / 15.0f, 0.0f, 1.0f);
+                float targetOmega = -5.0f * ramp;
+                float err = clampf(targetOmega - mChassis->GetAngularVelocity(), -1.0f, 0.0f);
+                mChassis->ApplyTorque(targetOmega * 20.0f * err, true);
+            }
+        } else if (isBikeQuad) {
             float forwardSpeed = mChassis->GetLinearVelocity().x;
             if (forwardSpeed > 2.5f) {
                 float brkTrq = (mAirFrames <= 5) ? 20.0f : 1.0f;
@@ -3852,8 +3873,39 @@ void PlayerCar::Update(float dt) {
         mChassis->ApplyTorque(-mChassis->GetAngularVelocity() * 0.5f * (float)mAWDLevel, true);
     }
 
-    // Single-wheel gyro self-balancing: keeps rider upright on hills while permitting flips/crashes
-    if (singleWheel && mChassis && !mIsDead && mAirTime <= 0.08f) {
+    // Single-wheel gyro self-balancing & exact 1:1 libgame_x86.so OneWheeler update (0x106982..0x106c09)
+    if (isOneWheelerVeh && mChassis) {
+        if (!mIsDead && !mOutOfFuel && mThrottleActive) {
+            mOneWheelerTilt = clampf(mOneWheelerTilt + 0.15f, -1.0f, 1.0f);
+        } else if (!mIsDead && !mOutOfFuel && mBrakeActive) {
+            mOneWheelerTilt = clampf(mOneWheelerTilt - 0.15f, -1.0f, 1.0f);
+        } else {
+            // Exact idle decay (0x105f48..0x105f88): step toward 0 by 0.1 per frame
+            if (fabsf(mOneWheelerTilt) <= 0.1f) {
+                mOneWheelerTilt = 0.0f;
+            } else {
+                mOneWheelerTilt += (mOneWheelerTilt > 0.0f) ? -0.1f : 0.1f;
+            }
+        }
+        // Exact 0x106bde..0x106c01: driver actively leans forward/back on gas/brake!
+        mDriver.SetOneWheelerTilt(mOneWheelerTilt);
+        // Exact 0x106c06..0x106c09: mChassis->m_angularDamping = 52.0f (prevents runaway air flips & centrifugal wheel fling!)
+        mChassis->SetAngularDamping(52.0f);
+
+        if (!mIsDead && mAirFrames <= 9 && mRearJoint) {
+            float cAng = WrapAnglePi(mChassis->GetAngle());
+            float targetAng = WrapAnglePi(cAng + 20.0f * mOneWheelerTilt * 0.0174532925f);
+            // Exact 0x106af0..0x106b30: [esi+0x230]=10.0 * 0.9 * -80.0 = -720.0
+            mChassis->ApplyTorque(-720.0f * targetAng, true);
+            // Exact 0x106b35..0x106bd9: Segway tilt-driven motor with exact eng1 upgrade scaling!
+            float throttle = clampf((-cAng * 57.2957795f) / 50.0f, -1.0f, 1.0f);
+            float owMaxSpeed = 25.0f * powf(1.067f, (float)eng1);
+            float owMaxTorque = 5.0f * powf(1.106f, (float)eng1);
+            mRearJoint->SetMaxMotorTorque(owMaxTorque);
+            mRearJoint->SetMotorSpeed((!mOutOfFuel && mFuel > 0.0f) ? (-owMaxSpeed * throttle) : 0.0f);
+            mRearJoint->EnableMotor(true);
+        }
+    } else if (singleWheel && mChassis && !mIsDead && mAirTime <= 0.08f) {
         float cAng = mChassis->GetAngle();
         while (cAng > 3.14159265f)  cAng -= 6.2831853f;
         while (cAng < -3.14159265f) cAng += 6.2831853f;
@@ -3880,13 +3932,13 @@ void PlayerCar::Update(float dt) {
             }
             if (wheelsInMud == 0) {
                 mChassis->SetLinearDamping(mBaseChassisLinearDamping);
-                mChassis->SetAngularDamping(mBaseChassisAngularDamping);
+                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping);
             } else if (wheelsInMud == 1) {
                 mChassis->SetLinearDamping(mBaseChassisLinearDamping + 0.5f * mudDamping);
-                mChassis->SetAngularDamping(mBaseChassisAngularDamping);
+                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping);
             } else {
                 mChassis->SetLinearDamping(mBaseChassisLinearDamping + mudDamping);
-                mChassis->SetAngularDamping(mBaseChassisAngularDamping + mudDamping);
+                mChassis->SetAngularDamping((isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping) + mudDamping);
             }
         }
     }

@@ -513,6 +513,7 @@ private:
     float mDuneGasHeldTime;
     float mDragsterWingFactor;
     float mDragsterRearSquish;
+    float mOneWheelerTilt;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;
