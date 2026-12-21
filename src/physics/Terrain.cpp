@@ -132,7 +132,15 @@ Terrain::Terrain(b2World* world, StageType stageType)
     }
 
     if (mStageConfig && mStageConfig->has_mud_pools != 0) {
-        mTexLiquid.LoadPNG("assets/mud.png");
+        const char* liquidPath = "assets/mud.png";
+        if (mStageType == STAGE_VOLCANO) {
+            liquidPath = "assets/lava.png";
+        } else if (mStageType == STAGE_BEACH) {
+            liquidPath = "assets/water.png";
+        }
+        if (!mTexLiquid.LoadPNG(liquidPath)) {
+            mTexLiquid.LoadPNG("assets/mud.png");
+        }
     }
 
     // Collectibles & scenic record flag

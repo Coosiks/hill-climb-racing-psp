@@ -196,6 +196,36 @@ void ParticleSystem::EmitWheelDirt(float wheelX, float wheelY, float wheelVx, fl
         case STAGE_MUDPOOL:
             dirtColor = 0xD0102030; // Dark viscous swamp mud
             break;
+        case STAGE_XMAS:
+            dirtColor = 0xD8FFFFFF; // Crisp holiday snow
+            break;
+        case STAGE_ALIENPLANET:
+            dirtColor = 0xD0905070; // Alien violet-slate dust
+            break;
+        case STAGE_ARCTICCAVE:
+            dirtColor = 0xD0FFE8D0; // Pale icy blue-white frost
+            break;
+        case STAGE_VOLCANO:
+            dirtColor = 0xD0202848; // Volcanic ash & warm ember grit
+            break;
+        case STAGE_BEACH:
+            dirtColor = 0xD080C8E8; // Light warm beach sand
+            break;
+        case STAGE_ROLLERCOASTER:
+            dirtColor = 0xC0506078; // Track grit
+            break;
+        case STAGE_NIGHT:
+            dirtColor = 0xD0384840; // Cool dark earth
+            break;
+        case STAGE_ROOFTOPS:
+            dirtColor = 0xC0606068; // Concrete / tar gravel
+            break;
+        case STAGE_HAUNTED:
+            dirtColor = 0xD0283828; // Dark mossy grave dirt
+            break;
+        case STAGE_NORTHPOLE:
+            dirtColor = 0xD8FFF8F0; // Crisp arctic snow
+            break;
         case STAGE_COUNTRYSIDE:
         default:
             dirtColor = 0xD0306080; // Earth brown dirt

@@ -130,6 +130,17 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
             AddLayer(cfg->bg_mid_texture, 0.30f, 0.0f, 1.0f, 1.0f, 120.0f, 75.0f, 0.0f, 0.0f, 0xE8FFFFFF, false, false, 4);
         }
     }
+
+    // Stage 1 atmospheric parallax backdrops for stages 10..19 where source assets exist
+    if (stgCount <= 0) {
+        if (mStageType == STAGE_HAUNTED) {
+            AddLayer("assets/moon-halloween.png", 0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 22.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
+            AddLayer("assets/haunted-bg.png",     0.12f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xE0FFFFFF, true,  false, 1);
+        } else if (mStageType == STAGE_NORTHPOLE) {
+            AddLayer("assets/moon-northpole.png", 0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 22.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
+            AddLayer("assets/northpole-bg.png",   0.14f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xE8FFFFFF, true,  false, 1);
+        }
+    }
 }
 
 void StageParallax::Update(float dt) {

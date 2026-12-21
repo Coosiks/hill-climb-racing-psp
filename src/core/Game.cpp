@@ -1534,7 +1534,8 @@ void Game::UpdatePlaying(float frameTime) {
 
         if (mCar->GetConfig() && (strcmp(mCar->GetConfig()->id, "policecar") == 0 || strcmp(mCar->GetConfig()->id, "ambulance") == 0)) {
             StageType st = mTerrain ? mTerrain->GetStageType() : STAGE_COUNTRYSIDE;
-            bool hardSurface = (st == STAGE_HIGHWAY || st == STAGE_CAVE || st == STAGE_MARS);
+            bool hardSurface = (st == STAGE_HIGHWAY || st == STAGE_CAVE || st == STAGE_MARS ||
+                                st == STAGE_ROOFTOPS || st == STAGE_ROLLERCOASTER);
             float squealGain = 0.0f;
             if (hardSurface && !mCar->IsDead()) {
                 bool brakingSkid = mCar->IsEmergencyBrakingSkid();
