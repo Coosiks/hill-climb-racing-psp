@@ -28,6 +28,8 @@ enum SoundEffect {
     SFX_AMBULANCE_SIREN,
     SFX_BEEP,
     SFX_TURBO_BLOWOFF,
+    SFX_TURBO_FLUTTER,
+    SFX_STEAM_RELEASE,
     SFX_COUNT
 };
 
@@ -44,6 +46,7 @@ public:
     static void Shutdown();
 
     static void PlaySFX(SoundEffect sfx);
+    static void PlaySFXVolPitch(SoundEffect sfx, float vol, float pitch);
     static void UpdateEngineSound(float rev, bool active, float dt = 0.0166667f);
     static void UpdateDualEngineSound(const char* vehicleId, float rev, float boost, bool active, float dt = 0.0166667f);
     static void UpdateElectricEngineSound(float throttleSmooth, float wheelRpm, bool active, float dt = 0.0166667f);
@@ -110,6 +113,8 @@ private:
     static float mMusicVolume;
     static float mSFXVolume;
     static volatile int mSfxQueue[8];
+    static volatile float mSfxQueueVol[8];
+    static volatile float mSfxQueuePitch[8];
     static volatile int mSfxQueueHead;
     static volatile int mSfxQueueTail;
     static float mSirenPitch;

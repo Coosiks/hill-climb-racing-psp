@@ -28,6 +28,12 @@ void AudioEngine::PlaySFX(SoundEffect sfx) {
     (void)sfx;
 }
 
+void AudioEngine::PlaySFXVolPitch(SoundEffect sfx, float vol, float pitch) {
+    (void)sfx;
+    (void)vol;
+    (void)pitch;
+}
+
 // ============================================================================
 // Zero-dependency RGBA8888 PNG Writer (uncompressed zlib DEFLATE stored blocks)
 // ============================================================================

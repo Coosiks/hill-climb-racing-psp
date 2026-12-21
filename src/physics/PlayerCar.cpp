@@ -2528,6 +2528,28 @@ float PlayerCar::GetFuelConsumptionMultiplier() const {
     return 1.0f;
 }
 
+float PlayerCar::GetFuelDrainFactor() const {
+    if (!mConfig) return 1.0f;
+    const char* cid = mConfig->id;
+    // Exact 1:1 PlayerCar vtable[20] fuel drain factor called in GameLayer::update (0x7f4cd: mFuel -= dt * 2.5 * vt[20]())
+    if (strcmp(cid, "tractor") == 0)     return 1.20f - 0.70f * (float)(mTireLevel - 1) / 19.0f;
+    if (strcmp(cid, "hippievan") == 0)   return (1.50f - 1.05f * (float)mAWDLevel / 20.0f) * mHippieBoostMult;
+    if (strcmp(cid, "touristbus") == 0)  return 1.50f - 1.10f * (float)mAWDLevel / 26.0f;
+    if (strcmp(cid, "onewheeler") == 0)  return 1.50f - 1.20f * (float)mAWDLevel / 26.0f;
+    if (strcmp(cid, "screwfinger") == 0) return 1.54f - 0.90f * (float)mAWDLevel / 21.0f;
+    if (mIsPoliceCar)                    return 1.50f - 1.10f * (float)mAWDLevel / 26.0f;
+    if (mIsAmbulance)                    return 1.50f - 0.92f * (float)mAWDLevel / 25.0f;
+    if (mIsElectric)                     return 1.00f - 0.35f * (float)mSuspensionLevel / 21.0f;
+    if (mIsDieselTruck)                  return 1.50f - 0.90f * (float)mAWDLevel / 21.0f;
+    if (strcmp(cid, "dunebuggy") == 0)   return 1.65f - 0.90f * (float)mAWDLevel / 21.0f;
+    if (strcmp(cid, "truck") == 0)       return 1.50f - 1.04f * (float)mAWDLevel / 26.0f;
+    if (strcmp(cid, "minibike") == 0)    return 1.20f - 0.03f * (float)mAWDLevel;
+    if (strcmp(cid, "bigfinger") == 0)   return 1.65f - 0.90f * (float)mAWDLevel / 21.0f;
+    if (strcmp(cid, "dragster") == 0)    return 1.40f - 0.70f * (float)(mTireLevel - 1) / 19.0f;
+    // jeep, motocross, monster_truck, race_car, quadbike, rallycar -> default 0xc3196 (1.0f)
+    return 1.0f;
+}
+
 void PlayerCar::Update(float dt) {
     ProcessPendingImpact();
     UpdatePoliceParts(dt);
@@ -3487,9 +3509,9 @@ void PlayerCar::Update(float dt) {
         }
     }
 
-    // 4. Fuel consumption (1:1 HCR 1.30.0: constant 2.5 * GetFuelConsumptionMultiplier() per sec)
+    // 4. Fuel consumption (1:1 HCR 1.30.0 GameLayer::update 0x7f4cd: mFuel -= dt * 2.5 * vt[20]())
     if (mFuel > 0.0f) {
-        float drain = 2.5f * GetFuelConsumptionMultiplier();
+        float drain = 2.5f * GetFuelDrainFactor();
         mFuel -= drain * dt;
         if (mFuel <= 0.0f) {
             mFuel = 0.0f;
@@ -3548,6 +3570,8 @@ void PlayerCar::Update(float dt) {
             if (!mHippieBoostActive && mHippieBoostTimer > mHippieBoostCooldown && mAirFrames == 0) {
                 mHippieBoostActive = true;
                 mHippieBoostTimer = 0.0f;
+                // 1:1 libgame_x86.so PlayerCarHippieVan (0x0e79d8..0x0e7a02)
+                AudioEngine::PlaySFXVolPitch(SFX_STEAM_RELEASE, 1.0f, 1.0f);
             } else if (mHippieBoostActive && mHippieBoostTimer > mHippieBoostDuration) {
                 mHippieBoostActive = false;
                 mHippieBoostTimer = 0.0f;
@@ -3594,17 +3618,17 @@ void PlayerCar::Update(float dt) {
                 rate = 1.2f * powf(1.10f, eng);
             }
             bool gasActive = (mThrottleActive || mBrakeActive) && !mOutOfFuel && !mIsDead;
+            // Exact 1:1 libgame_x86.so turbo-flutter.ogg on all 7 vehicles that use it (NO upgrade gate;
+            // triggers on gas release when mBoost > 0.6f && gasHeldTime > 0.25f)
+            bool hasFlutter = (strcmp(id, "dunebuggy") == 0 || strcmp(id, "bigfinger") == 0 ||
+                               strcmp(id, "screwfinger") == 0 || strcmp(id, "monster_truck") == 0 ||
+                               strcmp(id, "jeep") == 0 || strcmp(id, "motocross") == 0 ||
+                               strcmp(id, "quadbike") == 0);
             if (strcmp(id, "dunebuggy") == 0) {
                 if (gasActive) {
                     mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth + 10.0f * dt, 0.0f, 1.0f);
-                    mDuneGasHeldTime += dt;
                 } else {
                     mDuneDragThrottleSmooth = clampf(mDuneDragThrottleSmooth - 10.0f * dt, 0.0f, 1.0f);
-                    // 1:1 libgame_x86.so dunebuggy turbo-flutter (0xdbeda..0xdbf8b)
-                    if (mHudBoost > 0.6f && mDuneGasHeldTime > 0.25f) {
-                        AudioEngine::PlaySFX(SFX_TURBO_BLOWOFF);
-                    }
-                    mDuneGasHeldTime = 0.0f;
                 }
             } else if (strcmp(id, "dragster") == 0) {
                 if (gasActive) {
@@ -3615,8 +3639,34 @@ void PlayerCar::Update(float dt) {
                     mDragsterWingFactor = clampf(mDragsterWingFactor - 30.0f * dt, 0.05f, 1.0f);
                 }
             }
+            if (hasFlutter) {
+                if (gasActive) {
+                    mDuneGasHeldTime += dt;
+                } else {
+                    if (mHudBoost > 0.6f && mDuneGasHeldTime > 0.25f) {
+                        float c = clampf((mHudBoost - 0.3f) / 1.5f, 0.0f, 1.0f);
+                        float vol = 0.0f;
+                        float pitch = 2.0f;
+                        if (strcmp(id, "dunebuggy") == 0 || strcmp(id, "bigfinger") == 0) {
+                            vol = c * 1.1f * 0.2f * 0.4f; // 0x0dbf50 / 0x0d2541 (max 0.088)
+                        } else if (strcmp(id, "screwfinger") == 0) {
+                            vol = c * 1.1f * 0.45f * 0.5f; // 0x1180ec (max 0.2475)
+                        } else if (strcmp(id, "monster_truck") == 0) {
+                            vol = c * 1.1f * 0.6f * 0.5f; // 0x10093f (max 0.330)
+                        } else if (strcmp(id, "jeep") == 0) {
+                            vol = c * 1.1f * 0.4f; // 0x0f559d (max 0.440)
+                            pitch = 2.0f - (mHudBoost - 0.8f) * 0.3f;
+                        } else { // motocross (0x0d36ce) / quadbike (0x10e4ca)
+                            vol = c * 0.6f; // max 0.600
+                        }
+                        AudioEngine::PlaySFXVolPitch(SFX_TURBO_FLUTTER, vol, pitch);
+                    }
+                    mDuneGasHeldTime = 0.0f;
+                }
+            }
             if (gasActive) {
-                mHudBoost = clampf(mHudBoost + (0.35f + mBoostK * mHudBoost) * rate * dt, 0.0f, maxB);
+                float boostBase = (strcmp(id, "dragster") == 0) ? 1.65f : 0.35f; // 0xdaad1: dragster uses 1.65f!
+                mHudBoost = clampf(mHudBoost + (boostBase + mBoostK * mHudBoost) * rate * dt, 0.0f, maxB);
             } else if (slowDecay) {
                 mHudBoost = clampf(mHudBoost - (0.05f + 1.45f * mHudBoost) * dt, 0.0f, maxB);
             } else if (strcmp(id, "dragster") == 0) {
@@ -3680,8 +3730,16 @@ void PlayerCar::Update(float dt) {
             if (w > 1.5f)  mChassis->SetAngularVelocity(1.5f);
             if (w < -1.5f) mChassis->SetAngularVelocity(-1.5f);
         } else if (strcmp(mConfig->id, "dragster") == 0) {
-            // Exact 1:1 libgame_x86.so PlayerCarDragster aerodynamic downforce (0xda743..0xdaa63, 0xda386..0xda3c2)
-            if (mAuxBody) {
+            // Exact 1:1 libgame_x86.so PlayerCarDragster wing detach (0xda428..0xda494, called at 0xda6cd)
+            if (mAuxJoint && mWorld) {
+                float jAng = ((b2RevoluteJoint*)mAuxJoint)->GetJointAngle();
+                if (jAng < -0.3f || jAng > 0.3f) {
+                    mWorld->DestroyJoint(mAuxJoint);
+                    mAuxJoint = NULL;
+                }
+            }
+            // Exact 1:1 libgame_x86.so PlayerCarDragster aerodynamic downforce (0xda743 checks mAuxJoint != NULL!)
+            if (mAuxJoint) {
                 b2Vec2 v = mChassis->GetLinearVelocity();
                 float speed = v.Length();
                 float cAng = mChassis->GetAngle();

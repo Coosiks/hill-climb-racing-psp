@@ -1160,13 +1160,13 @@ void DriverRig::InitOneWheelerRagdoll(const b2Vec2& startPos) {
         djd.collideConnected = false;
         mOneWheelerSupportJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
     }
-    // Joint 2: Chassis-Torso Rope Joint (maxLength=2.0f)
+    // Joint 2: Chassis-Torso Rope Joint (0x106f62..0x106fdf: anchorB = bodyB local center (0,0), maxLength=2.0f)
     {
         b2RopeJointDef rjd;
         rjd.bodyA = mChassis;
         rjd.bodyB = mTorso;
         rjd.localAnchorA.Set(-2.0f, 2.0f);
-        rjd.localAnchorB = mChassis->GetLocalPoint(mTorso->GetPosition());
+        rjd.localAnchorB.Set(0.0f, 0.0f);
         rjd.maxLength = 2.0f;
         rjd.collideConnected = false;
         mOneWheelerRopeJoint = mWorld->CreateJoint(&rjd);

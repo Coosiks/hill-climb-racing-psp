@@ -98,7 +98,8 @@ public:
     bool IsSirenActive() const { return mSirenActive; }
     float GetFuel() const { return mFuel; }
     float GetMaxFuel() const { return mMaxFuel; }
-    float GetFuelConsumptionMultiplier() const;
+    float GetFuelConsumptionMultiplier() const; // vtable[27]
+    float GetFuelDrainFactor() const;           // vtable[20] (exact GameLayer::update fuel drain)
     const VehicleConfig* GetConfig() const { return mConfig; }
     int GetEngineLevel() const { return mEngineLevel; }
     void AddFuel(float amount);

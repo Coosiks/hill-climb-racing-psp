@@ -38,6 +38,8 @@ bool AudioEngine::mPaused = false;
 float AudioEngine::mMusicVolume = 1.0f;
 float AudioEngine::mSFXVolume = 1.0f;
 volatile int AudioEngine::mSfxQueue[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+volatile float AudioEngine::mSfxQueueVol[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+volatile float AudioEngine::mSfxQueuePitch[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
 volatile int AudioEngine::mSfxQueueHead = 0;
 volatile int AudioEngine::mSfxQueueTail = 0;
 
@@ -45,6 +47,7 @@ struct SfxVoice {
     int sfxIndex;
     uint64_t posFP;
     unsigned int stepFP;
+    float gain;
     bool active;
 };
 #define MAX_SFX_VOICES 6
@@ -64,12 +67,15 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
                                const SoundBuffer& squealBuf, bool squealActive, float squealGain, float squealPitch,
                                uint64_t& squealPosFP,
                                const SoundBuffer* sfxBuffers, float sfxVolume,
-                               volatile int* qBuf, volatile int& qHead, volatile int& qTail,
+                               volatile int* qBuf, volatile float* qVol, volatile float* qPitch,
+                               volatile int& qHead, volatile int& qTail,
                                SfxVoice* voices, uint64_t& enginePosFP, uint64_t& turboPosFP) {
     // Drain pending SFX trigger queue into active voices (round-robin reuse if full)
     while (qTail != qHead) {
         __sync_synchronize();
         int sfxIdx = qBuf[qTail];
+        float sfxGain = qVol[qTail];
+        float sfxPitch = qPitch[qTail];
         __sync_synchronize();
         qTail = (qTail + 1) & 7;
         if (sfxIdx >= 0 && sfxIdx < SFX_COUNT && sfxBuffers[sfxIdx].samples && sfxBuffers[sfxIdx].sampleCount > 0) {
@@ -82,11 +88,15 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             }
             if (slot < 0) slot = oldestSlot;
             float rate = (sfxBuffers[sfxIdx].sampleRate > 0) ? ((float)sfxBuffers[sfxIdx].sampleRate / 44100.0f) : 0.5f;
-            float sfxPitch = (sfxIdx == SFX_TURBO_BLOWOFF) ? 1.5f : 1.0f;
+            if (sfxPitch < 0.1f) sfxPitch = 0.1f;
+            if (sfxPitch > 4.0f) sfxPitch = 4.0f;
+            if (sfxGain < 0.0f) sfxGain = 0.0f;
+            if (sfxGain > 1.5f) sfxGain = 1.5f;
             voices[slot].sfxIndex = sfxIdx;
             voices[slot].posFP = 0;
             voices[slot].stepFP = (unsigned int)(rate * sfxPitch * 65536.0f);
             if (voices[slot].stepFP == 0) voices[slot].stepFP = 32768;
+            voices[slot].gain = sfxGain;
             voices[slot].active = true;
         }
     }
@@ -236,7 +246,9 @@ static void MixEngineAndVoices(short* outputBuffer, int samplesCount,
             unsigned int frac = voices[v].posFP & 0xFFFF;
             int s0 = (sfx.channels == 1) ? sfx.samples[idx0] : sfx.samples[idx0 * 2];
             int s1 = (sfx.channels == 1) ? sfx.samples[idx1] : sfx.samples[idx1 * 2];
-            int voiceVol = (voices[v].sfxIndex == SFX_SIREN || voices[v].sfxIndex == SFX_AMBULANCE_SIREN) ? ((sfxVol * 102) >> 8) : sfxVol;
+            int voiceVol = (voices[v].sfxIndex == SFX_SIREN || voices[v].sfxIndex == SFX_AMBULANCE_SIREN)
+                ? ((sfxVol * 102) >> 8)
+                : (int)((float)sfxVol * voices[v].gain);
             int sfxSample = ((s0 + (((s1 - s0) * (int)frac) >> 16)) * voiceVol) >> 8;
             int left = outputBuffer[i * 2 + 0] + sfxSample;
             int right = outputBuffer[i * 2 + 1] + sfxSample;
@@ -286,6 +298,7 @@ static void ClearSfxState(volatile int& qHead, volatile int& qTail, SfxVoice* vo
     for (int v = 0; v < MAX_SFX_VOICES; ++v) {
         voices[v].active = false;
         voices[v].posFP = 0;
+        voices[v].gain = 1.0f;
         voices[v].sfxIndex = 0;
     }
 }
@@ -508,7 +521,7 @@ int AudioEngine::AudioThread(SceSize args, void* argp) {
                                mSquealBuffer, activeSqueal, mSquealGain, mSquealPitch,
                                sSharedSquealPosFP,
                                mSfxBuffers, mSFXVolume,
-                               mSfxQueue, mSfxQueueHead, mSfxQueueTail,
+                               mSfxQueue, mSfxQueueVol, mSfxQueuePitch, mSfxQueueHead, mSfxQueueTail,
                                sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
         }
         sAudioInEngineMix = false;
@@ -578,6 +591,8 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
     LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
+    LoadAudioFile("assets/audio/turbo-flutter",   &mSfxBuffers[SFX_TURBO_FLUTTER]);
+    LoadAudioFile("assets/audio/steam-release",   &mSfxBuffers[SFX_STEAM_RELEASE]);
 
     mAudioRunning = true;
     mAudioThreadId = sceKernelCreateThread("hcr_audio", AudioThread, 0x12, 0x10000, THREAD_ATTR_USER | THREAD_ATTR_VFPU, NULL);
@@ -637,7 +652,7 @@ void AudioEngine::AudioCallback(void* userdata, Uint8* stream, int len) {
                        mSquealBuffer, activeSqueal, mSquealGain, mSquealPitch,
                        sSharedSquealPosFP,
                        mSfxBuffers, mSFXVolume,
-                       mSfxQueue, mSfxQueueHead, mSfxQueueTail,
+                       mSfxQueue, mSfxQueueVol, mSfxQueuePitch, mSfxQueueHead, mSfxQueueTail,
                        sSfxVoices, sSharedEnginePosFP, sSharedTurboPosFP);
 
     // 3. Mix Streaming Music Channel (T-132, H17c lock-free SPSC with linear interpolation)
@@ -686,6 +701,8 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/ambulance-siren", &mSfxBuffers[SFX_AMBULANCE_SIREN]);
     LoadAudioFile("assets/audio/beep",            &mSfxBuffers[SFX_BEEP]);
     LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
+    LoadAudioFile("assets/audio/turbo-flutter",   &mSfxBuffers[SFX_TURBO_FLUTTER]);
+    LoadAudioFile("assets/audio/steam-release",   &mSfxBuffers[SFX_STEAM_RELEASE]);
 
     SDL_AudioSpec want, have;
     memset(&want, 0, sizeof(want));
@@ -733,10 +750,16 @@ void AudioEngine::Shutdown() {
 #endif
 
 void AudioEngine::PlaySFX(SoundEffect sfx) {
+    PlaySFXVolPitch(sfx, 1.0f, (sfx == SFX_TURBO_BLOWOFF) ? 1.5f : 1.0f);
+}
+
+void AudioEngine::PlaySFXVolPitch(SoundEffect sfx, float vol, float pitch) {
     if (sfx >= 0 && sfx < SFX_COUNT) {
         int nextHead = (mSfxQueueHead + 1) & 7;
         if (nextHead != mSfxQueueTail) {
             mSfxQueue[mSfxQueueHead] = sfx;
+            mSfxQueueVol[mSfxQueueHead] = vol;
+            mSfxQueuePitch[mSfxQueueHead] = pitch;
             __sync_synchronize();
             mSfxQueueHead = nextHead;
         }
