@@ -131,9 +131,22 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
         }
     }
 
-    // Stage 1 atmospheric parallax backdrops for stages 10..19 where source assets exist
+    // Curated atmospheric parallax backdrops for stages 10..19 where source assets exist
+    // (always added when no .stg parallax layers are present)
     if (stgCount <= 0) {
-        if (mStageType == STAGE_HAUNTED) {
+        if (mStageType == STAGE_XMAS) {
+            AddLayer("assets/sky-bg-xmas-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x90FFFFFF, true, false, 1);
+            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.65f, 0.65f, 360.0f, 22.0f, 0.0f, 0.0f, 0xE8FFFFFF, false, false, 2);
+        } else if (mStageType == STAGE_ALIENPLANET) {
+            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.90f, 0.90f, 340.0f, 26.0f, 0.0f, 0.0f, 0xE0E088FF, false, false, 2);
+            AddLayer("assets/sky-cloud.png",        0.10f, 0.0f, 1.1f,  0.9f,  80.0f,  55.0f, 0.0f, 0.0f, 0x50D070C0, true,  false, 1);
+        } else if (mStageType == STAGE_NIGHT) {
+            AddLayer("assets/sky-bg-night-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x80FFFFFF, true, false, 1);
+            AddLayer("assets/moon.png",              0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 24.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
+        } else if (mStageType == STAGE_ROOFTOPS) {
+            AddLayer("assets/building-02-body.png", 0.14f, 0.0f, 0.95f, 1.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0xA0505870, true, false, 1);
+            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.55f, 0.55f, 355.0f, 24.0f, 0.0f, 0.0f, 0xD8E8F0FF, false, false, 2);
+        } else if (mStageType == STAGE_HAUNTED) {
             AddLayer("assets/moon-halloween.png", 0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 22.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
             AddLayer("assets/haunted-bg.png",     0.12f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xE0FFFFFF, true,  false, 1);
         } else if (mStageType == STAGE_NORTHPOLE) {

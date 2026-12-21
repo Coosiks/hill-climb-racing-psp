@@ -51,11 +51,10 @@ static inline double ApplyMudBasinDip(float x, double h, float startOff, float e
 
 Terrain::Terrain(b2World* world, StageType stageType)
     : mWorld(world), mStageType(stageType),
-      mRearWallBody(NULL), mItemCount(0), mLastItemSpawnX(15.0f), mNextFuelX(90.0f), mFuelSpawnCount(0),
+      mRearWallBody(NULL), mMudCacheNext(0), mItemCount(0), mLastItemSpawnX(15.0f), mNextFuelX(90.0f), mFuelSpawnCount(0),
       mQueueHead(0), mQueueTail(0), mQueueCount(0),
       mStgParallaxCount(0), mStgZoneCount(0), mStgPropDefCount(0), mStgObstacleCount(0),
       mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f),
-      mMudCacheNext(0),
       mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f) {
     for (int i = 0; i < MAX_MUD_BASIN_CACHE; ++i) {
         mMudCache[i].startX = -1e9f;
@@ -157,6 +156,13 @@ Terrain::Terrain(b2World* world, StageType stageType)
     if (mStageType == STAGE_FOREST) {
         mTexTreeTrunk.LoadPNG("assets/tree-part1.png");
         mTexTreeBranch.LoadPNG("assets/tree-part2.png");
+    } else if (mStageType == STAGE_HAUNTED) {
+        mTexStageDecor.LoadPNG("assets/bat0.png");
+    } else if (mStageType == STAGE_ROOFTOPS) {
+        mTexRooftopWall.LoadPNG("assets/building-01-body.png");
+        mTexStageDecor.LoadPNG("assets/building-01-roof.png");
+    } else if (mStageType == STAGE_ROLLERCOASTER) {
+        mTexStageDecor.LoadPNG("assets/terrain-rollercoaster.png");
     }
     LoadStageBinary();
 #if defined(__PSP__)
@@ -2310,6 +2316,9 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             Texture* fillTex = NULL;
             Texture* surfTex = NULL;
             getTexturesAtX(mRenderX[segStart] + 0.01f, &fillTex, &surfTex);
+            if (mStageType == STAGE_ROOFTOPS && mTexRooftopWall.GetWidth() > 0) {
+                fillTex = &mTexRooftopWall;
+            }
             Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY);
             segStart = (segEnd < renderCount) ? segEnd : renderCount;
         }
@@ -2328,6 +2337,25 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             getTexturesAtX(mRenderX[segStart] + 0.01f, &fillTex, &surfTex);
             if (mStageType == STAGE_HIGHWAY) {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.72f, 0xFFFFFFFF, false, 0.28f, 0.14f);
+            } else if (mStageType == STAGE_ROOFTOPS && mTexStageDecor.GetWidth() > 0) {
+                Renderer2D::DrawTerrainSurface(&mTexStageDecor, mRenderX + segStart, mRenderY + segStart, count, 0.75f, 0xFFFFFFFF);
+            } else if (mStageType == STAGE_ROLLERCOASTER) {
+                // Visual coaster trestle supports & vertical pillars beneath the exact 1:1 rail curve (zero Box2D bodies)
+                for (int ri = segStart; ri < segStart + count; ri += 4) {
+                    float px = mRenderX[ri];
+                    float py = mRenderY[ri];
+                    float colH = py - bottomY;
+                    if (colH > 0.5f) {
+                        Renderer2D::DrawFilledRect(px - 0.18f, bottomY, 0.36f, colH, 0xD0403028);
+                        if (ri + 4 < segStart + count) {
+                            float nx = mRenderX[ri + 4];
+                            float ny = mRenderY[ri + 4];
+                            float midY = 0.5f * (fminf(py, ny) + bottomY);
+                            Renderer2D::DrawFilledRect(px, midY - 0.10f, nx - px, 0.20f, 0xB8503828);
+                        }
+                    }
+                }
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.68f, 0xFFFFFFFF);
             } else {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
             }
@@ -2363,7 +2391,18 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         }
     }
 
-    // Pass 3: Interactive physical Forest trees (drawn AFTER terrain fill/surface)
+    // Pass 3: Interactive physical Forest trees & animated Haunted bats (zero Box2D bodies for bats)
+    if (mStageType == STAGE_HAUNTED && mTexStageDecor.GetWidth() > 0) {
+        int bStart = (int)floorf((minVisX - 6.0f) / 28.0f);
+        int bEnd = (int)ceilf((maxVisX + 6.0f) / 28.0f);
+        for (int bi = bStart; bi <= bEnd; ++bi) {
+            if (bi < 1) continue;
+            float baseX = (float)bi * 28.0f + sinf(mAnimTime * 0.9f + (float)bi * 1.7f) * 3.5f;
+            float baseY = GetHeightAtX(baseX) + 3.6f + 1.1f * sinf(mAnimTime * 4.5f + (float)bi * 2.3f);
+            float flap = 0.72f + 0.28f * sinf(mAnimTime * 16.0f + (float)bi);
+            Renderer2D::DrawSprite(&mTexStageDecor, baseX, baseY, 1.35f, 0.85f * flap, 0.12f * sinf(mAnimTime * 3.0f + (float)bi), 0xE8FFFFFF);
+        }
+    }
     if (mStageType == STAGE_FOREST && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
         for (int t = 0; t < MAX_FOREST_TREES; ++t) {
             const ForestTree& tr = mForestTrees[t];
@@ -2477,6 +2516,7 @@ void Terrain::RenderMudOverlay(float camX, float camY, float zoom) {
 
         const MudBasinCache* bc = GetOrBuildMudBasinCache(p0, p1);
         EvalCachedMudSurface(bc, mAnimTime, poolSurfY);
-        Renderer2D::DrawTexturedRibbon(&mTexLiquid, bc->xs, poolSurfY, bc->floorY, bc->count, 0xB8FFFFFF, 0.25f);
+        uint32_t liquidCol = (mStageType == STAGE_VOLCANO) ? 0xE8FFFFFF : ((mStageType == STAGE_BEACH) ? 0xA8FFFFFF : 0xB8FFFFFF);
+        Renderer2D::DrawTexturedRibbon(&mTexLiquid, bc->xs, poolSurfY, bc->floorY, bc->count, liquidCol, 0.25f);
     }
 }

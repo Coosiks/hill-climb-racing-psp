@@ -758,6 +758,118 @@ def compile_stage_binaries(out_dir="assets"):
             "props": [],
             "obstacles": [],
         },
+        # Stages 10..19 (v1.30.0 parity, zero-Box2D scenic props + pooled obstacles <= 8 bodies)
+        "xmas": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/terrain-xmas.png", "assets/terrain-xmas-surface.png")],
+            "props": [
+                (18.0, -0.10, 2.8, 3.8, 0.0, 1, "assets/seasons-winter-tree.png"),
+                (34.0, -0.10, 1.0, 1.0, 0.0, 1, "assets/package.png"),
+                (52.0, -0.10, 2.4, 3.4, 0.0, 1, "assets/tree-part1-christmas.png"),
+                (68.0, -0.10, 1.0, 1.0, 0.0, 1, "assets/package_green.png"),
+                (92.0, -0.10, 3.0, 4.0, 0.0, 1, "assets/seasons-winter-tree.png"),
+                (108.0, -0.10, 1.1, 1.1, 0.0, 1, "assets/package.png"),
+            ],
+            "obstacles": [],
+        },
+        "alienplanet": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 4, "assets/terrain-alien.png", "assets/terrain-alien-surface.png")],
+            "props": [
+                (22.0, -0.12, 1.8, 1.2, 0.0, 1, "assets/rocks-mars.png"),
+                (48.0, -0.25, 3.2, 1.0, 0.0, 1, "assets/alien-slime.png"),
+                (78.0, -0.12, 2.2, 1.4, 0.0, 1, "assets/rocks-mars.png"),
+                (104.0, -0.25, 2.8, 0.9, 0.0, 1, "assets/alien-slime.png"),
+            ],
+            "obstacles": [],
+        },
+        "arcticcave": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/arctic-ground.png", "assets/arctic-surface.png")],
+            "props": [
+                (24.0, -0.15, 1.4, 1.2, 0.0, 1, "assets/icecube.png"),
+                (74.0, -0.15, 1.6, 1.4, 0.0, 1, "assets/icecube.png"),
+            ],
+            "obstacles": [
+                (38.0, 0.0, 0.65, 1.7, 0.0, 6, 1),
+                (88.0, 0.0, 0.70, 1.9, 0.0, 6, 1),
+            ],
+        },
+        "volcano": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 2, "assets/terrain-volcano.png", "assets/terrain-volcano-surface.png")],
+            "props": [
+                (16.0, -0.15, 2.2, 1.4, 0.0, 1, "assets/rocks-mars.png"),
+                (62.0, -0.15, 2.0, 1.3, 0.0, 1, "assets/rocks.png"),
+                (96.0, -0.15, 2.5, 1.6, 0.0, 1, "assets/rocks-mars.png"),
+            ],
+            "obstacles": [
+                (44.0, 0.0, 1.4, 3.2, 0.0, 8, 0),
+                (102.0, 0.0, 1.6, 3.5, 0.0, 8, 0),
+            ],
+        },
+        "beach": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-beach.png", "assets/terrain-beach-surface.png")],
+            "props": [
+                (18.0, -0.10, 1.1, 1.0, 0.0, 1, "assets/flower.png"),
+                (46.0, -0.12, 1.6, 1.0, 0.0, 1, "assets/rocks.png"),
+                (84.0, -0.10, 1.2, 1.1, 0.0, 1, "assets/flower.png"),
+            ],
+            "obstacles": [
+                (38.0, 0.9, 1.15, 1.15, 0.0, 5, 1),
+                (94.0, 0.9, 1.15, 1.15, 0.0, 5, 1),
+            ],
+        },
+        "rollercoaster": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-rollercoaster.png", "assets/terrain-rollercoaster-surface.png")],
+            "props": [],
+            "obstacles": [],
+        },
+        "night": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-night.png", "assets/terrain-night-surface.png")],
+            "props": [
+                (20.0, -0.12, 2.6, 3.4, 0.0, 1, "assets/seasons-autumn-tree.png"),
+                (56.0, -0.15, 1.8, 1.1, 0.0, 1, "assets/rocks.png"),
+                (90.0, -0.12, 2.8, 3.6, 0.0, 1, "assets/seasons-autumn-tree.png"),
+            ],
+            "obstacles": [],
+        },
+        "rooftops": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/highway-ground.png", "assets/highway-surface.png")],
+            "props": [
+                (22.0, -0.15, 1.3, 1.9, 0.0, 1, "assets/building-chimney.png"),
+                (54.0, -0.10, 2.4, 1.1, 0.0, 1, "assets/building-ramp.png"),
+                (86.0, -0.15, 1.3, 1.9, 0.0, 1, "assets/building-chimney.png"),
+            ],
+            "obstacles": [],
+        },
+        "haunted": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 3, "assets/terrain-haunted.png", "assets/terrain-haunted-surface.png")],
+            "props": [
+                (16.0, -0.12, 1.1, 1.0, 0.0, 1, "assets/haunted-pumpkin1.png"),
+                (38.0, -0.25, 4.2, 4.0, 0.0, 1, "assets/haunted-house.png"),
+                (64.0, -0.15, 2.6, 3.2, 0.0, 1, "assets/haunted-tree-branch0.png"),
+                (84.0, -0.12, 1.2, 1.1, 0.0, 1, "assets/haunted-pumpkin1.png"),
+                (106.0, -0.10, 4.0, 1.6, 0.0, 1, "assets/haunted-mist.png"),
+            ],
+            "obstacles": [],
+        },
+        "northpole": {
+            "bg_json": None,
+            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/terrain-northpole.png", "assets/arctic-surface.png")],
+            "props": [
+                (18.0, -0.12, 1.8, 2.8, 0.0, 1, "assets/sign-northpole.png"),
+                (44.0, -0.12, 2.8, 3.8, 0.0, 1, "assets/seasons-winter-tree.png"),
+                (76.0, -0.15, 1.5, 1.3, 0.0, 1, "assets/icecube.png"),
+                (102.0, -0.10, 1.1, 1.1, 0.0, 1, "assets/package.png"),
+            ],
+            "obstacles": [],
+        },
     }
 
     compiled = 0

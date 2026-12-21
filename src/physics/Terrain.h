@@ -230,6 +230,7 @@ private:
     Texture mTexSurface;
     Texture mTexLiquid;
     Texture mTexRooftopWall;
+    Texture mTexStageDecor;
     Texture mTexCoin5;
     Texture mTexCoin25;
     Texture mTexCoin100;
