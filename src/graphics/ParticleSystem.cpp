@@ -267,7 +267,42 @@ void ParticleSystem::EmitDieselExhaust(float x, float y, float chassisVx, float 
         sDieselSmokeAccum -= 1.0f;
         float vx = 0.35f * chassisVx - 0.75f * s + RandFloat(-1.0f, 1.0f);
         float vy = 0.35f * chassisVy + 0.85f * s + RandFloat(-1.0f, 1.0f);
-        SpawnParticle(x, y, vx, vy, 0.75f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+        sParticles[lastIdx].isDiesel = true;
+    }
+}
+
+void ParticleSystem::EmitDieselSmoke1300(float x, float y, float chassisVx, float chassisVy, float throttle, float boost, float boostRateScale, bool engineOn, float dt) {
+    // Exact 1:1 libgame_x86.so dieselsmoke.plist emitter (tractor 0x12d7ef, truck 0x135ee4, dragster 0xdafc6, hippievan 0xed72a)
+    static float sDiesel1300Accum = 0.0f;
+    if (!engineOn || dt <= 0.0f) {
+        sDiesel1300Accum = 0.0f;
+        return;
+    }
+    float uCol = clampf_ps((1.75f * throttle + boost) * 0.25f, 0.0f, 1.0f);
+    if (uCol <= 0.005f) {
+        sDiesel1300Accum = 0.0f;
+        return;
+    }
+    float uRate = clampf_ps((throttle + boost * boostRateScale) * 0.25f, 0.0f, 1.0f);
+    float uSize = clampf_ps((throttle + boost) * 0.35f, 0.0f, 1.0f);
+    float rate = 30.0f + 20.0f * uRate;
+    sDiesel1300Accum += rate * dt;
+    if (sDiesel1300Accum > 8.0f) sDiesel1300Accum = 8.0f;
+
+    float c = 1.0f - 0.80f * uCol;
+    uint8_t rgb = (uint8_t)(c * 255.0f);
+    uint8_t a = (uint8_t)(uCol * 255.0f);
+    uint32_t col = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
+
+    float finishSize = 1.75f + 3.25f * uSize;
+    float s = throttle + boost;
+    while (sDiesel1300Accum >= 1.0f) {
+        sDiesel1300Accum -= 1.0f;
+        float vx = 0.35f * chassisVx - 0.65f * s + RandFloat(-0.8f, 0.8f);
+        float vy = 0.35f * chassisVy + 0.85f * s + RandFloat(-0.6f, 0.9f);
+        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
         int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
         sParticles[lastIdx].isDiesel = true;
     }
@@ -292,44 +327,39 @@ void ParticleSystem::EmitContinuousDieselSmoke(float x, float y, float chassisVx
 }
 
 void ParticleSystem::EmitScrewFingerExhaust(float x, float y, float chassisVx, float chassisVy, float hudBoost, int engineLevel, bool engineOn, float dt) {
+    // Exact 1:1 libgame_x86.so ScrewFinger dieselsmoke.plist (0x117bd1..0x117d5d)
     static float sScrewSmokeAccum = 0.0f;
     if (!engineOn || dt <= 0.0f) {
         sScrewSmokeAccum = 0.0f;
         return;
     }
-    float rBoost = hudBoost * 0.02f;
-    if (rBoost < 0.0f) rBoost = 0.0f;
-    if (rBoost > 1.25f) rBoost = 1.25f;
-    float rate = 30.0f + (float)engineLevel + 20.0f * rBoost;
+    int eng0 = (engineLevel > 1) ? (engineLevel - 1) : 0;
+    float rBoost = clampf_ps(hudBoost * 0.02f, 0.0f, 1.25f);
+    float rate = 30.0f + (float)eng0 + 20.0f * rBoost;
     sScrewSmokeAccum += rate * dt;
     if (sScrewSmokeAccum > 8.0f) sScrewSmokeAccum = 8.0f;
 
-    float u = (hudBoost + 0.5f) * 0.25f;
-    if (u < 0.0f) u = 0.0f;
-    if (u > 1.0f) u = 1.0f;
+    float u = clampf_ps((hudBoost + 0.5f) * 0.25f, 0.0f, 1.0f);
     float c = 1.0f - 0.80f * u;
-    if (c < 0.0f) c = 0.0f;
-    if (c > 1.0f) c = 1.0f;
     uint8_t rgb = (uint8_t)(c * 255.0f);
     uint8_t a = (uint8_t)(u * 255.0f);
     uint32_t col = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
 
-    float u2 = hudBoost * 0.1f;
-    if (u2 < 0.0f) u2 = 0.0f;
-    if (u2 > 1.0f) u2 = 1.0f;
-    float finishSize = 0.85f + (float)engineLevel * 0.02f + 0.85f * u2;
+    float u2 = clampf_ps(hudBoost * 0.1f, 0.0f, 1.0f);
+    float finishSize = 1.75f + (float)eng0 * 0.05f + 2.25f * u2;
 
     while (sScrewSmokeAccum >= 1.0f) {
         sScrewSmokeAccum -= 1.0f;
         float vx = 0.25f * chassisVx - 1.35f * (0.6f + 0.5f * u) + RandFloat(-0.35f, 0.35f);
         float vy = 0.25f * chassisVy + 0.55f * (0.6f + 0.5f * u) + RandFloat(-0.25f, 0.35f);
-        SpawnParticle(x, y, vx, vy, 0.55f, 0.36f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
         int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
         sParticles[lastIdx].isDiesel = true;
     }
 }
 
 void ParticleSystem::EmitMinibikeExhaust(float x, float y, float chassisVx, float chassisVy, float rpm, float hudBoost, bool throttle, bool engineOn, float dt) {
+    (void)rpm;
     static float sMbSmokeAccum = 0.0f;
     static float sMbFireAccum = 0.0f;
     if (!engineOn || dt <= 0.0f) {
@@ -337,41 +367,44 @@ void ParticleSystem::EmitMinibikeExhaust(float x, float y, float chassisVx, floa
         sMbFireAccum = 0.0f;
         return;
     }
-    // 1:1 libgame_x86.so minibikesmoke.plist (0xffd00..0xffd82)
-    float s = rpm * 0.5f + hudBoost;
-    float u = s * 0.25f;
-    if (u < 0.0f) u = 0.0f;
-    if (u > 1.0f) u = 1.0f;
-    float rate = 12.0f + 38.0f * (throttle ? fmaxf(u, 0.35f) : u * 0.35f);
-    sMbSmokeAccum += rate * dt;
-    if (sMbSmokeAccum > 6.0f) sMbSmokeAccum = 6.0f;
+    // Exact 1:1 libgame_x86.so minibikesmoke.plist (0xffc6c..0xffd82): silent/invisible at idle (u == 0)
+    float thr = throttle ? 1.0f : 0.0f;
+    float s = thr + hudBoost;
+    float u = clampf_ps(s * 0.25f, 0.0f, 1.0f);
+    if (u > 0.005f) {
+        float rate = 30.0f + 20.0f * u;
+        sMbSmokeAccum += rate * dt;
+        if (sMbSmokeAccum > 8.0f) sMbSmokeAccum = 8.0f;
 
-    float r = 1.0f - 0.5f * u;
-    float g = 1.0f - 0.5f * u;
-    float b = 1.0f - 0.7f * u;
-    uint32_t col = ((uint32_t)(uint8_t)(clampf_ps(0.25f + 0.65f * u, 0.0f, 1.0f) * 255.0f) << 24)
-                 | ((uint32_t)(uint8_t)(b * 255.0f) << 16)
-                 | ((uint32_t)(uint8_t)(g * 255.0f) << 8)
-                 | (uint32_t)(uint8_t)(r * 255.0f);
-    while (sMbSmokeAccum >= 1.0f) {
-        sMbSmokeAccum -= 1.0f;
-        float vx = 0.25f * chassisVx - RandFloat(1.0f, 2.2f);
-        float vy = 0.25f * chassisVy + RandFloat(0.2f, 0.9f);
-        SpawnParticle(x, y, vx, vy, RandFloat(0.45f, 0.70f), 0.24f, 0.95f + 0.6f * u, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
-        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
-        sParticles[lastIdx].isDiesel = true;
+        float r = 1.0f - 0.5f * u;
+        float g = 1.0f - 0.5f * u;
+        float b = 1.0f - 0.7f * u;
+        uint32_t col = ((uint32_t)(uint8_t)(u * 255.0f) << 24)
+                     | ((uint32_t)(uint8_t)(b * 255.0f) << 16)
+                     | ((uint32_t)(uint8_t)(g * 255.0f) << 8)
+                     | (uint32_t)(uint8_t)(r * 255.0f);
+        while (sMbSmokeAccum >= 1.0f) {
+            sMbSmokeAccum -= 1.0f;
+            float vx = 0.25f * chassisVx - RandFloat(1.0f, 2.2f);
+            float vy = 0.25f * chassisVy + RandFloat(0.2f, 0.9f);
+            SpawnParticle(x, y, vx, vy, 0.80f, 0.40f, 2.0f, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+            int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
+            sParticles[lastIdx].isDiesel = true;
+        }
+    } else {
+        sMbSmokeAccum = 0.0f;
     }
 
-    // 1:1 minibikefire.plist (0xfecfa): short orange/blue backfire pop under throttle
+    // Exact 1:1 minibikefire.plist (0xfefd9): short orange/blue backfire pop under throttle
     if (throttle && u > 0.20f) {
-        sMbFireAccum += (8.0f + 22.0f * u) * dt;
-        if (sMbFireAccum > 4.0f) sMbFireAccum = 4.0f;
+        sMbFireAccum += (50.0f + 10.0f * u) * dt;
+        if (sMbFireAccum > 6.0f) sMbFireAccum = 6.0f;
         while (sMbFireAccum >= 1.0f) {
             sMbFireAccum -= 1.0f;
             float vx = 0.3f * chassisVx - RandFloat(1.6f, 3.0f);
             float vy = 0.3f * chassisVy + RandFloat(-0.3f, 0.4f);
-            uint32_t fireCol = (u > 0.65f) ? 0xD8FF8830u : 0xD020A0FFu;
-            SpawnParticle(x, y, vx, vy, 0.12f, 0.26f, 0.10f, fireCol, PARTICLE_THRUSTER, PTEX_THRUSTER, 0.0f);
+            uint32_t fireCol = (u > 0.65f) ? 0xCCFF8830u : 0xCC20A0FFu;
+            SpawnParticle(x, y, vx, vy, 0.10f, 0.26f, 0.10f, fireCol, PARTICLE_THRUSTER, PTEX_THRUSTER, 0.0f);
         }
     } else {
         sMbFireAccum = 0.0f;
@@ -379,56 +412,9 @@ void ParticleSystem::EmitMinibikeExhaust(float x, float y, float chassisVx, floa
 }
 
 void ParticleSystem::EmitDragsterExhaust(float x, float y, float chassisVx, float chassisVy, float rpm, float hudBoost, bool throttle, bool engineOn, float dt) {
-    static float sDrgSmokeAccum = 0.0f;
-    static float sDrgFireAccum = 0.0f;
-    if (!engineOn || dt <= 0.0f) {
-        sDrgSmokeAccum = 0.0f;
-        sDrgFireAccum = 0.0f;
-        return;
-    }
-    // 1:1 libgame_x86.so PlayerCarDragster (0xdb060..0xdb150) & car-icon-dragster.png:
-    // Soft-to-medium grey billowing exhaust smoke + brief flame pops only at high throttle/boost
-    float s = rpm * 0.4f + hudBoost;
-    float uSmoke = s * 0.25f;
-    if (uSmoke < 0.0f) uSmoke = 0.0f;
-    if (uSmoke > 1.0f) uSmoke = 1.0f;
-    float uFire = s * 0.35f;
-    if (uFire < 0.0f) uFire = 0.0f;
-    if (uFire > 1.0f) uFire = 1.0f;
-
-    float sRate = 8.0f + 22.0f * (throttle ? fmaxf(uSmoke, 0.35f) : 0.15f);
-    sDrgSmokeAccum += sRate * dt;
-    if (sDrgSmokeAccum > 6.0f) sDrgSmokeAccum = 6.0f;
-    float c = 0.85f - 0.35f * uSmoke;
-    uint8_t rgb = (uint8_t)(c * 255.0f);
-    uint8_t a = (uint8_t)(clampf_ps(0.22f + 0.48f * uSmoke, 0.0f, 1.0f) * 255.0f);
-    uint32_t smokeCol = ((uint32_t)a << 24) | ((uint32_t)rgb << 16) | ((uint32_t)rgb << 8) | (uint32_t)rgb;
-    while (sDrgSmokeAccum >= 1.0f) {
-        sDrgSmokeAccum -= 1.0f;
-        float px = x + RandFloat(-0.35f, 0.35f);
-        float py = y + RandFloat(-0.12f, 0.06f);
-        float vx = 0.30f * chassisVx - RandFloat(1.0f, 2.2f);
-        float vy = 0.30f * chassisVy + RandFloat(1.2f, 2.6f);
-        SpawnParticle(px, py, vx, vy, RandFloat(0.45f, 0.72f), 0.34f, 1.15f + 0.8f * uSmoke, smokeCol, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
-        int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
-        sParticles[lastIdx].isDiesel = true;
-    }
-
-    if (throttle && uFire > 0.35f) {
-        sDrgFireAccum += (6.0f + 12.0f * uFire) * dt;
-        if (sDrgFireAccum > 4.0f) sDrgFireAccum = 4.0f;
-        while (sDrgFireAccum >= 1.0f) {
-            sDrgFireAccum -= 1.0f;
-            float px = x + RandFloat(-0.32f, 0.32f);
-            float py = y + RandFloat(-0.08f, 0.04f);
-            float vx = 0.35f * chassisVx - RandFloat(0.6f, 1.4f);
-            float vy = 0.35f * chassisVy + RandFloat(1.4f, 2.8f);
-            uint32_t fireCol = (rand() % 2 == 0) ? 0xB82080FFu : 0xC020D8FFu; // subtle orange-yellow ABGR
-            SpawnParticle(px, py, vx, vy, RandFloat(0.06f, 0.11f), 0.24f + 0.12f * uFire, 0.10f, fireCol, PARTICLE_THRUSTER, PTEX_THRUSTER, 0.0f);
-        }
-    } else {
-        sDrgFireAccum = 0.0f;
-    }
+    (void)rpm;
+    // Exact 1:1 libgame_x86.so PlayerCarDragster (0xdafc6..0xdb158): dieselsmoke.plist ONLY (no fire plist, no idle smoke)
+    EmitDieselSmoke1300(x, y, chassisVx, chassisVy, throttle ? 1.0f : 0.0f, hudBoost, 0.1f, engineOn, dt);
 }
 
 void ParticleSystem::EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel) {

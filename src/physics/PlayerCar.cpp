@@ -4108,7 +4108,7 @@ void PlayerCar::Render(float alpha) {
     }
 
     // 2d. Wheels tucked behind cutout wheel arches (Hippie Van, Jeep, Tourist Bus, Ambulance, Police Car)
-    bool wheelsBehindChassis = isHippie || isJeep || (strcmp(cid, "touristbus") == 0) || mIsAmbulance || mIsPoliceCar || mIsRallyCar;
+    bool wheelsBehindChassis = isHippie || isJeep || (strcmp(cid, "touristbus") == 0) || (strcmp(cid, "minibike") == 0) || mIsAmbulance || mIsPoliceCar || mIsRallyCar;
     if (wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
         if (mRearWheel) {
             float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);

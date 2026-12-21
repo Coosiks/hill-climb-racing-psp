@@ -55,6 +55,7 @@ public:
     static void EmitTireSmoke(float wheelX, float wheelY, float wheelVx, float alpha = 1.0f);
     static void EmitExhaust(float chassisX, float chassisY, float chassisVx, float chassisVy, bool isDiesel = false);
     static void EmitDieselExhaust(float x, float y, float chassisVx, float chassisVy, float throttleSmooth, float turbo, bool engineOn, float dt);
+    static void EmitDieselSmoke1300(float x, float y, float chassisVx, float chassisVy, float throttle, float boost, float boostRateScale, bool engineOn, float dt);
     static void EmitContinuousDieselSmoke(float x, float y, float chassisVx, float chassisVy, bool engineOn, float dt);
     static void EmitScrewFingerExhaust(float x, float y, float chassisVx, float chassisVy, float hudBoost, int engineLevel, bool engineOn, float dt);
     static void EmitMinibikeExhaust(float x, float y, float chassisVx, float chassisVy, float rpm, float hudBoost, bool throttle, bool engineOn, float dt);
