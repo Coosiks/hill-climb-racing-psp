@@ -237,7 +237,6 @@ private:
     bool mThrusterActive;
 
     // Dynamic smoothing and stunt tracking
-    float mTurbo;
     float mAirTime;
     int mAirFrames;
     float mAirRotation;
