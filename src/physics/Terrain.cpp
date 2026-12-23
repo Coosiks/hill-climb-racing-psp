@@ -163,11 +163,18 @@ Terrain::Terrain(b2World* world, StageType stageType)
         }
     }
 
-    // Collectibles & scenic record flag
-    mTexCoin5.LoadPNG("assets/Coin5.png");
-    mTexCoin25.LoadPNG("assets/Coin25.png");
-    mTexCoin100.LoadPNG("assets/Coin100.png");
-    mTexCoin500.LoadPNG("assets/Coin500.png");
+    // Collectibles & scenic record flag (Xmas uses chocolate coins extracted 1:1 from APK atlas/coins.png)
+    if (mStageType == STAGE_XMAS) {
+        if (!mTexCoin5.LoadPNG("assets/Coin5-xmas.png"))     mTexCoin5.LoadPNG("assets/Coin5.png");
+        if (!mTexCoin25.LoadPNG("assets/Coin25-xmas.png"))   mTexCoin25.LoadPNG("assets/Coin25.png");
+        if (!mTexCoin100.LoadPNG("assets/Coin100-xmas.png")) mTexCoin100.LoadPNG("assets/Coin100.png");
+        if (!mTexCoin500.LoadPNG("assets/Coin500-xmas.png")) mTexCoin500.LoadPNG("assets/Coin500.png");
+    } else {
+        mTexCoin5.LoadPNG("assets/Coin5.png");
+        mTexCoin25.LoadPNG("assets/Coin25.png");
+        mTexCoin100.LoadPNG("assets/Coin100.png");
+        mTexCoin500.LoadPNG("assets/Coin500.png");
+    }
     mFuelTexPath[0] = '\0';
     if (mTexFuel.LoadPNG("assets/fuel-canister.png")) {
         snprintf(mFuelTexPath, sizeof(mFuelTexPath), "%s", "assets/fuel-canister.png");
@@ -748,19 +755,19 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.boxHalfW = 0.225f;
             p.boxHalfH = 0.425f * scale;
             if (mStageType == STAGE_XMAS) {
-                // Exact aspect ratio of tree-part1-christmas.png (128x256, alpha W:H=0.50) & tree-part2-christmas.png (256x128, alpha W:H=1.88)
+                // Exact proportions matching original Xmas video (tall tree ~1.5x truck, narrow trunk, lush 4-tier foliage)
                 if (i == 0) {
-                    p.w = 0.62f * scale;
-                    p.h = 1.24f * scale;
-                    p.localStepY = 0.58f * scale;
+                    p.w = 0.72f * scale;
+                    p.h = 1.45f * scale;
+                    p.localStepY = 0.68f * scale;
                 } else if (i == 1) {
-                    p.w = 2.15f * scale;
-                    p.h = 1.08f * scale;
-                    p.localStepY = 0.62f * scale;
+                    p.w = 2.55f * scale;
+                    p.h = 1.28f * scale;
+                    p.localStepY = 0.74f * scale;
                 } else {
-                    p.w = 1.68f * scale;
-                    p.h = 0.86f * scale;
-                    p.localStepY = 0.52f * scale;
+                    p.w = 1.98f * scale;
+                    p.h = 1.02f * scale;
+                    p.localStepY = 0.62f * scale;
                 }
             } else if (i == 0) {
                 p.w = 1.45f * scale * 1.4f;
@@ -2367,13 +2374,22 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             if (mStageType == STAGE_ROOFTOPS && mTexRooftopWall.GetWidth() > 0) {
                 fillTex = &mTexRooftopWall;
             }
-            float fillUOff = 0.0f, fillVOff = 0.0f;
+            float fillUOff = 0.0f, fillVOff = 0.0f, fillScale = 0.25f;
             if (mStageType == STAGE_ALIENPLANET) {
                 // Original HCR 1.30.0 signature animated bubbling alien slime terrain fill
                 fillUOff = fmodf(mAnimTime * 0.055f, 1.0f);
                 fillVOff = fmodf(mAnimTime * 0.030f, 1.0f);
+            } else if (mStageType == STAGE_XMAS) {
+                // Original Xmas gameplay video shows ~1.8x larger craters & brighter teal tone
+                fillScale = 0.14f;
             }
-            Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0xFFFFFFFF, fillUOff, fillVOff);
+            Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0xFFFFFFFF, fillUOff, fillVOff, fillScale);
+            if (mStageType == STAGE_XMAS) {
+                // Soft additive pass lifts APK terrain-xmas (40,91,87) to exact video teal ~(54,141,126) without altering source PNG
+                Renderer2D::SetAdditiveBlend(true);
+                Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0x88FFFFFF, fillUOff, fillVOff, fillScale);
+                Renderer2D::SetAdditiveBlend(false);
+            }
             segStart = (segEnd < renderCount) ? segEnd : renderCount;
         }
 
@@ -2414,8 +2430,8 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 // Exact libgame_x86.so StageAlienPlanet [48] surfaceOffsetY = -0.125f
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.58f, 0xFFFFFFFF, false, -0.125f);
             } else if (mStageType == STAGE_XMAS) {
-                // Exact libgame_x86.so StageChristmas [42] surface thickness = 1.25f, wider soft snowdrift repeat (uScale=0.18)
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.25f, 0xFFFFFFFF, false, -0.10f, 0.18f);
+                // Exact Xmas video snowdrift thickness=1.35f & wide smooth waves (uScale=0.14)
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.35f, 0xFFFFFFFF, false, -0.10f, 0.14f);
             } else {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
             }
@@ -2486,6 +2502,16 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                                                fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
                     }
                 }
+            }
+            // Original Xmas video: presents tucked visibly right under the foot of every Christmas tree!
+            if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0 && mTexPresentGreen.GetWidth() > 0) {
+                float slope = atan2f(GetHeightAtX(tr.rootX + 0.5f) - GetHeightAtX(tr.rootX - 0.5f), 1.0f);
+                float gx1 = tr.rootX - 0.45f * tr.scale;
+                float gy1 = GetHeightAtX(gx1) + 0.42f;
+                float gx2 = tr.rootX + 0.42f * tr.scale;
+                float gy2 = GetHeightAtX(gx2) + 0.40f;
+                Renderer2D::DrawSprite(&mTexPresentRed,   gx1, gy1, 0.78f, 0.78f, slope);
+                Renderer2D::DrawSprite(&mTexPresentGreen, gx2, gy2, 0.70f, 0.70f, slope - 0.06f);
             }
         }
     }

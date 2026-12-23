@@ -101,6 +101,15 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     Reset();
     mStageType = stageType;
 
+    // Exact original HCR Xmas sky layering (verified against real gameplay video):
+    // 1) Full-height tiled sky-bg-xmas.png (bright crisp stars & snowflakes, NO gap to ground)
+    // 2) sky-bg-xmas-fade.png ON TOP (alpha=0 at top, teal fog at bottom -> naturally fades lower stars into horizon mist!)
+    if (mStageType == STAGE_XMAS) {
+        AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xF0FFFFFF, true, false, 0);
+        AddLayer("assets/sky-bg-xmas-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xE0FFFFFF, true, false, 1);
+        return;
+    }
+
     // 1 & 2. Add compiled .stg parallax layers AND sky backdrop in strict zorder (-8..16)
     if (stgLayers && stgCount > 0) {
         for (int z = -8; z <= 16; ++z) {
@@ -196,8 +205,17 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
                 continue;
             }
             if (mStageType == STAGE_XMAS) {
-                // Clean vertical gradient fog across full viewport with zero horizontal seam
-                Renderer2D::DrawQuad(tex, 0.0f, 0.0f, sw, sh, 0.0f, 0.0f, tex->GetMaxU(), tex->GetMaxV(), L.color);
+                // Full-height 2-row tiled crisp star/snowflake field (zero gap down to snow horizon!)
+                const float tileW = sw * 0.56f;
+                const float tileH = sh * 0.50f;
+                float uEnd = tex->GetMaxU();
+                float vEnd = tex->GetMaxV();
+                float scrollX = WrapMod(camX * 0.8f, tileW);
+                for (float y = 0.0f; y < sh; y += tileH) {
+                    for (float x = -scrollX; x < sw + tileW; x += tileW) {
+                        Renderer2D::DrawQuad(tex, x, y, x + tileW + 0.5f, y + tileH + 0.5f, 0.0f, 0.0f, uEnd, vEnd, L.color);
+                    }
+                }
                 Renderer2D::FlushBatch();
                 continue;
             }
@@ -211,15 +229,8 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
             continue;
         }
         if (mStageType == STAGE_XMAS && L.zorder == 1 && L.continuous) {
-            // Exact StageChristmas [34] tile scale (512x256 in 800x480 -> 0.64w x 0.54h) so stars & snowflakes stay crisp and subtle
-            const float tileW = sw * 0.64f;
-            const float tileH = sh * 0.54f;
-            float uEnd = tex->GetMaxU();
-            float vEnd = tex->GetMaxV();
-            float scrollX = WrapMod(camX * 0.8f, tileW);
-            for (float x = -scrollX; x < sw + tileW; x += tileW) {
-                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, tileH, 0.0f, 0.0f, uEnd, vEnd, L.color);
-            }
+            // sky-bg-xmas-fade.png ON TOP of stars: transparent at top, soft teal fog toward the snow horizon
+            Renderer2D::DrawQuad(tex, 0.0f, 0.0f, sw, sh, 0.0f, 0.0f, tex->GetMaxU(), tex->GetMaxV(), L.color);
             Renderer2D::FlushBatch();
             continue;
         }

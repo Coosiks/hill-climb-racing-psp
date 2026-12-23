@@ -438,7 +438,7 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sceGuEnable(GU_TEXTURE_2D);
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset, float texScale) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
@@ -449,7 +449,6 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
     Vertex2D* v = (Vertex2D*)sceGuGetMemory(vertCount * sizeof(Vertex2D));
     if (!v) return;
 
-    const float texScale = 0.25f;
     float minX = pointsX[0], maxY = pointsY[0];
     for (int i = 1; i < count; ++i) {
         if (pointsX[i] < minX) minX = pointsX[i];
@@ -1068,11 +1067,10 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sDrawCallCount++;
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset, float texScale) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
-    const float texScale = 0.25f;
     float minX = pointsX[0], maxY = pointsY[0];
     for (int i = 1; i < count; ++i) {
         if (pointsX[i] < minX) minX = pointsX[i];
@@ -1475,7 +1473,7 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sDrawCallCount++;
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset, float texScale) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
@@ -1483,7 +1481,6 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
-    const float texScale = 0.25f;
     float minX = pointsX[0], maxY = pointsY[0];
     for (int i = 1; i < count; ++i) {
         if (pointsX[i] < minX) minX = pointsX[i];
