@@ -120,7 +120,7 @@ Game::Game()
       mMilestoneTimer(0.0f), mMilestoneCoins(0),
       mOutOfFuelStopTimer(0.0f), mOutOfFuelFallbackTimer(0.0f), mGameOverTimer(0.0f),
       mThrusterSfxTimer(0.0f), mSplashSfxTimer(0.0f), mCrashSfxTimer(0.0f),
-      mSirenTimer(0.0f), mSirenDebounceTimer(0.0f), mLowFuelBeepTimer(0.0f), mWasOverheated(false),
+      mSirenTimer(0.0f), mSirenDebounceTimer(0.0f), mLowFuelBeepTimer(0.0f), mCoinSfxCooldown(0.0f), mWasOverheated(false),
       mHudRpmSmooth(0.0f), mHudBoostSmooth(0.0f), mHudTime(0.0f),
       mCameraX(0.0f), mCameraY(0.0f), mCameraZoom(1.0f),
       mLastTime(0.0), mAccumulator(0.0f), mRenderAlpha(1.0f),
@@ -503,6 +503,7 @@ void Game::StartRace() {
     mSirenTimer = 0.0f;
     mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
+    mCoinSfxCooldown = 0.0f;
     mWasOverheated = false;
     sElectricOverheatTimerEst = 0.0f;
     sElectricOverheatBlinkAccum = 0.0f;
@@ -559,6 +560,7 @@ void Game::EndRace() {
     mSirenTimer = 0.0f;
     mSirenDebounceTimer = 0.0f;
     mLowFuelBeepTimer = 0.0f;
+    mCoinSfxCooldown = 0.0f;
     mWasOverheated = false;
     sElectricOverheatTimerEst = 0.0f;
     sElectricOverheatBlinkAccum = 0.0f;
@@ -599,7 +601,10 @@ void Game::OnCoinCollected(int value) {
     int earned = (int)(value * mult);
     mRaceCollectedCoins += earned;
     mSessionCoins += earned;
-    AudioEngine::PlaySFX((mCurrentStage == STAGE_XMAS) ? SFX_COIN_HOLIDAY : SFX_COIN);
+    if (mCoinSfxCooldown <= 0.0f) {
+        AudioEngine::PlaySFXVolPitch((mCurrentStage == STAGE_XMAS) ? SFX_COIN_HOLIDAY : SFX_COIN, 0.35f, 1.0f);
+        mCoinSfxCooldown = 0.1f; // Exact libgame_x86.so @ 0x7382b..0x738b8
+    }
     if (mCar && mCar->GetConfig()) {
         if (strcmp(mCar->GetConfig()->id, "policecar") == 0) {
             if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {
@@ -1274,6 +1279,10 @@ void Game::UpdatePhysicsStep(float dt) {
     if (mSirenDebounceTimer > 0.0f) {
         mSirenDebounceTimer -= dt;
         if (mSirenDebounceTimer < 0.0f) mSirenDebounceTimer = 0.0f;
+    }
+    if (mCoinSfxCooldown > 0.0f) {
+        mCoinSfxCooldown -= dt;
+        if (mCoinSfxCooldown < 0.0f) mCoinSfxCooldown = 0.0f;
     }
     if (mCar) {
         mCar->SetSirenActive(mSirenTimer > 0.0f);

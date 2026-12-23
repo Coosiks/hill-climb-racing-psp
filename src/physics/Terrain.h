@@ -239,8 +239,9 @@ private:
     Collectible mItems[MAX_COLLECTIBLES];
     int mItemCount;
     float mLastItemSpawnX;
-    float mNextFuelX;
     int mFuelSpawnCount;
+    int mFuelSegCounter;
+    int mFuelIntervalSegments;
 
     // Deferred destroy ring buffer
     b2Body* mDestroyQueue[DEFERRED_QUEUE_CAPACITY];

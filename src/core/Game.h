@@ -279,6 +279,7 @@ private:
     float mSirenTimer;
     float mSirenDebounceTimer;
     float mLowFuelBeepTimer;
+    float mCoinSfxCooldown;
     bool mWasOverheated;
     float mHudRpmSmooth;
     float mHudBoostSmooth;

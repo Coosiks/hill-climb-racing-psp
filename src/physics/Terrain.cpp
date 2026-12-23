@@ -49,9 +49,97 @@ static inline double ApplyMudBasinDip(float x, double h, float startOff, float e
     return h;
 }
 
+// Exact libgame_x86.so Stage vtable coin & fuel parameters (all 20 stages)
+static float GetStageCoinSpawnMult(int stageType) { // vt[0xa8]
+    switch (stageType) {
+        case STAGE_COUNTRYSIDE:   return 1.25f;
+        case STAGE_DESERT:        return 1.75f;
+        case STAGE_ARCTIC:        return 1.95f;
+        case STAGE_MOON:          return 1.95f;
+        case STAGE_HIGHWAY:       return 1.15f;
+        case STAGE_CAVE:          return 0.40f;
+        case STAGE_MARS:          return 1.70f;
+        case STAGE_FOREST:        return 1.70f;
+        case STAGE_MOUNTAIN:      return 1.70f;
+        case STAGE_MUDPOOL:       return 1.25f;
+        case STAGE_XMAS:          return 1.25f;
+        case STAGE_ALIENPLANET:   return 1.15f;
+        case STAGE_ARCTICCAVE:    return 1.70f;
+        case STAGE_VOLCANO:       return 1.70f;
+        case STAGE_BEACH:         return 1.15f;
+        case STAGE_ROLLERCOASTER: return 1.25f;
+        case STAGE_NIGHT:         return 1.25f;
+        case STAGE_ROOFTOPS:      return 1.40f;
+        case STAGE_HAUNTED:       return 1.50f;
+        case STAGE_NORTHPOLE:     return 0.10f;
+        default:                  return 1.25f;
+    }
+}
+
+static float GetStageCoinSampleOffset(int stageType) { // vt[0xac]
+    return (stageType == STAGE_ROOFTOPS) ? 1.50f : 0.75f;
+}
+
+static float GetStageCoinYOffset(int stageType) { // vt[0x120]
+    switch (stageType) {
+        case STAGE_CAVE:       return 1.70f;
+        case STAGE_MARS:
+        case STAGE_MOUNTAIN:
+        case STAGE_ARCTICCAVE:
+        case STAGE_VOLCANO:    return -0.50f;
+        default:               return 0.0f;
+    }
+}
+
+static int GetStageFuelIntervalSegs(int stageType, int n) { // vt[0xc4](n) in 30m segments
+    int segs = 3;
+    switch (stageType) {
+        case STAGE_CAVE:
+            segs = (n <= 9) ? 4 : (int)((float)n * 0.2f + 4.0f);
+            break;
+        case STAGE_ARCTIC:
+        case STAGE_ARCTICCAVE:
+        case STAGE_VOLCANO:
+        case STAGE_BEACH:
+            segs = (n >= 20) ? (n - 16) : 3;
+            break;
+        case STAGE_HIGHWAY:
+        case STAGE_XMAS:
+            segs = (n * 5) / 4 + 5;
+            break;
+        case STAGE_MOUNTAIN:
+            segs = 5 - (n / 3);
+            break;
+        case STAGE_MARS:
+            segs = (n / 3) + 5;
+            break;
+        case STAGE_ALIENPLANET:
+            segs = (n * 3) / 4 + 2;
+            break;
+        case STAGE_ROLLERCOASTER:
+            segs = (n * 6) / 5 + 4;
+            break;
+        case STAGE_NIGHT:
+            segs = (n * 5) / 4 + 6;
+            break;
+        case STAGE_ROOFTOPS:
+            segs = (int)((float)n / 3.0f + 3.0f);
+            break;
+        case STAGE_HAUNTED:
+        case STAGE_NORTHPOLE:
+            segs = (int)((float)n * 0.4f + 3.0f);
+            break;
+        default:
+            segs = 3;
+            break;
+    }
+    return (segs < 1) ? 1 : segs;
+}
+
 Terrain::Terrain(b2World* world, StageType stageType)
     : mWorld(world), mStageType(stageType),
-      mRearWallBody(NULL), mMudCacheNext(0), mItemCount(0), mLastItemSpawnX(15.0f), mNextFuelX(90.0f), mFuelSpawnCount(0),
+      mRearWallBody(NULL), mMudCacheNext(0), mItemCount(0), mLastItemSpawnX(30.0f),
+      mFuelSpawnCount(0), mFuelSegCounter(0), mFuelIntervalSegments(3),
       mQueueHead(0), mQueueTail(0), mQueueCount(0),
       mStgParallaxCount(0), mStgZoneCount(0), mStgPropDefCount(0), mStgObstacleCount(0),
       mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f),
@@ -137,7 +225,10 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mStageConfig = &Config::Stages[STAGE_COUNTRYSIDE];
     }
 
-    mNextFuelX = (mStageConfig && mStageConfig->fuel_interval > 0.0f) ? mStageConfig->fuel_interval : 90.0f;
+    mLastItemSpawnX = 30.0f; // Exact libgame_x86.so init @ 0x71cd6 (carStartX + vt[0xb4])
+    mFuelSpawnCount = 0;
+    mFuelSegCounter = 0;
+    mFuelIntervalSegments = GetStageFuelIntervalSegs(mStageType, 0);
 
     if (mStageConfig->ground_texture[0]) {
         mTexGround.LoadPNG(mStageConfig->ground_texture);
@@ -1981,7 +2072,7 @@ bool Terrain::AdvanceGeneration(int slotIdx, int budget) {
         // Spawn items ahead for newly ready chunk
         float chunkStart = (float)slot.chunkIndex * CHUNK_WIDTH_METERS;
         float chunkEnd = chunkStart + CHUNK_WIDTH_METERS;
-        if (chunkEnd > mLastItemSpawnX + 30.0f) {
+        if (chunkEnd >= mLastItemSpawnX) {
             SpawnItemsAhead(chunkStart, chunkEnd);
         }
 
@@ -2096,10 +2187,8 @@ int Terrain::GetActiveChunkCount() const {
 
 void Terrain::SpawnItemsAhead(float startX, float endX) {
     (void)startX;
-    float fuelInterval = (mStageConfig && mStageConfig->fuel_interval > 0.0f) ? mStageConfig->fuel_interval : 90.0f;
-    if (fuelInterval <= 0.0f) fuelInterval = 90.0f;
 
-    // Recycle expired zero-body items left far behind so coins & fuel NEVER stop spawning past 450m
+    // Recycle expired zero-body items left far behind so coins & fuel NEVER stop spawning
     float cullX = endX - 150.0f;
     for (int i = 0; i < mItemCount; ++i) {
         if (mItems[i].body == NULL && (mItems[i].collected || mItems[i].x < cullX)) {
@@ -2109,70 +2198,73 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
         }
     }
 
-    // Exact HCR style coin clusters: 5..8 large coins every ~20-24m following terrain slope + occasional upper row
-    while (mLastItemSpawnX + 20.0f <= endX) {
-        float spawnX = mLastItemSpawnX + 20.0f;
-        mLastItemSpawnX = spawnX;
-        if (mItemCount >= MAX_COLLECTIBLES - 12) continue;
+    const float coinMult  = GetStageCoinSpawnMult(mStageType);
+    const float sampleOff = GetStageCoinSampleOffset(mStageType);
+    const float coinYOff  = GetStageCoinYOffset(mStageType);
+    const bool  bridges   = (mStageConfig && mStageConfig->has_bridges == 1);
+    const bool  ceilStage = HasCeiling();
 
-        bool spawnFuel = (spawnX >= mNextFuelX);
-        if (spawnFuel) {
-            while (mNextFuelX <= spawnX) {
-                if (mStageType == STAGE_HIGHWAY) {
-                    mFuelSpawnCount++;
-                    mNextFuelX += (float)(5 + (mFuelSpawnCount * 5) / 4) * 30.0f;
-                } else {
-                    mNextFuelX += fuelInterval;
+    // Exact libgame_x86.so coin & fuel spawner @ 0x73e2a..0x751b4
+    // Step strictly 30.0m per cluster (0x7502b)
+    while (mLastItemSpawnX <= endX) {
+        float spawnX = mLastItemSpawnX;
+
+        if (mItemCount < MAX_COLLECTIBLES - 15) {
+            int budget = (int)(spawnX * coinMult);
+            int row = 1;
+            int col = 0;
+
+            while (budget > 0 && mItemCount < MAX_COLLECTIBLES) {
+                int val = 0;
+                if      (budget > 500) val = 500;
+                else if (budget > 100) val = 100;
+                else if (budget > 25)  val = 25;
+                else if (budget > 5)   val = 5;
+                else break;
+
+                if (col > 6) {
+                    if (row != 1) break;
+                    row = 2;
+                    col = 0;
                 }
-            }
-        }
 
-        if (spawnFuel) {
-            float y = (mStageConfig && mStageConfig->has_bridges == 1)
-                ? GetBridgeOrTerrainHeightAtX(spawnX)
-                : GetHeightAtX(spawnX);
-            float fuelY = y + 1.25f;
-            if (HasCeiling()) {
-                float ceilMax = GetCeilingHeightAtX(spawnX) - 1.1f;
-                if (fuelY > ceilMax) fuelY = ceilMax;
-            }
-            SpawnItem(spawnX, fuelY, 1000, false); // 1000 = Fuel (zero Box2D body)
-        } else {
-            unsigned int seed = (unsigned int)(spawnX * 1.37f) * 2654435761u;
-            int packCount = 5 + (int)(seed % 4u); // 5..8 coins per cluster (matching original Xmas video)
-            bool twoRows = ((seed >> 4) % 3u) == 0;
-            static const int kTiers[4] = { 5, 25, 100, 500 };
-            int baseTier = (spawnX > 850.0f) ? 3 : ((spawnX > 420.0f) ? 2 : ((spawnX > 150.0f) ? 1 : 0));
+                float cx = spawnX + (float)col * 1.5f;
+                float h0 = bridges ? GetBridgeOrTerrainHeightAtX(cx) : GetHeightAtX(cx);
+                float hL = bridges ? GetBridgeOrTerrainHeightAtX(cx - sampleOff) : GetHeightAtX(cx - sampleOff);
+                float hR = bridges ? GetBridgeOrTerrainHeightAtX(cx + sampleOff) : GetHeightAtX(cx + sampleOff);
+                float baseH = fmaxf(h0, fmaxf(hL, hR));
+                float cy = baseH + coinYOff + (float)row * 1.5f;
 
-            for (int k = 0; k < packCount && mItemCount < MAX_COLLECTIBLES; ++k) {
-                float cx = spawnX + (float)k * 1.45f;
-                float baseH = (mStageConfig && mStageConfig->has_bridges == 1)
-                    ? GetBridgeOrTerrainHeightAtX(cx)
-                    : GetHeightAtX(cx);
-                float cy = baseH + 1.05f;
-                if (HasCeiling()) {
+                if (ceilStage) {
                     float ceilMax = GetCeilingHeightAtX(cx) - 0.9f;
                     if (cy > ceilMax) cy = ceilMax;
                 }
-                // Mix coin values smoothly within each cluster (like video f_05: 100,100,25,25,5,5)
-                int tier = baseTier + (k < 2 ? 1 : (k >= packCount - 2 && baseTier > 0 ? -1 : 0));
-                if (tier < 0) tier = 0;
-                if (tier > 3) tier = 3;
-                SpawnItem(cx, cy, kTiers[tier], false);
+
+                SpawnItem(cx, cy, val, false); // Coin (zero Box2D body)
+                budget -= val;
+                col++;
             }
-            if (twoRows) {
-                int upperCount = 2 + (int)((seed >> 8) % 2u);
-                for (int k = 0; k < upperCount && mItemCount < MAX_COLLECTIBLES; ++k) {
-                    float cx = spawnX + (float)k * 1.45f;
-                    float baseH = (mStageConfig && mStageConfig->has_bridges == 1)
-                        ? GetBridgeOrTerrainHeightAtX(cx)
-                        : GetHeightAtX(cx);
-                    float cy = baseH + 2.30f;
-                    if (HasCeiling() && cy > GetCeilingHeightAtX(cx) - 0.9f) continue;
-                    SpawnItem(cx, cy, kTiers[baseTier], false);
+
+            // Fuel spawn rule (0x748ec..0x7500e)
+            if (mFuelIntervalSegments < 1) mFuelIntervalSegments = 1;
+            mFuelSegCounter = (mFuelSegCounter + 1) % mFuelIntervalSegments;
+            if (mFuelSegCounter == 0 && mItemCount < MAX_COLLECTIBLES) {
+                float fuelX = spawnX + 4.5f + (ceilStage ? -1.5f : -2.0f) * 1.5f;
+                float h0 = bridges ? GetBridgeOrTerrainHeightAtX(fuelX) : GetHeightAtX(fuelX);
+                float hL = bridges ? GetBridgeOrTerrainHeightAtX(fuelX - sampleOff) : GetHeightAtX(fuelX - sampleOff);
+                float hR = bridges ? GetBridgeOrTerrainHeightAtX(fuelX + sampleOff) : GetHeightAtX(fuelX + sampleOff);
+                float fuelY = fmaxf(h0, fmaxf(hL, hR)) + 1.5f;
+                if (ceilStage) {
+                    float ceilMax = GetCeilingHeightAtX(fuelX) - 1.1f;
+                    if (fuelY > ceilMax) fuelY = ceilMax;
                 }
+                SpawnItem(fuelX, fuelY, 1000, false); // 1000 = Fuel (zero Box2D body)
+                mFuelSpawnCount++;
+                mFuelIntervalSegments = GetStageFuelIntervalSegs(mStageType, mFuelSpawnCount);
             }
         }
+
+        mLastItemSpawnX += 30.0f;
     }
 }
 
