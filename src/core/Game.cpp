@@ -599,7 +599,7 @@ void Game::OnCoinCollected(int value) {
     int earned = (int)(value * mult);
     mRaceCollectedCoins += earned;
     mSessionCoins += earned;
-    AudioEngine::PlaySFX(SFX_COIN);
+    AudioEngine::PlaySFX((mCurrentStage == STAGE_XMAS) ? SFX_COIN_HOLIDAY : SFX_COIN);
     if (mCar && mCar->GetConfig()) {
         if (strcmp(mCar->GetConfig()->id, "policecar") == 0) {
             if (mSirenDebounceTimer <= 0.0f && mCar->IsEmergencyLampIntact()) {

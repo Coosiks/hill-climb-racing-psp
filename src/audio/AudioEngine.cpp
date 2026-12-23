@@ -593,6 +593,12 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
     LoadAudioFile("assets/audio/turbo-flutter",   &mSfxBuffers[SFX_TURBO_FLUTTER]);
     LoadAudioFile("assets/audio/steam-release",   &mSfxBuffers[SFX_STEAM_RELEASE]);
+    if (!LoadAudioFile("assets/audio/coin-holiday", &mSfxBuffers[SFX_COIN_HOLIDAY])) {
+        LoadAudioFile("assets/audio/coin",        &mSfxBuffers[SFX_COIN_HOLIDAY]);
+    }
+    if (!LoadAudioFile("assets/audio/cracking-wood", &mSfxBuffers[SFX_WOOD_CRACK])) {
+        LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_WOOD_CRACK]);
+    }
 
     mAudioRunning = true;
     mAudioThreadId = sceKernelCreateThread("hcr_audio", AudioThread, 0x12, 0x10000, THREAD_ATTR_USER | THREAD_ATTR_VFPU, NULL);
@@ -703,6 +709,12 @@ bool AudioEngine::Init() {
     LoadAudioFile("assets/audio/turbo-blowoff",   &mSfxBuffers[SFX_TURBO_BLOWOFF]);
     LoadAudioFile("assets/audio/turbo-flutter",   &mSfxBuffers[SFX_TURBO_FLUTTER]);
     LoadAudioFile("assets/audio/steam-release",   &mSfxBuffers[SFX_STEAM_RELEASE]);
+    if (!LoadAudioFile("assets/audio/coin-holiday", &mSfxBuffers[SFX_COIN_HOLIDAY])) {
+        LoadAudioFile("assets/audio/coin",        &mSfxBuffers[SFX_COIN_HOLIDAY]);
+    }
+    if (!LoadAudioFile("assets/audio/cracking-wood", &mSfxBuffers[SFX_WOOD_CRACK])) {
+        LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_WOOD_CRACK]);
+    }
 
     SDL_AudioSpec want, have;
     memset(&want, 0, sizeof(want));

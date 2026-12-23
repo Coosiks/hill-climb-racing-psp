@@ -30,6 +30,8 @@ enum SoundEffect {
     SFX_TURBO_BLOWOFF,
     SFX_TURBO_FLUTTER,
     SFX_STEAM_RELEASE,
+    SFX_COIN_HOLIDAY,
+    SFX_WOOD_CRACK,
     SFX_COUNT
 };
 

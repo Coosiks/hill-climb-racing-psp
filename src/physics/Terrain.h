@@ -24,7 +24,7 @@ struct Collectible {
     bool collected;
 };
 
-#define MAX_COLLECTIBLES        64
+#define MAX_COLLECTIBLES        128
 #define DEFERRED_QUEUE_CAPACITY 64
 
 #define CHUNK_WIDTH_METERS 30.0f

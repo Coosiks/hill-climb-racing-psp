@@ -733,7 +733,8 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
         unsigned int h = (unsigned int)(wx * 13.7f) * 2654435761u;
         bool isBg = ((h % 100u) < 40u);
         float scale = 0.85f + (float)((h >> 8) & 0xFFu) / 255.0f * 0.45f;
-        float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f))) - 0.15f;
+        float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f)))
+                    - ((mStageType == STAGE_XMAS) ? 0.24f : 0.15f);
 
         ForestTree& tr = mForestTrees[slot];
         tr.active = true;
@@ -755,19 +756,19 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.boxHalfW = 0.225f;
             p.boxHalfH = 0.425f * scale;
             if (mStageType == STAGE_XMAS) {
-                // Exact proportions matching original Xmas video (tall tree ~1.5x truck, narrow trunk, lush 4-tier foliage)
+                // Match original Xmas video (f_03/f_05/f_09): short tucked trunk barely peeking beneath wide lush foliage
                 if (i == 0) {
-                    p.w = 0.72f * scale;
-                    p.h = 1.45f * scale;
-                    p.localStepY = 0.68f * scale;
+                    p.w = 0.62f * scale;
+                    p.h = 0.78f * scale;
+                    p.localStepY = 0.34f * scale;
                 } else if (i == 1) {
-                    p.w = 2.55f * scale;
-                    p.h = 1.28f * scale;
-                    p.localStepY = 0.74f * scale;
+                    p.w = 2.60f * scale;
+                    p.h = 1.30f * scale;
+                    p.localStepY = 0.72f * scale;
                 } else {
-                    p.w = 1.98f * scale;
-                    p.h = 1.02f * scale;
-                    p.localStepY = 0.62f * scale;
+                    p.w = 2.02f * scale;
+                    p.h = 1.04f * scale;
+                    p.localStepY = 0.60f * scale;
                 }
             } else if (i == 0) {
                 p.w = 1.45f * scale * 1.4f;
@@ -870,7 +871,7 @@ void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& ca
                     br.broken = true;
                 }
                 if (mTreeCrashCooldown <= 0.0f) {
-                    AudioEngine::PlaySFX(SFX_CRASH);
+                    AudioEngine::PlaySFX(SFX_WOOD_CRACK);
                     mTreeCrashCooldown = 0.18f;
                 }
                 break;
@@ -1015,7 +1016,7 @@ void Terrain::CheckCollectibles(const b2Vec2& chassisPos, const b2Vec2& rearPos,
     for (int i = 0; i < mItemCount; ++i) {
         Collectible& it = mItems[i];
         if (it.collected || it.body != NULL) continue;
-        float itemR = (it.type >= 1000) ? 0.55f : 0.45f;
+        float itemR = (it.type >= 1000) ? 0.62f : 0.62f;
         auto hitPoint = [&](const b2Vec2& p, float r) -> bool {
             float dx = it.x - p.x;
             float dy = it.y - p.y;
@@ -2094,13 +2095,25 @@ int Terrain::GetActiveChunkCount() const {
 }
 
 void Terrain::SpawnItemsAhead(float startX, float endX) {
+    (void)startX;
     float fuelInterval = (mStageConfig && mStageConfig->fuel_interval > 0.0f) ? mStageConfig->fuel_interval : 90.0f;
     if (fuelInterval <= 0.0f) fuelInterval = 90.0f;
 
-    while (mLastItemSpawnX + 30.0f <= endX) {
-        float spawnX = mLastItemSpawnX + 30.0f;
+    // Recycle expired zero-body items left far behind so coins & fuel NEVER stop spawning past 450m
+    float cullX = endX - 150.0f;
+    for (int i = 0; i < mItemCount; ++i) {
+        if (mItems[i].body == NULL && (mItems[i].collected || mItems[i].x < cullX)) {
+            mItems[i] = mItems[mItemCount - 1];
+            mItemCount--;
+            i--;
+        }
+    }
+
+    // Exact HCR style coin clusters: 5..8 large coins every ~20-24m following terrain slope + occasional upper row
+    while (mLastItemSpawnX + 20.0f <= endX) {
+        float spawnX = mLastItemSpawnX + 20.0f;
         mLastItemSpawnX = spawnX;
-        if (mItemCount >= MAX_COLLECTIBLES) continue;
+        if (mItemCount >= MAX_COLLECTIBLES - 12) continue;
 
         bool spawnFuel = (spawnX >= mNextFuelX);
         if (spawnFuel) {
@@ -2115,50 +2128,49 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
         }
 
         if (spawnFuel) {
-            float y = GetHeightAtX(spawnX);
-            if (mStageConfig && mStageConfig->has_bridges == 1) {
-                int cIdx = (int)floorf(spawnX / CHUNK_WIDTH_METERS);
-                if (cIdx > 0 && (cIdx % 4 == 1)) {
-                    float x0 = (float)cIdx * CHUNK_WIDTH_METERS + 9.0f;
-                    float x1 = (float)cIdx * CHUNK_WIDTH_METERS + 21.0f;
-                    if (spawnX >= x0 && spawnX <= x1) {
-                        float y0 = GetHeightAtX(x0);
-                        float y1 = GetHeightAtX(x1);
-                        float bridgeY = y0 + ((spawnX - x0) / (x1 - x0)) * (y1 - y0);
-                        if (bridgeY > y) y = bridgeY;
-                    }
-                }
-            }
-            float fuelY = y + 1.2f;
+            float y = (mStageConfig && mStageConfig->has_bridges == 1)
+                ? GetBridgeOrTerrainHeightAtX(spawnX)
+                : GetHeightAtX(spawnX);
+            float fuelY = y + 1.25f;
             if (HasCeiling()) {
                 float ceilMax = GetCeilingHeightAtX(spawnX) - 1.1f;
                 if (fuelY > ceilMax) fuelY = ceilMax;
             }
             SpawnItem(spawnX, fuelY, 1000, false); // 1000 = Fuel (zero Box2D body)
         } else {
-            int coinVal = (spawnX > 800.0f) ? 500 : (spawnX > 350.0f ? 100 : (spawnX > 120.0f ? 25 : 5));
-            for (int k = 0; k < 3 && mItemCount < MAX_COLLECTIBLES; ++k) {
-                float cx = spawnX + (float)k * 1.5f;
-                float baseH = GetHeightAtX(cx);
-                if (mStageConfig && mStageConfig->has_bridges == 1) {
-                    int cIdx = (int)floorf(cx / CHUNK_WIDTH_METERS);
-                    if (cIdx > 0 && (cIdx % 4 == 1)) {
-                        float x0 = (float)cIdx * CHUNK_WIDTH_METERS + 9.0f;
-                        float x1 = (float)cIdx * CHUNK_WIDTH_METERS + 21.0f;
-                        if (cx >= x0 && cx <= x1) {
-                            float y0 = GetHeightAtX(x0);
-                            float y1 = GetHeightAtX(x1);
-                            float bridgeY = y0 + ((cx - x0) / (x1 - x0)) * (y1 - y0);
-                            if (bridgeY > baseH) baseH = bridgeY;
-                        }
-                    }
-                }
-                float cy = baseH + 1.0f + sinf((float)k * 1.0f) * 0.4f;
+            unsigned int seed = (unsigned int)(spawnX * 1.37f) * 2654435761u;
+            int packCount = 5 + (int)(seed % 4u); // 5..8 coins per cluster (matching original Xmas video)
+            bool twoRows = ((seed >> 4) % 3u) == 0;
+            static const int kTiers[4] = { 5, 25, 100, 500 };
+            int baseTier = (spawnX > 850.0f) ? 3 : ((spawnX > 420.0f) ? 2 : ((spawnX > 150.0f) ? 1 : 0));
+
+            for (int k = 0; k < packCount && mItemCount < MAX_COLLECTIBLES; ++k) {
+                float cx = spawnX + (float)k * 1.45f;
+                float baseH = (mStageConfig && mStageConfig->has_bridges == 1)
+                    ? GetBridgeOrTerrainHeightAtX(cx)
+                    : GetHeightAtX(cx);
+                float cy = baseH + 1.05f;
                 if (HasCeiling()) {
                     float ceilMax = GetCeilingHeightAtX(cx) - 0.9f;
                     if (cy > ceilMax) cy = ceilMax;
                 }
-                SpawnItem(cx, cy, coinVal, false); // Coin (zero Box2D body)
+                // Mix coin values smoothly within each cluster (like video f_05: 100,100,25,25,5,5)
+                int tier = baseTier + (k < 2 ? 1 : (k >= packCount - 2 && baseTier > 0 ? -1 : 0));
+                if (tier < 0) tier = 0;
+                if (tier > 3) tier = 3;
+                SpawnItem(cx, cy, kTiers[tier], false);
+            }
+            if (twoRows) {
+                int upperCount = 2 + (int)((seed >> 8) % 2u);
+                for (int k = 0; k < upperCount && mItemCount < MAX_COLLECTIBLES; ++k) {
+                    float cx = spawnX + (float)k * 1.45f;
+                    float baseH = (mStageConfig && mStageConfig->has_bridges == 1)
+                        ? GetBridgeOrTerrainHeightAtX(cx)
+                        : GetHeightAtX(cx);
+                    float cy = baseH + 2.30f;
+                    if (HasCeiling() && cy > GetCeilingHeightAtX(cx) - 0.9f) continue;
+                    SpawnItem(cx, cy, kTiers[baseTier], false);
+                }
             }
         }
     }
@@ -2484,6 +2496,16 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             const ForestTree& tr = mForestTrees[t];
             if (!tr.active || tr.isBackground) continue;
             if (tr.rootX + 4.0f < minVisX || tr.rootX - 4.0f > maxVisX) continue;
+            // Original Xmas video (f_03/f_05/f_09): presents sit BEHIND the lower foliage of the Christmas tree
+            if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0 && mTexPresentGreen.GetWidth() > 0) {
+                float slope = atan2f(GetHeightAtX(tr.rootX + 0.5f) - GetHeightAtX(tr.rootX - 0.5f), 1.0f);
+                float gx1 = tr.rootX - 0.42f * tr.scale;
+                float gy1 = GetHeightAtX(gx1) + 0.36f;
+                float gx2 = tr.rootX + 0.38f * tr.scale;
+                float gy2 = GetHeightAtX(gx2) + 0.34f;
+                Renderer2D::DrawSprite(&mTexPresentRed,   gx1, gy1, 0.72f, 0.72f, slope);
+                Renderer2D::DrawSprite(&mTexPresentGreen, gx2, gy2, 0.64f, 0.64f, slope - 0.06f);
+            }
             for (int i = 0; i < tr.partCount; ++i) {
                 const ForestTreePart& p = tr.parts[i];
                 Texture* tex = (i == 0) ? &mTexTreeTrunk : &mTexTreeBranch;
@@ -2502,16 +2524,6 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                                                fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
                     }
                 }
-            }
-            // Original Xmas video: presents tucked visibly right under the foot of every Christmas tree!
-            if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0 && mTexPresentGreen.GetWidth() > 0) {
-                float slope = atan2f(GetHeightAtX(tr.rootX + 0.5f) - GetHeightAtX(tr.rootX - 0.5f), 1.0f);
-                float gx1 = tr.rootX - 0.45f * tr.scale;
-                float gy1 = GetHeightAtX(gx1) + 0.42f;
-                float gx2 = tr.rootX + 0.42f * tr.scale;
-                float gy2 = GetHeightAtX(gx2) + 0.40f;
-                Renderer2D::DrawSprite(&mTexPresentRed,   gx1, gy1, 0.78f, 0.78f, slope);
-                Renderer2D::DrawSprite(&mTexPresentGreen, gx2, gy2, 0.70f, 0.70f, slope - 0.06f);
             }
         }
     }
@@ -2532,7 +2544,7 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             else if (mItems[i].type == 100) tex = &mTexCoin100;
             else if (mItems[i].type == 25)  tex = &mTexCoin25;
 
-            float size = (mItems[i].type == 1000) ? 1.0f : 0.75f;
+            float size = (mItems[i].type == 1000) ? 1.15f : 1.18f; // Exact libgame_x86.so Coin scale (0x69763: 1.30m * 58/64)
             Renderer2D::DrawSprite(tex, mItems[i].x, mItems[i].y, size, size);
         }
     }
