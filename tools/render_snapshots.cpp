@@ -513,6 +513,7 @@ static bool RenderStageSnapshot(int stageIdx, float camXArg, float zoom, bool ha
             b2Body* ch = car.GetChassisBody();
             b2Vec2 carVel = ch ? ch->GetLinearVelocity() : b2Vec2_zero;
             terrain.UpdateForestTrees(FIXED_TIMESTEP, car.GetPosition(), carVel, ch);
+            terrain.UpdateStageMechanics(FIXED_TIMESTEP, car.GetPosition(), ch);
         }
         phys.Step(FIXED_TIMESTEP);
     }

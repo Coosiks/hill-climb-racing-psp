@@ -143,14 +143,12 @@ Terrain::Terrain(b2World* world, StageType stageType)
       mQueueHead(0), mQueueTail(0), mQueueCount(0),
       mStgParallaxCount(0), mStgZoneCount(0), mStgPropDefCount(0), mStgObstacleCount(0),
       mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f),
-      mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f),
-      mNextPresentSpawnX(26.0f), mPendingPresentBonus(0),
+      mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f), mTreeSpawnCounter(0),
       mIceAnchorBody(NULL), mNextIceClusterX(32.0f), mIceCrackCooldown(0.0f) {
-    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
         mPresents[i].active = false;
-        mPresents[i].delivered = false;
-        mPresents[i].isGreen = (i & 1) != 0;
-        mPresents[i].size = 0.85f;
+        mPresents[i].size = 0.80f;
+        mPresents[i].ownerTreeIdx = -1;
         mPresents[i].body = NULL;
     }
     for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
@@ -177,6 +175,8 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mForestTrees[i].physSlot = -1;
         mForestTrees[i].chunkIndex = -1;
         mForestTrees[i].partCount = 0;
+        mForestTrees[i].spawnOrdinal = 0;
+        mForestTrees[i].packagesSpawned = false;
         for (int p = 0; p < MAX_TREE_PARTS; ++p) {
             mForestTrees[i].parts[p].body = NULL;
             mForestTrees[i].parts[p].revJoint = NULL;
@@ -276,11 +276,10 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mTexTreeTrunk.LoadPNG("assets/tree-part1.png");
         mTexTreeBranch.LoadPNG("assets/tree-part2.png");
     } else if (mStageType == STAGE_XMAS) {
-        // Exact libgame_x86.so Tree::TreePart (0x1597ac..0x1597e1) & Present::create (0x11ceea..0x11cef2)
+        // Exact libgame_x86.so Tree::TreePart (0x1597ac..0x1597e1) & PackageProp (0xbded8: package.png only)
         mTexTreeTrunk.LoadPNG("assets/tree-part1-christmas.png");
         mTexTreeBranch.LoadPNG("assets/tree-part2-christmas.png");
         mTexPresentRed.LoadPNG("assets/package.png");
-        mTexPresentGreen.LoadPNG("assets/package_green.png");
     } else if (mStageType == STAGE_ARCTICCAVE) {
         mTexIceShard.LoadPNG("assets/iceshard.png");
     } else if (mStageType == STAGE_HAUNTED) {
@@ -822,10 +821,11 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
         if (slot < 0) break;
 
         unsigned int h = (unsigned int)(wx * 13.7f) * 2654435761u;
-        bool isBg = ((h % 100u) < 40u);
+        // Original Xmas has no background pine silhouettes (verified in StageChristmas & gameplay screenshots)
+        bool isBg = (mStageType == STAGE_XMAS) ? false : ((h % 100u) < 40u);
         float scale = 0.85f + (float)((h >> 8) & 0xFFu) / 255.0f * 0.45f;
-        float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f)))
-                    - ((mStageType == STAGE_XMAS) ? 0.24f : 0.15f);
+        // Exact libgame_x86.so @ 0x758ba: rootY = min3 - 0.15f
+        float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f))) - 0.15f;
 
         ForestTree& tr = mForestTrees[slot];
         tr.active = true;
@@ -836,6 +836,8 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
         tr.rootY = rootY;
         tr.scale = scale;
         tr.partCount = MAX_TREE_PARTS;
+        tr.spawnOrdinal = mTreeSpawnCounter++;
+        tr.packagesSpawned = false;
 
         float curY = rootY;
         for (int i = 0; i < MAX_TREE_PARTS; ++i) {
@@ -844,22 +846,22 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.revJoint = NULL;
             p.distJoint = NULL;
             p.broken = false;
-            p.boxHalfW = 0.225f;
+            p.boxHalfW = (mStageType == STAGE_XMAS && i == 0) ? 0.15f : 0.225f; // Exact 0x159285
             p.boxHalfH = 0.425f * scale;
             if (mStageType == STAGE_XMAS) {
-                // Match original Xmas video (f_03/f_05/f_09): short tucked trunk barely peeking beneath wide lush foliage
+                // Exact libgame_x86.so Tree::create @ 0x158fd4 (treeType=1, trunk half-height 0.725 vs Forest 1.45)
                 if (i == 0) {
-                    p.w = 0.62f * scale;
-                    p.h = 0.78f * scale;
-                    p.localStepY = 0.34f * scale;
+                    p.w = 0.56f * scale;
+                    p.h = 0.725f * scale;
+                    p.localStepY = 0.36f * scale;
                 } else if (i == 1) {
                     p.w = 2.60f * scale;
-                    p.h = 1.30f * scale;
-                    p.localStepY = 0.72f * scale;
+                    p.h = 1.22f * scale;
+                    p.localStepY = 0.68f * scale;
                 } else {
                     p.w = 2.02f * scale;
-                    p.h = 1.04f * scale;
-                    p.localStepY = 0.60f * scale;
+                    p.h = 0.98f * scale;
+                    p.localStepY = 0.56f * scale;
                 }
             } else if (i == 0) {
                 p.w = 1.45f * scale * 1.4f;
@@ -2483,17 +2485,9 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 // Original HCR 1.30.0 signature animated bubbling alien slime terrain fill
                 fillUOff = fmodf(mAnimTime * 0.055f, 1.0f);
                 fillVOff = fmodf(mAnimTime * 0.030f, 1.0f);
-            } else if (mStageType == STAGE_XMAS) {
-                // Original Xmas gameplay video shows ~1.8x larger craters & brighter teal tone
-                fillScale = 0.14f;
             }
+            // Strict single-pass terrain fill (no non-1:1 additive brighten pass on Xmas)
             Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0xFFFFFFFF, fillUOff, fillVOff, fillScale);
-            if (mStageType == STAGE_XMAS) {
-                // Soft additive pass lifts APK terrain-xmas (40,91,87) to exact video teal ~(54,141,126) without altering source PNG
-                Renderer2D::SetAdditiveBlend(true);
-                Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0x88FFFFFF, fillUOff, fillVOff, fillScale);
-                Renderer2D::SetAdditiveBlend(false);
-            }
             segStart = (segEnd < renderCount) ? segEnd : renderCount;
         }
 
@@ -2534,8 +2528,8 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 // Exact libgame_x86.so StageAlienPlanet [48] surfaceOffsetY = -0.125f
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.58f, 0xFFFFFFFF, false, -0.125f);
             } else if (mStageType == STAGE_XMAS) {
-                // Exact Xmas video snowdrift thickness=1.35f & wide smooth waves (uScale=0.14)
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.35f, 0xFFFFFFFF, false, -0.10f, 0.14f);
+                // Exact StageChristmas snow cap thickness (1.25f)
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.25f);
             } else {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
             }
@@ -2588,16 +2582,6 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             const ForestTree& tr = mForestTrees[t];
             if (!tr.active || tr.isBackground) continue;
             if (tr.rootX + 4.0f < minVisX || tr.rootX - 4.0f > maxVisX) continue;
-            // Original Xmas video (f_03/f_05/f_09): presents sit BEHIND the lower foliage of the Christmas tree
-            if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0 && mTexPresentGreen.GetWidth() > 0) {
-                float slope = atan2f(GetHeightAtX(tr.rootX + 0.5f) - GetHeightAtX(tr.rootX - 0.5f), 1.0f);
-                float gx1 = tr.rootX - 0.42f * tr.scale;
-                float gy1 = GetHeightAtX(gx1) + 0.36f;
-                float gx2 = tr.rootX + 0.38f * tr.scale;
-                float gy2 = GetHeightAtX(gx2) + 0.34f;
-                Renderer2D::DrawSprite(&mTexPresentRed,   gx1, gy1, 0.72f, 0.72f, slope);
-                Renderer2D::DrawSprite(&mTexPresentGreen, gx2, gy2, 0.64f, 0.64f, slope - 0.06f);
-            }
             for (int i = 0; i < tr.partCount; ++i) {
                 const ForestTreePart& p = tr.parts[i];
                 Texture* tex = (i == 0) ? &mTexTreeTrunk : &mTexTreeBranch;
@@ -2689,18 +2673,14 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         }
     }
 
-    // Draw Xmas physical Presents (package.png / package_green.png)
-    if (mStageType == STAGE_XMAS) {
-        for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
-            const XmasPresent& pr = mPresents[i];
+    // Draw Xmas physical package.png boxes under nearest tree (exact libgame_x86.so @ 0x75938 + 0xbded8)
+    if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0) {
+        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+            const XmasPackage& pr = mPresents[i];
             if (!pr.active || !pr.body) continue;
             b2Vec2 pos = pr.body->GetPosition();
             if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
-            Texture* pTex = pr.isGreen ? &mTexPresentGreen : &mTexPresentRed;
-            if (pTex->GetWidth() <= 0) pTex = &mTexPresentRed;
-            if (pTex->GetWidth() > 0) {
-                Renderer2D::DrawSprite(pTex, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
-            }
+            Renderer2D::DrawSprite(&mTexPresentRed, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
         }
     }
 
@@ -2729,10 +2709,10 @@ void Terrain::InitPresentPool() {
     box.SetAsBox(0.40f, 0.40f);
     b2FixtureDef fd;
     fd.shape = &box;
-    // Exact Present::create (libgame_x86.so @ 0x13727d..0x13728c): density=0.2, friction=0.3
-    fd.density = 0.20f;
+    // Exact PackageProp (libgame_x86.so @ 0xbded8..0xbdf66): 0.8x0.8m, density=0.05, friction=0.30, no +1000 bonus
+    fd.density = 0.05f;
     fd.friction = 0.30f;
-    fd.restitution = 0.08f;
+    fd.restitution = 0.05f;
     fd.filter.categoryBits = CAT_OBSTACLE;
     fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE | CAT_DEBRIS;
 
@@ -2741,11 +2721,10 @@ void Terrain::InitPresentPool() {
     bd.position.Set(0.0f, -100.0f);
     bd.active = false;
     bd.awake = false;
-    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
         mPresents[i].active = false;
-        mPresents[i].delivered = false;
-        mPresents[i].isGreen = (i & 1) != 0;
-        mPresents[i].size = 0.85f;
+        mPresents[i].size = 0.80f;
+        mPresents[i].ownerTreeIdx = -1;
         mPresents[i].body = mWorld->CreateBody(&bd);
         if (mPresents[i].body) {
             mPresents[i].body->CreateFixture(&fd);
@@ -2754,13 +2733,13 @@ void Terrain::InitPresentPool() {
 }
 
 void Terrain::DestroyPresentPool() {
-    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
         if (mPresents[i].body && mWorld) {
             mWorld->DestroyBody(mPresents[i].body);
             mPresents[i].body = NULL;
         }
         mPresents[i].active = false;
-        mPresents[i].delivered = false;
+        mPresents[i].ownerTreeIdx = -1;
     }
 }
 
@@ -2768,64 +2747,69 @@ void Terrain::UpdatePresents(const b2Vec2& carPos, b2Body* carChassis) {
     (void)carChassis;
     if (mStageType != STAGE_XMAS || !mWorld) return;
 
-    // Recycle presents left behind
-    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
-        XmasPresent& pr = mPresents[i];
+    // Recycle package.png boxes left behind or fallen off-screen
+    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+        XmasPackage& pr = mPresents[i];
         if (!pr.active || !pr.body) continue;
         b2Vec2 p = pr.body->GetPosition();
         if (p.x < carPos.x - 18.0f || p.y < carPos.y - 40.0f) {
             pr.active = false;
-            pr.delivered = false;
+            pr.ownerTreeIdx = -1;
             pr.body->SetActive(false);
             pr.body->SetAwake(false);
         }
     }
 
-    // Spawn upcoming physical presents every ~36m ahead of player
-    if (mNextPresentSpawnX < carPos.x + 8.0f) {
-        mNextPresentSpawnX = carPos.x + 14.0f;
+    // Find nearest upcoming active foreground tree that hasn't spawned its packages yet
+    int bestTree = -1;
+    float bestDist = 1e9f;
+    for (int t = 0; t < MAX_FOREST_TREES; ++t) {
+        const ForestTree& tr = mForestTrees[t];
+        if (!tr.active || tr.isBackground || tr.packagesSpawned) continue;
+        if (tr.rootX < carPos.x - 6.0f || tr.rootX > carPos.x + 28.0f) continue;
+        float d = fabsf(tr.rootX - carPos.x);
+        if (d < bestDist) {
+            bestDist = d;
+            bestTree = t;
+        }
     }
-    while (mNextPresentSpawnX <= carPos.x + 34.0f) {
+    if (bestTree < 0) return;
+
+    // Check if pool is free (only spawn for nearest tree so pool stays <= 4 Box2D bodies)
+    int freeCount = 0;
+    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+        if (!mPresents[i].active && mPresents[i].body) freeCount++;
+    }
+    if (freeCount < 2) return;
+
+    ForestTree& tr = mForestTrees[bestTree];
+    tr.packagesSpawned = true;
+    // Exact libgame_x86.so @ 0x75951..0x75a2f: n = (ordinal % 3) + 1; loop p = 0..n (clamped to MAX_XMAS_PACKAGES=4)
+    int n = (tr.spawnOrdinal % 3) + 1;
+    int half = n / 2;
+    int toSpawn = n + 1;
+    if (toSpawn > MAX_XMAS_PACKAGES) toSpawn = MAX_XMAS_PACKAGES;
+
+    int spawned = 0;
+    for (int p = 0; p < toSpawn; ++p) {
         int slot = -1;
-        for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
             if (!mPresents[i].active && mPresents[i].body) { slot = i; break; }
         }
         if (slot < 0) break;
-        float wx = mNextPresentSpawnX;
-        float wy = GetHeightAtX(wx) + 0.48f;
-        XmasPresent& pr = mPresents[slot];
+        float px = tr.rootX - (float)half * 0.80f + (float)p * 0.80f;
+        float py = fmaxf(tr.rootY, GetHeightAtX(px)) + 0.40f;
+        XmasPackage& pr = mPresents[slot];
         pr.active = true;
-        pr.delivered = false;
-        pr.isGreen = (((int)(wx * 0.37f)) & 1) != 0;
-        pr.body->SetTransform(b2Vec2(wx, wy), 0.0f);
+        pr.ownerTreeIdx = bestTree;
+        pr.body->SetTransform(b2Vec2(px, py), 0.0f);
         pr.body->SetLinearVelocity(b2Vec2_zero);
         pr.body->SetAngularVelocity(0.0f);
         pr.body->SetActive(true);
         pr.body->SetAwake(true);
-        mNextPresentSpawnX += 36.0f;
+        spawned++;
     }
-
-    // Check touch/delivery (+1000 bonus once per present)
-    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
-        XmasPresent& pr = mPresents[i];
-        if (!pr.active || pr.delivered || !pr.body) continue;
-        bool touchedCar = false;
-        for (b2ContactEdge* ce = pr.body->GetContactList(); ce; ce = ce->next) {
-            if (!ce->contact || !ce->contact->IsTouching()) continue;
-            b2Fixture* fA = ce->contact->GetFixtureA();
-            b2Fixture* fB = ce->contact->GetFixtureB();
-            b2Fixture* other = (fA && fA->GetBody() == pr.body) ? fB : fA;
-            if (other && (other->GetFilterData().categoryBits & (CAT_CHASSIS | CAT_WHEEL))) {
-                touchedCar = true;
-                break;
-            }
-        }
-        if (touchedCar) {
-            pr.delivered = true;
-            mPendingPresentBonus += 1000;
-            pr.body->ApplyLinearImpulse(b2Vec2(1.4f, 2.2f), pr.body->GetWorldCenter(), true);
-        }
-    }
+    (void)spawned;
 }
 
 void Terrain::InitIceShardPool() {
@@ -3012,12 +2996,6 @@ void Terrain::UpdateStageMechanics(float dt, const b2Vec2& carPos, b2Body* carCh
     } else if (mStageType == STAGE_ARCTICCAVE) {
         UpdateIceShards(dt, carPos);
     }
-}
-
-int Terrain::PopPresentBonus() {
-    int b = mPendingPresentBonus;
-    mPendingPresentBonus = 0;
-    return b;
 }
 
 void Terrain::RenderMudOverlay(float camX, float camY, float zoom) {

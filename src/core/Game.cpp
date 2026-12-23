@@ -1154,17 +1154,6 @@ void Game::UpdatePhysicsStep(float dt) {
         mTerrain->UpdateStageMechanics(dt, pos, ch);
     }
     {
-        int presBonus = mTerrain->PopPresentBonus();
-        if (presBonus > 0) {
-            mRaceTrickBonusCoins += presBonus;
-            mSessionCoins += presBonus;
-            mStuntName = "PRESENT DELIVERED!";
-            mStuntCoins = presBonus;
-            mStuntTimer = 2.0f;
-            AudioEngine::PlaySFX(SFX_COIN);
-        }
-    }
-    {
         b2Vec2 rPos = mCar->GetRearWheelBody() ? mCar->GetRearWheelBody()->GetPosition() : pos;
         b2Vec2 fPos = mCar->GetFrontWheelBody() ? mCar->GetFrontWheelBody()->GetPosition() : pos;
         b2Vec2 hPos = mCar->GetDriverHeadBody() ? mCar->GetDriverHeadBody()->GetPosition() : pos;

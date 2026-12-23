@@ -101,12 +101,12 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     Reset();
     mStageType = stageType;
 
-    // Exact original HCR Xmas sky layering (verified against real gameplay video):
-    // 1) Full-height tiled sky-bg-xmas.png (bright crisp stars & snowflakes, NO gap to ground)
-    // 2) sky-bg-xmas-fade.png ON TOP (alpha=0 at top, teal fog at bottom -> naturally fades lower stars into horizon mist!)
+    // Exact libgame_x86.so StageChristmas sky layering (@ 0x9622f..0x962d9, vt[0x88] 512x256):
+    // 1) sky-bg-xmas.png (stars & snowflakes, NO moon, NO distant hills)
+    // 2) sky-bg-xmas-fade.png ON TOP with exact alpha = 0.5f (0x80FFFFFF)
     if (mStageType == STAGE_XMAS) {
-        AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xF0FFFFFF, true, false, 0);
-        AddLayer("assets/sky-bg-xmas-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xE0FFFFFF, true, false, 1);
+        AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xFFFFFFFF, true, false, 0);
+        AddLayer("assets/sky-bg-xmas-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x80FFFFFF, true, false, 1);
         return;
     }
 
@@ -114,9 +114,7 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     if (stgLayers && stgCount > 0) {
         for (int z = -8; z <= 16; ++z) {
             if (z == 0 && cfg && cfg->sky_texture[0]) {
-                // Exact libgame_x86.so @ 0x96254: StageChristmas sky-bg-xmas-fade alpha = 0.5f over dark night sky gradient
-                uint32_t skyCol = (mStageType == STAGE_XMAS) ? 0x80FFFFFF : 0xFFFFFFFF;
-                AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, skyCol, true, false, 0);
+                AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xFFFFFFFF, true, false, 0);
             }
             for (int i = 0; i < stgCount; ++i) {
                 if ((int)stgLayers[i].zorder != z) continue;
@@ -131,8 +129,7 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     } else if (cfg) {
         unsigned int skyTint = 0xFFFFFFFF;
         if (cfg->sky_texture[0]) {
-            uint32_t xmasSkyTint = (mStageType == STAGE_XMAS) ? 0x80FFFFFF : skyTint;
-            AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, xmasSkyTint, true, false, 0);
+            AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, skyTint, true, false, 0);
         }
         if (cfg->celestial_texture[0]) {
             AddLayer(cfg->celestial_texture, 0.01f, 0.0f, 0.8f, 0.8f, 360.0f, 32.0f, 0.0f, 0.0f, 0xEEFFFFFF, false, false, 2);
@@ -148,11 +145,7 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     // Curated atmospheric parallax backdrops for stages 10..19 where source assets exist
     // (always added when no .stg parallax layers are present)
     if (stgCount <= 0) {
-        if (mStageType == STAGE_XMAS) {
-            // Exact libgame_x86.so StageChristmas: [33]="sky-bg-xmas-fade" (alpha 0.5 over dark night gradient),
-            // [32]="sky-bg-xmas" soft muted stars overlay, NO moon
-            AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x44FFFFFF, true, false, 1);
-        } else if (mStageType == STAGE_ALIENPLANET) {
+        if (mStageType == STAGE_ALIENPLANET) {
             // Exact libgame_x86.so StageAlienPlanet: [33]="sky-bg-spacecraft" gradient ONLY ([32]=NULL, no moon, no clouds)
         } else if (mStageType == STAGE_NIGHT) {
             AddLayer("assets/sky-bg-night-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x80FFFFFF, true, false, 1);
@@ -205,9 +198,9 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
                 continue;
             }
             if (mStageType == STAGE_XMAS) {
-                // Full-height 2-row tiled crisp star/snowflake field (zero gap down to snow horizon!)
-                const float tileW = sw * 0.56f;
+                // Exact StageChristmas vt[0x88] 512x256 tile ratio scaled to viewport height
                 const float tileH = sh * 0.50f;
+                const float tileW = tileH * 2.0f;
                 float uEnd = tex->GetMaxU();
                 float vEnd = tex->GetMaxV();
                 float scrollX = WrapMod(camX * 0.8f, tileW);

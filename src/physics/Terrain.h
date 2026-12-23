@@ -70,12 +70,11 @@ static const int MAX_FOREST_TREES = 10;
 static const int MAX_PHYS_TREES = 4;
 static const int MAX_TREE_PARTS = 3;
 
-static const int MAX_XMAS_PRESENTS = 3;
-struct XmasPresent {
+static const int MAX_XMAS_PACKAGES = 4; // Exact libgame_x86.so @ 0x75938 + 0xbded8 (package.png under nearest Xmas tree, no +1000)
+struct XmasPackage {
     bool active;
-    bool delivered;
-    bool isGreen;
     float size;
+    int ownerTreeIdx;
     b2Body* body;
 };
 
@@ -113,6 +112,8 @@ struct ForestTree {
     float rootX, rootY;
     float scale;
     int partCount;
+    int spawnOrdinal;
+    bool packagesSpawned;
     ForestTreePart parts[MAX_TREE_PARTS];
 };
 
@@ -142,7 +143,6 @@ public:
     void CapturePreviousTransforms();
     void UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& carVel, b2Body* carChassis);
     void UpdateStageMechanics(float dt, const b2Vec2& carPos, b2Body* carChassis);
-    int PopPresentBonus();
     void AdvanceVisualTime(float dt) { mAnimTime += dt; }
     void ProcessDeferredDestroy(float carX);
     void EnqueueDestroy(b2Body* body);
@@ -304,13 +304,11 @@ private:
     bool mTreePhysSlotUsed[MAX_PHYS_TREES];
     float mNextTreeSpawnX;
     float mTreeCrashCooldown;
+    int mTreeSpawnCounter;
 
-    // Xmas physical Present pool (exact Present::create density=0.2, friction=0.3)
+    // Xmas physical package.png pool under nearest Christmas tree (exact 0xbded8: 0.8x0.8, density=0.05, no +1000 bonus)
     Texture mTexPresentRed;
-    Texture mTexPresentGreen;
-    XmasPresent mPresents[MAX_XMAS_PRESENTS];
-    float mNextPresentSpawnX;
-    int mPendingPresentBonus;
+    XmasPackage mPresents[MAX_XMAS_PACKAGES];
 
     // Arctic Cave dense hanging IceShard pool (non-lethal, revolute joint break at |angle| > 0.10 rad)
     Texture mTexIceShard;
