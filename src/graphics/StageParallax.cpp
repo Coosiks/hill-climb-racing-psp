@@ -51,7 +51,9 @@ Texture* StageParallax::AcquireTexture(const char* texPath, bool* outIsLowres) {
     snprintf(mUniquePaths[idx], sizeof(mUniquePaths[0]), "%s", texPath);
     bool loadedLowres = false;
 #if defined(__PSP__)
-    if (strncmp(texPath, "assets/", 7) == 0 && strncmp(texPath + 7, "lowres-", 7) != 0) {
+    // Load 512x256 full-res RGBA8888 sky-bg-xmas.png directly (lowres-sky-bg-xmas.tex is 256x128 RGBA5551 -> blocky artifacts)
+    if (strncmp(texPath, "assets/", 7) == 0 && strncmp(texPath + 7, "lowres-", 7) != 0 &&
+        strcmp(texPath, "assets/sky-bg-xmas.png") != 0) {
         char lowPath[96];
         snprintf(lowPath, sizeof(lowPath), "assets/lowres-%s", texPath + 7);
         if (mUniqueTex[idx].LoadPNG(lowPath)) {
@@ -193,6 +195,12 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
                 Renderer2D::FlushBatch();
                 continue;
             }
+            if (mStageType == STAGE_XMAS) {
+                // Clean vertical gradient fog across full viewport with zero horizontal seam
+                Renderer2D::DrawQuad(tex, 0.0f, 0.0f, sw, sh, 0.0f, 0.0f, tex->GetMaxU(), tex->GetMaxV(), L.color);
+                Renderer2D::FlushBatch();
+                continue;
+            }
             // Sky backdrop stretched smoothly across viewport with seamless ping-pong horizontal drift
             float ping = 1.0f - fabsf(WrapMod(camX * 0.001f, 2.0f) - 1.0f);
             float uEnd = tex->GetMaxU();
@@ -203,13 +211,14 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
             continue;
         }
         if (mStageType == STAGE_XMAS && L.zorder == 1 && L.continuous) {
-            // Soft muted starfield overlay over dark night sky (no bright cartoon blowout)
-            const float tileW = sw;
+            // Exact StageChristmas [34] tile scale (512x256 in 800x480 -> 0.64w x 0.54h) so stars & snowflakes stay crisp and subtle
+            const float tileW = sw * 0.64f;
+            const float tileH = sh * 0.54f;
             float uEnd = tex->GetMaxU();
             float vEnd = tex->GetMaxV();
             float scrollX = WrapMod(camX * 0.8f, tileW);
             for (float x = -scrollX; x < sw + tileW; x += tileW) {
-                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, sh * 0.85f, 0.0f, 0.0f, uEnd, vEnd, L.color);
+                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, tileH, 0.0f, 0.0f, uEnd, vEnd, L.color);
             }
             Renderer2D::FlushBatch();
             continue;

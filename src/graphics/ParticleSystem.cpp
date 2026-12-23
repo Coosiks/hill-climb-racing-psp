@@ -504,10 +504,10 @@ void ParticleSystem::EmitWeather(float camX, float camY, int weatherType, float 
         float sz = RandFloat(0.20f, 0.34f);
         float gScale = 0.06f;
 
-        if (weatherType == 1) { // SNOW (fine gentle snowfall)
+        if (weatherType == 1) { // SNOW (soft round flakes)
             texSlot = PTEX_WEATHER_SNOW;
-            col = 0xC0FFFFFF;
-            sz = RandFloat(0.10f, 0.18f);
+            col = 0xC8FFFFFF;
+            sz = RandFloat(0.20f, 0.30f);
             vx = RandFloat(-0.9f, -0.2f);
             vy = RandFloat(-1.5f, -0.7f);
             gScale = 0.04f;

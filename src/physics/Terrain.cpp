@@ -2348,7 +2348,7 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         }
         Renderer2D::FlushBatch();
 
-        float bottomY = cameraY - 14.0f;
+        float bottomY = cameraY - 18.0f;
         for (int i = 0; i < renderCount; ++i) {
             if (mRenderY[i] - 2.0f < bottomY) bottomY = mRenderY[i] - 2.0f;
         }
