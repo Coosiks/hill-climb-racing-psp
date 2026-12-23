@@ -70,7 +70,7 @@ static const int MAX_FOREST_TREES = 10;
 static const int MAX_PHYS_TREES = 4;
 static const int MAX_TREE_PARTS = 3;
 
-static const int MAX_XMAS_PACKAGES = 4; // Exact libgame_x86.so @ 0x75938 + 0xbded8 (package.png under nearest Xmas tree, no +1000)
+static const int MAX_XMAS_PACKAGES = 12; // Exact libgame_x86.so @ 0x75938 + 0xbded8 (up to 3 trees x 4 package.png, no pop-in, <= 55 bodies)
 struct XmasPackage {
     bool active;
     float size;

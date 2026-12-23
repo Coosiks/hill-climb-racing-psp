@@ -25,8 +25,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mBaseChassisLinearDamping(0.0f), mBaseChassisAngularDamping(0.0f),
       mConfig(vConfig ? vConfig : &Config::VehicleJeep),
       mTerrain(terrain),
-      mFuel(Config::Physics.max_fuel * (mConfig->fourth_upgrade_type == 1
-              ? powf(mConfig->upg_mult_fuel, (float)((awdLvl > 1) ? (awdLvl - 1) : 0)) : 1.0f)),
+      mFuel(Config::Physics.max_fuel), // Exact libgame_x86.so @ 0x7bb96: mFuel = 100.0f always; only vt[20] scales drain
       mMaxFuel(mFuel),
       mEngineRev(0.0f), mHudRPM((vConfig && strcmp(vConfig->id, "electric") == 0) ? 0.0f : 1.0f), mHudBoost(0.0f), mIsDead(false), mOutOfFuel(false),
       mThrottleActive(false), mBrakeActive(false), mThrusterActive(false),

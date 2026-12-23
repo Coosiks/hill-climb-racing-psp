@@ -846,28 +846,28 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.revJoint = NULL;
             p.distJoint = NULL;
             p.broken = false;
-            p.boxHalfW = (mStageType == STAGE_XMAS && i == 0) ? 0.15f : 0.225f; // Exact 0x159285
-            p.boxHalfH = 0.425f * scale;
+            p.boxHalfW = 0.225f;
             if (mStageType == STAGE_XMAS) {
-                // Exact libgame_x86.so Tree::create @ 0x158fd4 (treeType=1, trunk half-height 0.725 vs Forest 1.45)
+                // Exact libgame_x86.so Tree::create @ 0x159100..0x159928 (treeType=1, 5 tiers: 3 phys + 2 visual)
                 if (i == 0) {
-                    p.w = 0.56f * scale;
-                    p.h = 0.725f * scale;
-                    p.localStepY = 0.36f * scale;
-                } else if (i == 1) {
-                    p.w = 2.60f * scale;
-                    p.h = 1.22f * scale;
-                    p.localStepY = 0.68f * scale;
+                    p.boxHalfH = 0.85f;
+                    p.w = 1.305f;     // (1.0 * 0.725 - 0.0) * 1.8
+                    p.h = 2.890f;     // (2.0 * 1.70) * (1.0 * 0.85 - 0.0)
+                    p.localStepY = 1.70f;
                 } else {
-                    p.w = 2.02f * scale;
-                    p.h = 0.98f * scale;
-                    p.localStepY = 0.56f * scale;
+                    float p1c8 = 1.5f - 0.1f * (float)i;
+                    p.boxHalfH = 0.425f;
+                    p.w = (p1c8 * 1.45f - 0.20f * (float)i) * 1.8f; // i=1: 3.294, i=2: 2.673
+                    p.h = 1.70f * (p1c8 * 0.85f - 0.05f * (float)i); // i=1: 1.938, i=2: 1.709
+                    p.localStepY = 0.85f;
                 }
             } else if (i == 0) {
+                p.boxHalfH = 0.425f * scale;
                 p.w = 1.45f * scale * 1.4f;
                 p.h = 1.35f * scale;
                 p.localStepY = 0.80f * scale;
             } else {
+                p.boxHalfH = 0.425f * scale;
                 p.w = fmaxf(0.85f, (1.45f * scale - 0.20f * (float)i) * 1.80f);
                 p.h = (0.95f * scale - 0.05f * (float)i) * 1.35f;
                 p.localStepY = (0.82f - 0.05f * (float)i) * scale;
@@ -2230,7 +2230,8 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
                     col = 0;
                 }
 
-                float cx = spawnX + (float)col * 1.5f;
+                // Exact libgame_x86.so coinX @ 0x7456a: spawnX + 4.5f + col * 1.5f (fuel sits 3.0m before first coin!)
+                float cx = spawnX + 4.5f + (float)col * 1.5f;
                 float h0 = bridges ? GetBridgeOrTerrainHeightAtX(cx) : GetHeightAtX(cx);
                 float hL = bridges ? GetBridgeOrTerrainHeightAtX(cx - sampleOff) : GetHeightAtX(cx - sampleOff);
                 float hR = bridges ? GetBridgeOrTerrainHeightAtX(cx + sampleOff) : GetHeightAtX(cx + sampleOff);
@@ -2587,14 +2588,20 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 Texture* tex = (i == 0) ? &mTexTreeTrunk : &mTexTreeBranch;
                 b2Vec2 drawPos = p.body ? ((1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition()) : p.worldPos;
                 float drawAng = p.body ? (p.prevAngle + alpha * (p.body->GetAngle() - p.prevAngle)) : p.angle;
-                Renderer2D::DrawSprite(tex, drawPos.x, drawPos.y, p.w, p.h, drawAng);
+                // tree-part1-christmas.png has bottom roots at y=255/256; lift sprite +0.55m so roots sit in the snow cap, not teal dirt
+                b2Vec2 sprPos = drawPos;
+                if (mStageType == STAGE_XMAS && i == 0) {
+                    sprPos += b2Mul(b2Rot(drawAng), b2Vec2(0.0f, 0.55f));
+                }
+                Renderer2D::DrawSprite(tex, sprPos.x, sprPos.y, p.w, p.h, drawAng);
                 if (i == tr.partCount - 1) {
                     b2Rot r(drawAng);
                     b2Vec2 tipPos = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY));
                     if (mStageType == STAGE_XMAS) {
-                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y, p.w * 0.72f, p.h * 0.78f, drawAng);
-                        b2Vec2 tip2 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 1.75f));
-                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y, p.w * 0.44f, p.h * 0.54f, drawAng);
+                        // Exact libgame_x86.so Tree::create parts 3 & 4 (i=3: 2.052x1.479, i=4: 1.431x1.250, step=0.85)
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y, 2.052f, 1.479f, drawAng);
+                        b2Vec2 tip2 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 2.0f));
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y, 1.431f, 1.250f, drawAng);
                     } else {
                         Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y,
                                                fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
@@ -2709,10 +2716,10 @@ void Terrain::InitPresentPool() {
     box.SetAsBox(0.40f, 0.40f);
     b2FixtureDef fd;
     fd.shape = &box;
-    // Exact PackageProp (libgame_x86.so @ 0xbded8..0xbdf66): 0.8x0.8m, density=0.05, friction=0.30, no +1000 bonus
+    // Exact PackageProp (libgame_x86.so @ 0xbded8..0xbdf66): 0.8x0.8m, density=0.05, friction=1.30, restitution=0.0
     fd.density = 0.05f;
-    fd.friction = 0.30f;
-    fd.restitution = 0.05f;
+    fd.friction = 1.30f;
+    fd.restitution = 0.0f;
     fd.filter.categoryBits = CAT_OBSTACLE;
     fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE | CAT_DEBRIS;
 
@@ -2752,7 +2759,7 @@ void Terrain::UpdatePresents(const b2Vec2& carPos, b2Body* carChassis) {
         XmasPackage& pr = mPresents[i];
         if (!pr.active || !pr.body) continue;
         b2Vec2 p = pr.body->GetPosition();
-        if (p.x < carPos.x - 18.0f || p.y < carPos.y - 40.0f) {
+        if (p.x < carPos.x - 16.0f || p.y < carPos.y - 40.0f) {
             pr.active = false;
             pr.ownerTreeIdx = -1;
             pr.body->SetActive(false);
@@ -2760,56 +2767,52 @@ void Terrain::UpdatePresents(const b2Vec2& carPos, b2Body* carChassis) {
         }
     }
 
-    // Find nearest upcoming active foreground tree that hasn't spawned its packages yet
-    int bestTree = -1;
-    float bestDist = 1e9f;
-    for (int t = 0; t < MAX_FOREST_TREES; ++t) {
-        const ForestTree& tr = mForestTrees[t];
-        if (!tr.active || tr.isBackground || tr.packagesSpawned) continue;
-        if (tr.rootX < carPos.x - 6.0f || tr.rootX > carPos.x + 28.0f) continue;
-        float d = fabsf(tr.rootX - carPos.x);
-        if (d < bestDist) {
-            bestDist = d;
-            bestTree = t;
+    // Spawn packages OFF-SCREEN ahead on active Xmas trees in left-to-right order (closest trees always get boxes first)
+    while (true) {
+        int bestTree = -1;
+        float bestX = 1e9f;
+        for (int t = 0; t < MAX_FOREST_TREES; ++t) {
+            const ForestTree& tr = mForestTrees[t];
+            if (!tr.active || tr.isBackground || tr.packagesSpawned) continue;
+            if (tr.rootX < carPos.x - 10.0f || tr.rootX > carPos.x + 65.0f) continue;
+            if (tr.rootX < bestX) {
+                bestX = tr.rootX;
+                bestTree = t;
+            }
         }
-    }
-    if (bestTree < 0) return;
+        if (bestTree < 0) break;
 
-    // Check if pool is free (only spawn for nearest tree so pool stays <= 4 Box2D bodies)
-    int freeCount = 0;
-    for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
-        if (!mPresents[i].active && mPresents[i].body) freeCount++;
-    }
-    if (freeCount < 2) return;
+        ForestTree& tr = mForestTrees[bestTree];
+        // Exact libgame_x86.so @ 0x75951..0x75a2f: n = (ordinal % 3) + 1; loop p = 0..n (2..4 boxes)
+        int n = (tr.spawnOrdinal % 3) + 1;
+        int half = n / 2;
+        int toSpawn = n + 1;
 
-    ForestTree& tr = mForestTrees[bestTree];
-    tr.packagesSpawned = true;
-    // Exact libgame_x86.so @ 0x75951..0x75a2f: n = (ordinal % 3) + 1; loop p = 0..n (clamped to MAX_XMAS_PACKAGES=4)
-    int n = (tr.spawnOrdinal % 3) + 1;
-    int half = n / 2;
-    int toSpawn = n + 1;
-    if (toSpawn > MAX_XMAS_PACKAGES) toSpawn = MAX_XMAS_PACKAGES;
-
-    int spawned = 0;
-    for (int p = 0; p < toSpawn; ++p) {
-        int slot = -1;
+        int freeCount = 0;
         for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
-            if (!mPresents[i].active && mPresents[i].body) { slot = i; break; }
+            if (!mPresents[i].active && mPresents[i].body) freeCount++;
         }
-        if (slot < 0) break;
-        float px = tr.rootX - (float)half * 0.80f + (float)p * 0.80f;
-        float py = fmaxf(tr.rootY, GetHeightAtX(px)) + 0.40f;
-        XmasPackage& pr = mPresents[slot];
-        pr.active = true;
-        pr.ownerTreeIdx = bestTree;
-        pr.body->SetTransform(b2Vec2(px, py), 0.0f);
-        pr.body->SetLinearVelocity(b2Vec2_zero);
-        pr.body->SetAngularVelocity(0.0f);
-        pr.body->SetActive(true);
-        pr.body->SetAwake(true);
-        spawned++;
+        if (freeCount < toSpawn) break;
+
+        tr.packagesSpawned = true;
+        for (int p = 0; p < toSpawn; ++p) {
+            int slot = -1;
+            for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+                if (!mPresents[i].active && mPresents[i].body) { slot = i; break; }
+            }
+            if (slot < 0) break;
+            float px = tr.rootX - (float)half * 0.80f + (float)p * 0.80f;
+            float py = fmaxf(tr.rootY, GetHeightAtX(px)) + 0.40f;
+            XmasPackage& pr = mPresents[slot];
+            pr.active = true;
+            pr.ownerTreeIdx = bestTree;
+            pr.body->SetTransform(b2Vec2(px, py), 0.0f);
+            pr.body->SetLinearVelocity(b2Vec2_zero);
+            pr.body->SetAngularVelocity(0.0f);
+            pr.body->SetActive(true);
+            pr.body->SetAwake(true);
+        }
     }
-    (void)spawned;
 }
 
 void Terrain::InitIceShardPool() {
