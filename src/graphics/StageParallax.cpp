@@ -135,11 +135,10 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     // (always added when no .stg parallax layers are present)
     if (stgCount <= 0) {
         if (mStageType == STAGE_XMAS) {
-            AddLayer("assets/sky-bg-xmas-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x90FFFFFF, true, false, 1);
-            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.65f, 0.65f, 360.0f, 22.0f, 0.0f, 0.0f, 0xE8FFFFFF, false, false, 2);
+            // Exact libgame_x86.so StageChristmas: [33]="sky-bg-xmas-fade" base, [32]="sky-bg-xmas" transparent star/snowflake overlay (512x256), NO moon
+            AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xFFFFFFFF, true, false, 1);
         } else if (mStageType == STAGE_ALIENPLANET) {
-            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.90f, 0.90f, 340.0f, 26.0f, 0.0f, 0.0f, 0xE0E088FF, false, false, 2);
-            AddLayer("assets/sky-cloud.png",        0.10f, 0.0f, 1.1f,  0.9f,  80.0f,  55.0f, 0.0f, 0.0f, 0x50D070C0, true,  false, 1);
+            // Exact libgame_x86.so StageAlienPlanet: [33]="sky-bg-spacecraft" gradient ONLY ([32]=NULL, no moon, no clouds)
         } else if (mStageType == STAGE_NIGHT) {
             AddLayer("assets/sky-bg-night-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x80FFFFFF, true, false, 1);
             AddLayer("assets/moon.png",              0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 24.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
@@ -196,6 +195,18 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
             float vEnd = tex->GetMaxV();
             float uOff = ping * (uEnd * 0.20f);
             Renderer2D::DrawQuad(tex, 0.0f, 0.0f, sw, sh, uOff, 0.0f, uEnd - (uEnd * 0.20f - uOff), vEnd, L.color);
+            Renderer2D::FlushBatch();
+            continue;
+        }
+        if (mStageType == STAGE_XMAS && L.zorder == 1 && L.continuous) {
+            // Exact StageChristmas [32]/"sky-bg-xmas" (512x256) star/snowflake transparent overlay stretched over sky-bg-xmas-fade
+            const float tileW = sw;
+            float uEnd = tex->GetMaxU();
+            float vEnd = tex->GetMaxV();
+            float scrollX = WrapMod(camX * 0.8f, tileW);
+            for (float x = -scrollX; x < sw + tileW; x += tileW) {
+                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, sh, 0.0f, 0.0f, uEnd, vEnd, L.color);
+            }
             Renderer2D::FlushBatch();
             continue;
         }

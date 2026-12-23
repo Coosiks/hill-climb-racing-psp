@@ -70,6 +70,27 @@ static const int MAX_FOREST_TREES = 10;
 static const int MAX_PHYS_TREES = 4;
 static const int MAX_TREE_PARTS = 3;
 
+static const int MAX_XMAS_PRESENTS = 3;
+struct XmasPresent {
+    bool active;
+    bool delivered;
+    bool isGreen;
+    float size;
+    b2Body* body;
+};
+
+static const int MAX_PHYS_ICICLES = 6; // 2 clusters x 3 physical hanging icicles (<= 55 bodies budget)
+struct IceShardItem {
+    bool active;
+    bool detached;
+    bool ghosted;
+    float x, y;
+    float width, height;
+    float fallenTimer;
+    b2Body* body;
+    b2RevoluteJoint* joint;
+};
+
 struct ForestTreePart {
     b2Body* body;
     b2RevoluteJoint* revJoint;
@@ -120,6 +141,8 @@ public:
     void Update(float playerX, float dt = 0.0166667f);
     void CapturePreviousTransforms();
     void UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& carVel, b2Body* carChassis);
+    void UpdateStageMechanics(float dt, const b2Vec2& carPos, b2Body* carChassis);
+    int PopPresentBonus();
     void AdvanceVisualTime(float dt) { mAnimTime += dt; }
     void ProcessDeferredDestroy(float carX);
     void EnqueueDestroy(b2Body* body);
@@ -281,6 +304,20 @@ private:
     float mNextTreeSpawnX;
     float mTreeCrashCooldown;
 
+    // Xmas physical Present pool (exact Present::create density=0.2, friction=0.3)
+    Texture mTexPresentRed;
+    Texture mTexPresentGreen;
+    XmasPresent mPresents[MAX_XMAS_PRESENTS];
+    float mNextPresentSpawnX;
+    int mPendingPresentBonus;
+
+    // Arctic Cave dense hanging IceShard pool (non-lethal, revolute joint break at |angle| > 0.10 rad)
+    Texture mTexIceShard;
+    b2Body* mIceAnchorBody;
+    IceShardItem mIceShards[MAX_PHYS_ICICLES];
+    float mNextIceClusterX;
+    float mIceCrackCooldown;
+
     void LoadStageBinary();
     int RegisterPropTexture(const char* path, bool allowLoad = true);
     void SpawnPropsForChunk(int chunkIndex);
@@ -291,6 +328,12 @@ private:
     void ActivateForestTreePhysics(int idx);
     void SpawnForestTreesForChunk(int chunkIndex);
     void ClearForestTreesForChunk(int chunkIndex);
+    void InitPresentPool();
+    void DestroyPresentPool();
+    void UpdatePresents(const b2Vec2& carPos, b2Body* carChassis);
+    void InitIceShardPool();
+    void DestroyIceShardPool();
+    void UpdateIceShards(float dt, const b2Vec2& carPos);
     int RegisterObstacleTexture(const char* path, bool allowLoad = true);
     void SpawnObstaclesForChunk(int chunkIndex);
     void ClearObstaclesForChunk(int chunkIndex);

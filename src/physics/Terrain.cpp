@@ -55,7 +55,28 @@ Terrain::Terrain(b2World* world, StageType stageType)
       mQueueHead(0), mQueueTail(0), mQueueCount(0),
       mStgParallaxCount(0), mStgZoneCount(0), mStgPropDefCount(0), mStgObstacleCount(0),
       mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f),
-      mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f) {
+      mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f),
+      mNextPresentSpawnX(26.0f), mPendingPresentBonus(0),
+      mIceAnchorBody(NULL), mNextIceClusterX(32.0f), mIceCrackCooldown(0.0f) {
+    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        mPresents[i].active = false;
+        mPresents[i].delivered = false;
+        mPresents[i].isGreen = (i & 1) != 0;
+        mPresents[i].size = 0.85f;
+        mPresents[i].body = NULL;
+    }
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        mIceShards[i].active = false;
+        mIceShards[i].detached = false;
+        mIceShards[i].ghosted = false;
+        mIceShards[i].x = 0.0f;
+        mIceShards[i].y = 0.0f;
+        mIceShards[i].width = 0.55f;
+        mIceShards[i].height = 1.45f;
+        mIceShards[i].fallenTimer = 0.0f;
+        mIceShards[i].body = NULL;
+        mIceShards[i].joint = NULL;
+    }
     for (int i = 0; i < MAX_MUD_BASIN_CACHE; ++i) {
         mMudCache[i].startX = -1e9f;
         mMudCache[i].count = 0;
@@ -156,6 +177,14 @@ Terrain::Terrain(b2World* world, StageType stageType)
     if (mStageType == STAGE_FOREST) {
         mTexTreeTrunk.LoadPNG("assets/tree-part1.png");
         mTexTreeBranch.LoadPNG("assets/tree-part2.png");
+    } else if (mStageType == STAGE_XMAS) {
+        // Exact libgame_x86.so Tree::TreePart (0x1597ac..0x1597e1) & Present::create (0x11ceea..0x11cef2)
+        mTexTreeTrunk.LoadPNG("assets/tree-part1-christmas.png");
+        mTexTreeBranch.LoadPNG("assets/tree-part2-christmas.png");
+        mTexPresentRed.LoadPNG("assets/package.png");
+        mTexPresentGreen.LoadPNG("assets/package_green.png");
+    } else if (mStageType == STAGE_ARCTICCAVE) {
+        mTexIceShard.LoadPNG("assets/iceshard.png");
     } else if (mStageType == STAGE_HAUNTED) {
         mTexStageDecor.LoadPNG("assets/bat0.png");
     } else if (mStageType == STAGE_ROOFTOPS) {
@@ -173,6 +202,8 @@ Terrain::Terrain(b2World* world, StageType stageType)
     InitChunkPool();
     InitBridgePool();
     InitForestTreePool();
+    InitPresentPool();
+    InitIceShardPool();
     UpdateChunkWindow(0);
     // Synchronously generate initial loading window: chunks -1, 0, 1, 2
     for (int i = 0; i < NUM_CHUNK_SLOTS; ++i) {
@@ -343,9 +374,8 @@ void Terrain::SpawnObstaclesForChunk(int chunkIndex) {
                 if (def.type == OBST_BELT) {
                     fd.userData = (void*)(uintptr_t)0xFEEDB001u;
                     fd.friction = 0.90f;
-                } else if (def.type == OBST_ICICLE) {
-                    fd.userData = (void*)(uintptr_t)0xDEAD0001u;
                 }
+                // Note: OBST_ICICLE is strictly NON-LETHAL in original libgame_x86.so (no 0xDEAD0001u)
 
                 if (def.type == OBST_BEACHBALL || def.type == OBST_LOG) {
                     b2CircleShape circle;
@@ -368,15 +398,7 @@ void Terrain::UpdateObstacles(float playerX, float dt) {
     for (int i = 0; i < MAX_STAGE_OBSTACLES; ++i) {
         StageObstacle& ob = mObstacles[i];
         if (!ob.active || !ob.body) continue;
-        if (ob.type == OBST_ICICLE && !ob.triggered) {
-            b2Vec2 p = ob.body->GetPosition();
-            if (p.x - playerX <= 9.5f && p.x >= playerX - 2.0f) {
-                ob.triggered = true;
-                ob.isDynamic = true;
-                ob.body->SetType(b2_dynamicBody);
-                ob.body->SetAwake(true);
-            }
-        } else if (ob.type == OBST_GEYSER) {
+        if (ob.type == OBST_GEYSER) {
             // Pulsing lava/troll geyser eruption every ~2.2s
             float cycle = fmodf(mAnimTime + ob.x * 0.17f, 2.2f);
             ob.triggered = (cycle < 0.75f);
@@ -522,7 +544,7 @@ void Terrain::ClearPropsForChunk(int chunkIndex) {
 }
 
 void Terrain::InitForestTreePool() {
-    if (mStageType != STAGE_FOREST || !mWorld) return;
+    if ((mStageType != STAGE_FOREST && mStageType != STAGE_XMAS) || !mWorld) return;
     b2BodyDef abd;
     abd.type = b2_staticBody;
     abd.position.Set(0.0f, 0.0f);
@@ -672,7 +694,7 @@ void Terrain::ClearForestTreesForChunk(int chunkIndex) {
 
 void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
     ClearForestTreesForChunk(chunkIndex);
-    if (mStageType != STAGE_FOREST || chunkIndex < 0) return;
+    if ((mStageType != STAGE_FOREST && mStageType != STAGE_XMAS) || chunkIndex < 0) return;
     if (mTexTreeTrunk.GetWidth() <= 0 || mTexTreeBranch.GetWidth() <= 0) return;
 
     float chunkStart = (float)chunkIndex * CHUNK_WIDTH_METERS;
@@ -764,7 +786,7 @@ void Terrain::CapturePreviousTransforms() {
 
 void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& carVel, b2Body* carChassis) {
     (void)carChassis;
-    if (mStageType != STAGE_FOREST || dt <= 0.0f) return;
+    if ((mStageType != STAGE_FOREST && mStageType != STAGE_XMAS) || dt <= 0.0f) return;
     if (mTreeCrashCooldown > 0.0f) {
         mTreeCrashCooldown = fmaxf(0.0f, mTreeCrashCooldown - dt);
     }
@@ -881,9 +903,11 @@ void Terrain::SpawnPropsForChunk(int chunkIndex) {
 }
 
 Terrain::~Terrain() {
-    // 0. Destroy all active bridges & Forest tree pool
+    // 0. Destroy all active bridges, Forest/Xmas tree pool, Present pool & IceShard pool
     DestroyAllBridges();
     DestroyForestTreePool();
+    DestroyPresentPool();
+    DestroyIceShardPool();
 
     // 1. Destroy chunk pool bodies
     for (int i = 0; i < NUM_CHUNK_SLOTS; ++i) {
@@ -1639,14 +1663,16 @@ bool Terrain::CreateBridge(int chunkIndex, float startX, float endX, float start
     float spanLen = sqrtf(dx * dx + dy * dy);
     float slopeAngle = atan2f(dy, dx);
     float plankW = spanLen / (float)b.plankCount;
-    if (plankW < BRIDGE_PLANK_WIDTH) plankW = BRIDGE_PLANK_WIDTH;
     b.plankWidth = plankW;
 
-    // Shift plank centers down by half plank height so the TOP driving deck is flush with startY..endY
-    float deckOffY = -BRIDGE_PLANK_HEIGHT * 0.5f;
+    // Shift plank centers along the plank local normal (-sin, cos) so every revolute joint
+    // sits dead-center on the top edge of BOTH adjacent sloped planks (fixes crooked bridges)
+    float halfH = BRIDGE_PLANK_HEIGHT * 0.5f;
+    float normX = -sinf(slopeAngle);
+    float normY =  cosf(slopeAngle);
 
     b2PolygonShape plankBox;
-    plankBox.SetAsBox(plankW * 0.5f, BRIDGE_PLANK_HEIGHT * 0.5f);
+    plankBox.SetAsBox(plankW * 0.5f, halfH);
 
     b2FixtureDef pfd;
     pfd.shape = &plankBox;
@@ -1658,8 +1684,8 @@ bool Terrain::CreateBridge(int chunkIndex, float startX, float endX, float start
 
     for (int i = 0; i < b.plankCount; ++i) {
         float t = ((float)i + 0.5f) / (float)b.plankCount;
-        float px = startX + t * dx;
-        float py = startY + t * dy + deckOffY;
+        float px = startX + t * dx - normX * halfH;
+        float py = startY + t * dy - normY * halfH;
 
         b2BodyDef pbd;
         pbd.type = b2_dynamicBody;
@@ -1708,8 +1734,8 @@ void Terrain::MaybeSpawnBridge(int slotIdx) {
         float chunkStart = (float)chunk.chunkIndex * CHUNK_WIDTH_METERS;
         float x0 = chunkStart + 9.0f;
         float x1 = chunkStart + 21.0f;
-        float y0 = GetHeightAtX(x0);
-        float y1 = GetHeightAtX(x1);
+        float y0 = GetRawHeightAtX(x0);
+        float y1 = GetRawHeightAtX(x1);
         CreateBridge(chunk.chunkIndex, x0, x1, y0, y1, chunk.body);
     }
 }
@@ -2283,7 +2309,7 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 Renderer2D::DrawSprite(&mPropTextures[pr.texSlot], pr.x, pr.y, pr.width, pr.height, pr.angle);
             }
         }
-        if (mStageType == STAGE_FOREST && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
+        if ((mStageType == STAGE_FOREST || mStageType == STAGE_XMAS) && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
             for (int t = 0; t < MAX_FOREST_TREES; ++t) {
                 const ForestTree& tr = mForestTrees[t];
                 if (!tr.active || !tr.isBackground) continue;
@@ -2319,7 +2345,13 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             if (mStageType == STAGE_ROOFTOPS && mTexRooftopWall.GetWidth() > 0) {
                 fillTex = &mTexRooftopWall;
             }
-            Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY);
+            float fillUOff = 0.0f, fillVOff = 0.0f;
+            if (mStageType == STAGE_ALIENPLANET) {
+                // Original HCR 1.30.0 signature animated bubbling alien slime terrain fill
+                fillUOff = fmodf(mAnimTime * 0.055f, 1.0f);
+                fillVOff = fmodf(mAnimTime * 0.030f, 1.0f);
+            }
+            Renderer2D::DrawTerrainFill(fillTex, mRenderX + segStart, mRenderY + segStart, count, bottomY, 0xFFFFFFFF, fillUOff, fillVOff);
             segStart = (segEnd < renderCount) ? segEnd : renderCount;
         }
 
@@ -2356,6 +2388,9 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                     }
                 }
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.68f, 0xFFFFFFFF);
+            } else if (mStageType == STAGE_ALIENPLANET) {
+                // Exact libgame_x86.so StageAlienPlanet [48] surfaceOffsetY = -0.125f
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.58f, 0xFFFFFFFF, false, -0.125f);
             } else {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
             }
@@ -2403,7 +2438,7 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             Renderer2D::DrawSprite(&mTexStageDecor, baseX, baseY, 1.35f, 0.85f * flap, 0.12f * sinf(mAnimTime * 3.0f + (float)bi), 0xE8FFFFFF);
         }
     }
-    if (mStageType == STAGE_FOREST && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
+    if ((mStageType == STAGE_FOREST || mStageType == STAGE_XMAS) && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
         for (int t = 0; t < MAX_FOREST_TREES; ++t) {
             const ForestTree& tr = mForestTrees[t];
             if (!tr.active || tr.isBackground) continue;
@@ -2492,6 +2527,336 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             }
         }
     }
+
+    // Draw Xmas physical Presents (package.png / package_green.png)
+    if (mStageType == STAGE_XMAS) {
+        for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+            const XmasPresent& pr = mPresents[i];
+            if (!pr.active || !pr.body) continue;
+            b2Vec2 pos = pr.body->GetPosition();
+            if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
+            Texture* pTex = pr.isGreen ? &mTexPresentGreen : &mTexPresentRed;
+            if (pTex->GetWidth() <= 0) pTex = &mTexPresentRed;
+            if (pTex->GetWidth() > 0) {
+                Renderer2D::DrawSprite(pTex, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
+            }
+        }
+    }
+
+    // Draw Arctic Cave dense hanging IceShard clusters (physical breakable center shards + scenic flanking rows)
+    if (mStageType == STAGE_ARCTICCAVE && mTexIceShard.GetWidth() > 0) {
+        for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+            const IceShardItem& ic = mIceShards[i];
+            if (!ic.active || !ic.body || ic.ghosted) continue;
+            b2Vec2 pos = ic.body->GetPosition();
+            if (pos.x + 2.0f < minVisX || pos.x - 2.0f > maxVisX) continue;
+            Renderer2D::DrawSprite(&mTexIceShard, pos.x, pos.y, ic.width, ic.height, ic.body->GetAngle());
+            if (!ic.detached) {
+                // Flanking visual icicles hang right alongside each physical shard to form dense rows on the ceiling
+                float flX = ic.x + 0.30f;
+                float flH = ic.height * 0.76f;
+                float flY = GetCeilingHeightAtX(flX) - flH * 0.45f;
+                Renderer2D::DrawSprite(&mTexIceShard, flX, flY, ic.width * 0.78f, flH, 3.14159265f);
+            }
+        }
+    }
+}
+
+void Terrain::InitPresentPool() {
+    if (mStageType != STAGE_XMAS || !mWorld) return;
+    b2PolygonShape box;
+    box.SetAsBox(0.40f, 0.40f);
+    b2FixtureDef fd;
+    fd.shape = &box;
+    // Exact Present::create (libgame_x86.so @ 0x13727d..0x13728c): density=0.2, friction=0.3
+    fd.density = 0.20f;
+    fd.friction = 0.30f;
+    fd.restitution = 0.08f;
+    fd.filter.categoryBits = CAT_OBSTACLE;
+    fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE | CAT_DEBRIS;
+
+    b2BodyDef bd;
+    bd.type = b2_dynamicBody;
+    bd.position.Set(0.0f, -100.0f);
+    bd.active = false;
+    bd.awake = false;
+    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        mPresents[i].active = false;
+        mPresents[i].delivered = false;
+        mPresents[i].isGreen = (i & 1) != 0;
+        mPresents[i].size = 0.85f;
+        mPresents[i].body = mWorld->CreateBody(&bd);
+        if (mPresents[i].body) {
+            mPresents[i].body->CreateFixture(&fd);
+        }
+    }
+}
+
+void Terrain::DestroyPresentPool() {
+    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        if (mPresents[i].body && mWorld) {
+            mWorld->DestroyBody(mPresents[i].body);
+            mPresents[i].body = NULL;
+        }
+        mPresents[i].active = false;
+        mPresents[i].delivered = false;
+    }
+}
+
+void Terrain::UpdatePresents(const b2Vec2& carPos, b2Body* carChassis) {
+    (void)carChassis;
+    if (mStageType != STAGE_XMAS || !mWorld) return;
+
+    // Recycle presents left behind
+    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        XmasPresent& pr = mPresents[i];
+        if (!pr.active || !pr.body) continue;
+        b2Vec2 p = pr.body->GetPosition();
+        if (p.x < carPos.x - 18.0f || p.y < carPos.y - 40.0f) {
+            pr.active = false;
+            pr.delivered = false;
+            pr.body->SetActive(false);
+            pr.body->SetAwake(false);
+        }
+    }
+
+    // Spawn upcoming physical presents every ~36m ahead of player
+    if (mNextPresentSpawnX < carPos.x + 8.0f) {
+        mNextPresentSpawnX = carPos.x + 14.0f;
+    }
+    while (mNextPresentSpawnX <= carPos.x + 34.0f) {
+        int slot = -1;
+        for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+            if (!mPresents[i].active && mPresents[i].body) { slot = i; break; }
+        }
+        if (slot < 0) break;
+        float wx = mNextPresentSpawnX;
+        float wy = GetHeightAtX(wx) + 0.48f;
+        XmasPresent& pr = mPresents[slot];
+        pr.active = true;
+        pr.delivered = false;
+        pr.isGreen = (((int)(wx * 0.37f)) & 1) != 0;
+        pr.body->SetTransform(b2Vec2(wx, wy), 0.0f);
+        pr.body->SetLinearVelocity(b2Vec2_zero);
+        pr.body->SetAngularVelocity(0.0f);
+        pr.body->SetActive(true);
+        pr.body->SetAwake(true);
+        mNextPresentSpawnX += 36.0f;
+    }
+
+    // Check touch/delivery (+1000 bonus once per present)
+    for (int i = 0; i < MAX_XMAS_PRESENTS; ++i) {
+        XmasPresent& pr = mPresents[i];
+        if (!pr.active || pr.delivered || !pr.body) continue;
+        bool touchedCar = false;
+        for (b2ContactEdge* ce = pr.body->GetContactList(); ce; ce = ce->next) {
+            if (!ce->contact || !ce->contact->IsTouching()) continue;
+            b2Fixture* fA = ce->contact->GetFixtureA();
+            b2Fixture* fB = ce->contact->GetFixtureB();
+            b2Fixture* other = (fA && fA->GetBody() == pr.body) ? fB : fA;
+            if (other && (other->GetFilterData().categoryBits & (CAT_CHASSIS | CAT_WHEEL))) {
+                touchedCar = true;
+                break;
+            }
+        }
+        if (touchedCar) {
+            pr.delivered = true;
+            mPendingPresentBonus += 1000;
+            pr.body->ApplyLinearImpulse(b2Vec2(1.4f, 2.2f), pr.body->GetWorldCenter(), true);
+        }
+    }
+}
+
+void Terrain::InitIceShardPool() {
+    if (mStageType != STAGE_ARCTICCAVE || !mWorld) return;
+    b2BodyDef abd;
+    abd.type = b2_staticBody;
+    abd.position.Set(0.0f, 0.0f);
+    mIceAnchorBody = mWorld->CreateBody(&abd);
+
+    b2PolygonShape box;
+    box.SetAsBox(0.18f, 0.65f);
+    b2FixtureDef fd;
+    fd.shape = &box;
+    fd.density = 0.65f;
+    fd.friction = 0.20f;
+    fd.restitution = 0.05f;
+    // NON-LETHAL: never tagged 0xDEAD0001u; does not kill Bill (exact libgame_x86.so IceShard)
+    fd.filter.categoryBits = CAT_OBSTACLE;
+    fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_DEBRIS;
+
+    b2BodyDef dbd;
+    dbd.type = b2_dynamicBody;
+    dbd.position.Set(0.0f, 100.0f);
+    dbd.active = false;
+    dbd.awake = false;
+    dbd.angularDamping = 0.35f;
+
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        IceShardItem& ic = mIceShards[i];
+        ic.active = false;
+        ic.detached = false;
+        ic.ghosted = false;
+        ic.fallenTimer = 0.0f;
+        ic.joint = NULL;
+        ic.body = mWorld->CreateBody(&dbd);
+        if (ic.body) {
+            ic.body->CreateFixture(&fd);
+        }
+    }
+}
+
+void Terrain::DestroyIceShardPool() {
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        IceShardItem& ic = mIceShards[i];
+        if (ic.joint && mWorld) {
+            mWorld->DestroyJoint(ic.joint);
+            ic.joint = NULL;
+        }
+        if (ic.body && mWorld) {
+            mWorld->DestroyBody(ic.body);
+            ic.body = NULL;
+        }
+        ic.active = false;
+        ic.detached = false;
+        ic.ghosted = false;
+    }
+    if (mIceAnchorBody && mWorld) {
+        mWorld->DestroyBody(mIceAnchorBody);
+        mIceAnchorBody = NULL;
+    }
+}
+
+void Terrain::UpdateIceShards(float dt, const b2Vec2& carPos) {
+    if (mStageType != STAGE_ARCTICCAVE || !mWorld || !mIceAnchorBody) return;
+    if (mIceCrackCooldown > 0.0f) {
+        mIceCrackCooldown = fmaxf(0.0f, mIceCrackCooldown - dt);
+    }
+
+    // Recycle clusters behind player
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        IceShardItem& ic = mIceShards[i];
+        if (!ic.active) continue;
+        if (ic.x < carPos.x - 16.0f) {
+            if (ic.joint) {
+                mWorld->DestroyJoint(ic.joint);
+                ic.joint = NULL;
+            }
+            if (ic.body) {
+                ic.body->SetActive(false);
+                ic.body->SetAwake(false);
+            }
+            ic.active = false;
+            ic.detached = false;
+            ic.ghosted = false;
+            ic.fallenTimer = 0.0f;
+        }
+    }
+
+    // Spawn dense hanging clusters ahead (2 clusters x 3 physical shards + flanking visual rows = 6..12 icicles visible)
+    if (mNextIceClusterX < carPos.x + 10.0f) {
+        mNextIceClusterX = carPos.x + 16.0f;
+    }
+    while (mNextIceClusterX <= carPos.x + 38.0f) {
+        int freeIdx[3] = { -1, -1, -1 };
+        int found = 0;
+        for (int i = 0; i < MAX_PHYS_ICICLES && found < 3; ++i) {
+            if (!mIceShards[i].active && mIceShards[i].body) {
+                freeIdx[found++] = i;
+            }
+        }
+        if (found < 3) break;
+
+        float baseX = mNextIceClusterX;
+        for (int k = 0; k < 3; ++k) {
+            IceShardItem& ic = mIceShards[freeIdx[k]];
+            float sx = baseX + ((float)k - 1.0f) * 0.62f;
+            float ceilY = GetCeilingHeightAtX(sx);
+            float h = 1.35f + 0.25f * sinf(sx * 1.9f + (float)k);
+            float w = 0.56f;
+            float cy = ceilY - h * 0.48f;
+
+            ic.active = true;
+            ic.detached = false;
+            ic.ghosted = false;
+            ic.x = sx;
+            ic.y = cy;
+            ic.width = w;
+            ic.height = h;
+            ic.fallenTimer = 0.0f;
+
+            // Upside down (pi rad) 1:1 with libgame_x86.so @ 0x89768
+            ic.body->SetTransform(b2Vec2(sx, cy), 3.14159265f);
+            ic.body->SetLinearVelocity(b2Vec2_zero);
+            ic.body->SetAngularVelocity(0.0f);
+            ic.body->SetActive(true);
+            ic.body->SetAwake(false);
+
+            if (b2Fixture* f = ic.body->GetFixtureList()) {
+                b2Filter flt;
+                flt.categoryBits = CAT_OBSTACLE;
+                flt.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_DEBRIS;
+                f->SetFilterData(flt);
+            }
+
+            // Exact libgame_x86.so IceShard revolute joint @ 0x896dd..0x89715: enableLimit=true, [-0.15, +0.15] rad
+            b2RevoluteJointDef rjd;
+            rjd.Initialize(mIceAnchorBody, ic.body, b2Vec2(sx, ceilY - 0.05f));
+            rjd.collideConnected = false;
+            rjd.enableLimit = true;
+            rjd.lowerAngle = -0.15f;
+            rjd.upperAngle =  0.15f;
+            ic.joint = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+        }
+        mNextIceClusterX += 32.0f;
+    }
+
+    // Exact libgame_x86.so IceShard update @ 0x88ef3..0x89008:
+    // NO auto-fall before impact! Detach ONLY when bumped past |jointAngle| > 0.10 rad;
+    // then clear fixture mask after 1.0s fallenTimer so shards don't clutter physics.
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        IceShardItem& ic = mIceShards[i];
+        if (!ic.active || !ic.body) continue;
+        if (!ic.detached && ic.joint) {
+            if (fabsf(ic.joint->GetJointAngle()) > 0.10f) {
+                mWorld->DestroyJoint(ic.joint);
+                ic.joint = NULL;
+                ic.detached = true;
+                ic.fallenTimer = 0.0f;
+                ic.body->SetAwake(true);
+                if (mIceCrackCooldown <= 0.0f) {
+                    AudioEngine::PlaySFX(SFX_CRACK);
+                    mIceCrackCooldown = 0.16f;
+                }
+            }
+        } else if (ic.detached && !ic.ghosted) {
+            ic.fallenTimer += dt;
+            if (ic.fallenTimer > 1.0f) {
+                if (b2Fixture* f = ic.body->GetFixtureList()) {
+                    b2Filter zeroFlt;
+                    zeroFlt.categoryBits = 0;
+                    zeroFlt.maskBits = 0;
+                    zeroFlt.groupIndex = 0;
+                    f->SetFilterData(zeroFlt);
+                }
+                ic.ghosted = true;
+            }
+        }
+    }
+}
+
+void Terrain::UpdateStageMechanics(float dt, const b2Vec2& carPos, b2Body* carChassis) {
+    if (mStageType == STAGE_XMAS) {
+        UpdatePresents(carPos, carChassis);
+    } else if (mStageType == STAGE_ARCTICCAVE) {
+        UpdateIceShards(dt, carPos);
+    }
+}
+
+int Terrain::PopPresentBonus() {
+    int b = mPendingPresentBonus;
+    mPendingPresentBonus = 0;
+    return b;
 }
 
 void Terrain::RenderMudOverlay(float camX, float camY, float zoom) {

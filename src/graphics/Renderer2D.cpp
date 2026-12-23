@@ -438,7 +438,7 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sceGuEnable(GU_TEXTURE_2D);
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
@@ -463,9 +463,9 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
         float x = pointsX[i];
         float y = pointsY[i];
 
-        float u = x * texScale - baseU;
-        float vTop = baseV - y * texScale;
-        float vBot = baseV - bottomY * texScale;
+        float u = x * texScale - baseU + uOffset;
+        float vTop = baseV - y * texScale + vOffset;
+        float vBot = baseV - bottomY * texScale + vOffset;
 
         v[i * 2 + 0].u = u;
         v[i * 2 + 0].v = vTop;
@@ -1068,7 +1068,7 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sDrawCallCount++;
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
@@ -1086,9 +1086,9 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
     for (int i = 0; i < count; ++i) {
         float x = pointsX[i];
         float y = pointsY[i];
-        float u = x * texScale - baseU;
-        float vTop = baseV - y * texScale;
-        float vBot = baseV - bottomY * texScale;
+        float u = x * texScale - baseU + uOffset;
+        float vTop = baseV - y * texScale + vOffset;
+        float vBot = baseV - bottomY * texScale + vOffset;
 
         Vertex2D curTop = { u, vTop, color, x, y, 0.0f };
         Vertex2D curBot = { u, vBot, color, x, bottomY, 0.0f };
@@ -1475,7 +1475,7 @@ void Renderer2D::DrawLightCone(float originX, float originY, float angle, float 
     sDrawCallCount++;
 }
 
-void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color) {
+void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color, float uOffset, float vOffset) {
     FlushBatch();
     if (!groundTex || groundTex->GetWidth() <= 0 || !groundTex->GetData() || count < 2) return;
 
@@ -1499,9 +1499,9 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
         float x = pointsX[i];
         float y = pointsY[i];
 
-        float u = x * texScale - baseU;
-        float vTop = baseV - y * texScale;
-        float vBot = baseV - bottomY * texScale;
+        float u = x * texScale - baseU + uOffset;
+        float vTop = baseV - y * texScale + vOffset;
+        float vBot = baseV - bottomY * texScale + vOffset;
 
         glTexCoord2f(u, vTop); glVertex2f(x, y);
         glTexCoord2f(u, vBot); glVertex2f(x, bottomY);

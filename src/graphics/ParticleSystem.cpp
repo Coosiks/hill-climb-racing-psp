@@ -32,6 +32,9 @@ void ParticleSystem::Init() {
         if (!sTextures[PTEX_THRUSTER].LoadPNG("assets/particle_thruster.png")) {
             sTextures[PTEX_THRUSTER].LoadPNG("assets/smoke.png");
         }
+        if (!sTextures[PTEX_ALIEN_SLIME].LoadPNG("assets/alien-slime.png")) {
+            sTextures[PTEX_ALIEN_SLIME].LoadPNG("assets/smoke.png");
+        }
         sInitialized = true;
     }
 }
@@ -230,6 +233,21 @@ void ParticleSystem::EmitWheelDirt(float wheelX, float wheelY, float wheelVx, fl
         default:
             dirtColor = 0xD0306080; // Earth brown dirt
             break;
+    }
+
+    if (stageType == STAGE_ALIENPLANET) {
+        // Exact libgame_x86.so alien-slime.plist (vtable[40] @ 0x13f55a): maxParticles=200, life=0.6, white tint, droplet splatter
+        float vx = -wheelVx * 0.45f + RandFloat(-1.3f, 1.3f);
+        float vy = RandFloat(1.2f, 3.6f);
+        SpawnParticle(wheelX, wheelY, vx, vy, 0.60f, 0.16f, 0.24f, 0xFFFFFFFF, PARTICLE_DIRT, PTEX_ALIEN_SLIME, 1.0f);
+        return;
+    }
+    if (stageType == STAGE_ARCTICCAVE || stageType == STAGE_XMAS || stageType == STAGE_ARCTIC) {
+        // Exact libgame_x86.so snow.plist (vtable[40]): wheel snow spray
+        float vx = -wheelVx * 0.4f + RandFloat(-1.2f, 1.2f);
+        float vy = RandFloat(1.0f, 3.4f);
+        SpawnParticle(wheelX, wheelY, vx, vy, 0.50f, 0.14f, 0.28f, 0xE8FFFFFF, PARTICLE_DIRT, PTEX_WEATHER_SNOW, 0.85f);
+        return;
     }
 
     float vx = -wheelVx * 0.4f + RandFloat(-1.2f, 1.2f);

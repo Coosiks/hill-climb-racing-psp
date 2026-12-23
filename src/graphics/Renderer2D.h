@@ -67,7 +67,7 @@ public:
     static void DrawLightCone(float originX, float originY, float angle, float length, float startWidth, float endWidth, unsigned int innerColor, unsigned int outerColor);
 
     // Terrain rendering
-    static void DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color = 0xFFFFFFFF);
+    static void DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color = 0xFFFFFFFF, float uOffset = 0.0f, float vOffset = 0.0f);
     static void DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, const float* pointsY, int count, float thickness, unsigned int color = 0xFFFFFFFF, bool invertV = false, float surfaceOffsetY = 0.0f, float uScale = 0.5f);
     static void DrawTexturedRibbon(Texture* tex, const float* xs, const float* topYs, const float* botYs, int count, unsigned int color = 0xFFFFFFFF, float uScale = 0.25f);
 

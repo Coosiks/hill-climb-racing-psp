@@ -19,7 +19,8 @@ enum ParticleTexSlot {
     PTEX_WEATHER_SNOW = 1,
     PTEX_WEATHER_LEAF = 2,
     PTEX_THRUSTER = 3,
-    PTEX_COUNT = 4
+    PTEX_ALIEN_SLIME = 4,
+    PTEX_COUNT = 5
 };
 
 struct Particle {

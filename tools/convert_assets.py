@@ -762,38 +762,20 @@ def compile_stage_binaries(out_dir="assets"):
         "xmas": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/terrain-xmas.png", "assets/terrain-xmas-surface.png")],
-            "props": [
-                (18.0, -0.10, 2.8, 3.8, 0.0, 1, "assets/seasons-winter-tree.png"),
-                (34.0, -0.10, 1.0, 1.0, 0.0, 1, "assets/package.png"),
-                (52.0, -0.10, 2.4, 3.4, 0.0, 1, "assets/tree-part1-christmas.png"),
-                (68.0, -0.10, 1.0, 1.0, 0.0, 1, "assets/package_green.png"),
-                (92.0, -0.10, 3.0, 4.0, 0.0, 1, "assets/seasons-winter-tree.png"),
-                (108.0, -0.10, 1.1, 1.1, 0.0, 1, "assets/package.png"),
-            ],
+            "props": [],
             "obstacles": [],
         },
         "alienplanet": {
             "bg_json": None,
-            "zones": [(0.0, 500.0, 500.0, 0, 4, "assets/terrain-alien.png", "assets/terrain-alien-surface.png")],
-            "props": [
-                (22.0, -0.12, 1.8, 1.2, 0.0, 1, "assets/rocks-mars.png"),
-                (48.0, -0.25, 3.2, 1.0, 0.0, 1, "assets/alien-slime.png"),
-                (78.0, -0.12, 2.2, 1.4, 0.0, 1, "assets/rocks-mars.png"),
-                (104.0, -0.25, 2.8, 0.9, 0.0, 1, "assets/alien-slime.png"),
-            ],
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-alien.png", "assets/terrain-alien-surface.png")],
+            "props": [],
             "obstacles": [],
         },
         "arcticcave": {
             "bg_json": None,
-            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/arctic-ground.png", "assets/arctic-surface.png")],
-            "props": [
-                (24.0, -0.15, 1.4, 1.2, 0.0, 1, "assets/icecube.png"),
-                (74.0, -0.15, 1.6, 1.4, 0.0, 1, "assets/icecube.png"),
-            ],
-            "obstacles": [
-                (38.0, 0.0, 0.65, 1.7, 0.0, 6, 1),
-                (88.0, 0.0, 0.70, 1.9, 0.0, 6, 1),
-            ],
+            "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/arctic-ground.png", "assets/arctic-surface.png")],
+            "props": [],
+            "obstacles": [],
         },
         "volcano": {
             "bg_json": None,

@@ -1146,6 +1146,18 @@ void Game::UpdatePhysicsStep(float dt) {
         b2Body* ch = mCar->GetChassisBody();
         b2Vec2 carVel = ch ? ch->GetLinearVelocity() : b2Vec2_zero;
         mTerrain->UpdateForestTrees(dt, pos, carVel, ch);
+        mTerrain->UpdateStageMechanics(dt, pos, ch);
+    }
+    {
+        int presBonus = mTerrain->PopPresentBonus();
+        if (presBonus > 0) {
+            mRaceTrickBonusCoins += presBonus;
+            mSessionCoins += presBonus;
+            mStuntName = "PRESENT DELIVERED!";
+            mStuntCoins = presBonus;
+            mStuntTimer = 2.0f;
+            AudioEngine::PlaySFX(SFX_COIN);
+        }
     }
     {
         b2Vec2 rPos = mCar->GetRearWheelBody() ? mCar->GetRearWheelBody()->GetPosition() : pos;
