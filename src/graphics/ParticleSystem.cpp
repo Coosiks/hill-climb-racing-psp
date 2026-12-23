@@ -504,9 +504,13 @@ void ParticleSystem::EmitWeather(float camX, float camY, int weatherType, float 
         float sz = RandFloat(0.20f, 0.34f);
         float gScale = 0.06f;
 
-        if (weatherType == 1) { // SNOW
+        if (weatherType == 1) { // SNOW (fine gentle snowfall)
             texSlot = PTEX_WEATHER_SNOW;
-            col = 0xD8FFFFFF;
+            col = 0xC0FFFFFF;
+            sz = RandFloat(0.10f, 0.18f);
+            vx = RandFloat(-0.9f, -0.2f);
+            vy = RandFloat(-1.5f, -0.7f);
+            gScale = 0.04f;
         } else if (weatherType == 2) { // VOLCANIC ASH / EMBERS
             texSlot = PTEX_SMOKE;
             col = (rand() % 3 == 0) ? 0xC02860FF : 0x90505060;

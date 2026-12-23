@@ -103,7 +103,9 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     if (stgLayers && stgCount > 0) {
         for (int z = -8; z <= 16; ++z) {
             if (z == 0 && cfg && cfg->sky_texture[0]) {
-                AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xFFFFFFFF, true, false, 0);
+                // Exact libgame_x86.so @ 0x96254: StageChristmas sky-bg-xmas-fade alpha = 0.5f over dark night sky gradient
+                uint32_t skyCol = (mStageType == STAGE_XMAS) ? 0x80FFFFFF : 0xFFFFFFFF;
+                AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, skyCol, true, false, 0);
             }
             for (int i = 0; i < stgCount; ++i) {
                 if ((int)stgLayers[i].zorder != z) continue;
@@ -118,7 +120,8 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     } else if (cfg) {
         unsigned int skyTint = 0xFFFFFFFF;
         if (cfg->sky_texture[0]) {
-            AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, skyTint, true, false, 0);
+            uint32_t xmasSkyTint = (mStageType == STAGE_XMAS) ? 0x80FFFFFF : skyTint;
+            AddLayer(cfg->sky_texture, 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, xmasSkyTint, true, false, 0);
         }
         if (cfg->celestial_texture[0]) {
             AddLayer(cfg->celestial_texture, 0.01f, 0.0f, 0.8f, 0.8f, 360.0f, 32.0f, 0.0f, 0.0f, 0xEEFFFFFF, false, false, 2);
@@ -135,8 +138,9 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
     // (always added when no .stg parallax layers are present)
     if (stgCount <= 0) {
         if (mStageType == STAGE_XMAS) {
-            // Exact libgame_x86.so StageChristmas: [33]="sky-bg-xmas-fade" base, [32]="sky-bg-xmas" transparent star/snowflake overlay (512x256), NO moon
-            AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0xFFFFFFFF, true, false, 1);
+            // Exact libgame_x86.so StageChristmas: [33]="sky-bg-xmas-fade" (alpha 0.5 over dark night gradient),
+            // [32]="sky-bg-xmas" soft muted stars overlay, NO moon
+            AddLayer("assets/sky-bg-xmas.png",      0.03f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x44FFFFFF, true, false, 1);
         } else if (mStageType == STAGE_ALIENPLANET) {
             // Exact libgame_x86.so StageAlienPlanet: [33]="sky-bg-spacecraft" gradient ONLY ([32]=NULL, no moon, no clouds)
         } else if (mStageType == STAGE_NIGHT) {
@@ -199,13 +203,13 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
             continue;
         }
         if (mStageType == STAGE_XMAS && L.zorder == 1 && L.continuous) {
-            // Exact StageChristmas [32]/"sky-bg-xmas" (512x256) star/snowflake transparent overlay stretched over sky-bg-xmas-fade
+            // Soft muted starfield overlay over dark night sky (no bright cartoon blowout)
             const float tileW = sw;
             float uEnd = tex->GetMaxU();
             float vEnd = tex->GetMaxV();
             float scrollX = WrapMod(camX * 0.8f, tileW);
             for (float x = -scrollX; x < sw + tileW; x += tileW) {
-                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, sh, 0.0f, 0.0f, uEnd, vEnd, L.color);
+                Renderer2D::DrawQuad(tex, x, 0.0f, x + tileW + 0.5f, sh * 0.85f, 0.0f, 0.0f, uEnd, vEnd, L.color);
             }
             Renderer2D::FlushBatch();
             continue;

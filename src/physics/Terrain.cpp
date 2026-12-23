@@ -747,7 +747,22 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.broken = false;
             p.boxHalfW = 0.225f;
             p.boxHalfH = 0.425f * scale;
-            if (i == 0) {
+            if (mStageType == STAGE_XMAS) {
+                // Exact aspect ratio of tree-part1-christmas.png (128x256, alpha W:H=0.50) & tree-part2-christmas.png (256x128, alpha W:H=1.88)
+                if (i == 0) {
+                    p.w = 0.62f * scale;
+                    p.h = 1.24f * scale;
+                    p.localStepY = 0.58f * scale;
+                } else if (i == 1) {
+                    p.w = 2.15f * scale;
+                    p.h = 1.08f * scale;
+                    p.localStepY = 0.62f * scale;
+                } else {
+                    p.w = 1.68f * scale;
+                    p.h = 0.86f * scale;
+                    p.localStepY = 0.52f * scale;
+                }
+            } else if (i == 0) {
                 p.w = 1.45f * scale * 1.4f;
                 p.h = 1.35f * scale;
                 p.localStepY = 0.80f * scale;
@@ -2320,8 +2335,15 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                     Renderer2D::DrawSprite(tex, p.worldPos.x, p.worldPos.y, p.w, p.h, p.angle, 0xFFD0D8D0);
                 }
                 const ForestTreePart& topP = tr.parts[tr.partCount - 1];
-                Renderer2D::DrawSprite(&mTexTreeBranch, topP.worldPos.x, topP.worldPos.y + topP.localStepY,
-                                       fmaxf(0.75f, topP.w * 0.72f), topP.h * 0.85f, topP.angle, 0xFFD0D8D0);
+                if (mStageType == STAGE_XMAS) {
+                    Renderer2D::DrawSprite(&mTexTreeBranch, topP.worldPos.x, topP.worldPos.y + topP.localStepY,
+                                           topP.w * 0.72f, topP.h * 0.78f, topP.angle, 0xFFD0D8D0);
+                    Renderer2D::DrawSprite(&mTexTreeBranch, topP.worldPos.x, topP.worldPos.y + topP.localStepY * 1.75f,
+                                           topP.w * 0.44f, topP.h * 0.54f, topP.angle, 0xFFD0D8D0);
+                } else {
+                    Renderer2D::DrawSprite(&mTexTreeBranch, topP.worldPos.x, topP.worldPos.y + topP.localStepY,
+                                           fmaxf(0.75f, topP.w * 0.72f), topP.h * 0.85f, topP.angle, 0xFFD0D8D0);
+                }
             }
         }
         Renderer2D::FlushBatch();
@@ -2391,6 +2413,9 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             } else if (mStageType == STAGE_ALIENPLANET) {
                 // Exact libgame_x86.so StageAlienPlanet [48] surfaceOffsetY = -0.125f
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.58f, 0xFFFFFFFF, false, -0.125f);
+            } else if (mStageType == STAGE_XMAS) {
+                // Exact libgame_x86.so StageChristmas [42] surface thickness = 1.25f, wider soft snowdrift repeat (uScale=0.18)
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.25f, 0xFFFFFFFF, false, -0.10f, 0.18f);
             } else {
                 Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
             }
@@ -2452,8 +2477,14 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 if (i == tr.partCount - 1) {
                     b2Rot r(drawAng);
                     b2Vec2 tipPos = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY));
-                    Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y,
-                                           fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
+                    if (mStageType == STAGE_XMAS) {
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y, p.w * 0.72f, p.h * 0.78f, drawAng);
+                        b2Vec2 tip2 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 1.75f));
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y, p.w * 0.44f, p.h * 0.54f, drawAng);
+                    } else {
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y,
+                                               fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
+                    }
                 }
             }
         }
