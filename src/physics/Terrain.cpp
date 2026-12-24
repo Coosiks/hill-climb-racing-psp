@@ -2081,16 +2081,16 @@ bool Terrain::AdvanceGeneration(int slotIdx, int budget) {
                sCompletedChunkCount);
 #endif
 
+        // Spawn bridge FIRST so SpawnItemsAhead() queries the bridge deck instead of the 12m chasm pit
+        if (mStageConfig && mStageConfig->has_bridges == 1) {
+            MaybeSpawnBridge(slotIdx);
+        }
+
         // Spawn items ahead for newly ready chunk
         float chunkStart = (float)slot.chunkIndex * CHUNK_WIDTH_METERS;
         float chunkEnd = chunkStart + CHUNK_WIDTH_METERS;
         if (chunkEnd >= mLastItemSpawnX) {
             SpawnItemsAhead(chunkStart, chunkEnd);
-        }
-
-        // Spawn bridge if stage has bridges enabled
-        if (mStageConfig && mStageConfig->has_bridges == 1) {
-            MaybeSpawnBridge(slotIdx);
         }
 
         // Populate zero-Box2D decorative props, interactive Forest trees & pooled obstacles for this chunk
@@ -2216,6 +2216,22 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
     const bool  bridges   = (mStageConfig && mStageConfig->has_bridges == 1);
     const bool  ceilStage = HasCeiling();
 
+    auto sampleItemSurfaceH = [&](float x) -> float {
+        float h = bridges ? GetBridgeOrTerrainHeightAtX(x) : GetHeightAtX(x);
+        if (bridges && x >= 30.0f) {
+            float modX = fmodf(x, 120.0f);
+            if (modX < 0.0f) modX += 120.0f;
+            if (modX >= 39.0f && modX <= 51.0f) {
+                float x0 = x - (modX - 39.0f);
+                float x1 = x0 + 12.0f;
+                float u = (modX - 39.0f) / 12.0f;
+                float lineY = (1.0f - u) * GetRawHeightAtX(x0) + u * GetRawHeightAtX(x1);
+                if (lineY > h) h = lineY;
+            }
+        }
+        return h;
+    };
+
     // Exact libgame_x86.so coin & fuel spawner @ 0x73e2a..0x751b4
     // Step strictly 30.0m per cluster (0x7502b)
     while (mLastItemSpawnX <= endX) {
@@ -2242,9 +2258,9 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
 
                 // Exact libgame_x86.so coinX @ 0x7456a: spawnX + 4.5f + col * 1.5f (fuel sits 3.0m before first coin!)
                 float cx = spawnX + 4.5f + (float)col * 1.5f;
-                float h0 = bridges ? GetBridgeOrTerrainHeightAtX(cx) : GetHeightAtX(cx);
-                float hL = bridges ? GetBridgeOrTerrainHeightAtX(cx - sampleOff) : GetHeightAtX(cx - sampleOff);
-                float hR = bridges ? GetBridgeOrTerrainHeightAtX(cx + sampleOff) : GetHeightAtX(cx + sampleOff);
+                float h0 = sampleItemSurfaceH(cx);
+                float hL = sampleItemSurfaceH(cx - sampleOff);
+                float hR = sampleItemSurfaceH(cx + sampleOff);
                 float baseH = fmaxf(h0, fmaxf(hL, hR));
                 float cy = baseH + coinYOff + (float)row * 1.5f;
 
@@ -2263,9 +2279,9 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
             mFuelSegCounter = (mFuelSegCounter + 1) % mFuelIntervalSegments;
             if (mFuelSegCounter == 0 && mItemCount < MAX_COLLECTIBLES) {
                 float fuelX = spawnX + 4.5f + (ceilStage ? -1.5f : -2.0f) * 1.5f;
-                float h0 = bridges ? GetBridgeOrTerrainHeightAtX(fuelX) : GetHeightAtX(fuelX);
-                float hL = bridges ? GetBridgeOrTerrainHeightAtX(fuelX - sampleOff) : GetHeightAtX(fuelX - sampleOff);
-                float hR = bridges ? GetBridgeOrTerrainHeightAtX(fuelX + sampleOff) : GetHeightAtX(fuelX + sampleOff);
+                float h0 = sampleItemSurfaceH(fuelX);
+                float hL = sampleItemSurfaceH(fuelX - sampleOff);
+                float hR = sampleItemSurfaceH(fuelX + sampleOff);
                 float fuelY = fmaxf(h0, fmaxf(hL, hR)) + 1.5f;
                 if (ceilStage) {
                     float ceilMax = GetCeilingHeightAtX(fuelX) - 1.1f;
@@ -2648,8 +2664,8 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             else if (mItems[i].type == 100) tex = &mTexCoin100;
             else if (mItems[i].type == 25)  tex = &mTexCoin25;
 
-            // Exact libgame_x86.so Coin::create @ 0x6962b: size = (1.50f, 1.50f) (0x69763 1.30f was friction!)
-            float size = (mItems[i].type == 1000) ? 1.15f : 1.50f;
+            // Exact libgame_x86.so Coin::create @ 0x6962b & Fuel::create @ 0x6d63c: both size = (1.50f, 1.50f)
+            float size = 1.50f;
             Renderer2D::DrawSprite(tex, mItems[i].x, mItems[i].y, size, size);
         }
     }
