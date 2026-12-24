@@ -647,12 +647,14 @@ void Terrain::InitForestTreePool() {
     abd.position.Set(0.0f, 0.0f);
     mTreeAnchorBody = mWorld->CreateBody(&abd);
 
-    b2PolygonShape box;
-    box.SetAsBox(0.225f, 0.425f);
+    b2PolygonShape trunkBox;
+    trunkBox.SetAsBox(0.225f, (mStageType == STAGE_XMAS) ? 0.85f : 0.425f);
+    b2PolygonShape branchBox;
+    branchBox.SetAsBox(0.225f, 0.425f);
     b2FixtureDef fd;
-    fd.shape = &box;
+    fd.shape = &branchBox;
     fd.density = 0.80f;
-    fd.friction = 0.20f;
+    fd.friction = (mStageType == STAGE_XMAS) ? (0.15f * 0.60f) : 0.20f;
     fd.restitution = 0.01f;
     fd.filter.categoryBits = CAT_OBSTACLE;
     fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_OBSTACLE;
@@ -662,12 +664,19 @@ void Terrain::InitForestTreePool() {
     dbd.position.Set(0.0f, -100.0f);
     dbd.active = false;
     dbd.awake = false;
-    dbd.angularDamping = 0.25f;
+    // Exact libgame_x86.so Tree::create @ 0x159307: angularDamping = 0.0f
+    dbd.angularDamping = (mStageType == STAGE_XMAS) ? 0.0f : 0.25f;
     for (int s = 0; s < MAX_PHYS_TREES; ++s) {
         mTreePhysSlotUsed[s] = false;
         for (int p = 0; p < MAX_TREE_PARTS; ++p) {
             b2Body* b = mWorld->CreateBody(&dbd);
             if (b) {
+                fd.shape = (p == 0) ? &trunkBox : &branchBox;
+                // Rooted trunk (p==0) attaches to separate mTreeAnchorBody instead of the chunk body,
+                // so exclude CAT_TERRAIN while intact (matches collideConnected=false vs groundBody in libgame_x86.so).
+                fd.filter.maskBits = (p == 0)
+                    ? (CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE)
+                    : (CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_OBSTACLE);
                 b->CreateFixture(&fd);
                 b->SetActive(false);
                 b->SetAwake(false);
@@ -754,7 +763,15 @@ void Terrain::ActivateForestTreePhysics(int idx) {
         b->SetActive(true);
         b->SetAwake(true);
         if (b2Fixture* f = b->GetFixtureList()) {
-            f->SetFriction(0.20f * tr.scale);
+            // Exact libgame_x86.so Tree::create @ 0x159285: Xmas friction = 0.15f * treeScale (0.60f)
+            f->SetFriction((mStageType == STAGE_XMAS) ? (0.15f * 0.60f) : (0.20f * tr.scale));
+            // Reset filter: rooted trunk (i==0) ignores terrain chunk until broken (collideConnected=false with groundBody)
+            b2Filter flt = f->GetFilterData();
+            flt.categoryBits = CAT_OBSTACLE;
+            flt.maskBits = (i == 0)
+                ? (CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE)
+                : (CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_OBSTACLE);
+            f->SetFilterData(flt);
         }
         pt.prevPos = pt.worldPos;
         pt.prevAngle = 0.0f;
@@ -768,10 +785,13 @@ void Terrain::ActivateForestTreePhysics(int idx) {
         rjd.upperAngle =  0.05f;
         pt.revJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
 
+        // Exact libgame_x86.so Tree::create @ 0x1595e2..0x15974b:
+        // Zero-length rotational spring at offset -0.10m from revolute pivot (angle=0 equivalent of angle=pi local (-0.10, +halfH))
         b2DistanceJointDef djd;
-        b2Vec2 aA = prevBody->GetWorldPoint(prevBody->GetLocalPoint(anchorPt) + b2Vec2(-0.12f, 0.0f));
-        b2Vec2 aB = b->GetWorldPoint(b2Vec2(-0.12f, pt.boxHalfH));
+        b2Vec2 aA = prevBody->GetWorldPoint(prevBody->GetLocalPoint(anchorPt) + b2Vec2(-0.10f, 0.0f));
+        b2Vec2 aB = b->GetWorldPoint(b2Vec2(-0.10f, -pt.boxHalfH));
         djd.Initialize(prevBody, b, aA, aB);
+        djd.length = 0.0f;
         djd.collideConnected = false;
         djd.frequencyHz = 6.1f;
         djd.dampingRatio = 0.05f;
@@ -798,20 +818,27 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
     float chunkEnd = chunkStart + CHUNK_WIDTH_METERS;
     if (chunkEnd <= 22.0f) return;
 
-    float wx = (mNextTreeSpawnX < chunkStart) ? mNextTreeSpawnX : mNextTreeSpawnX;
+    float wx = mNextTreeSpawnX;
     if (wx < 22.0f) wx = 22.0f;
-    // Ensure deterministic progression if chunk spawns out-of-order
+    // If jumping to a new distant chunk (e.g. snapshot tools), start from chunkStart + 2m;
+    // if next tree simply lies in a subsequent chunk (normal Xmas 36-52m spacing), leave mNextTreeSpawnX intact.
     if (wx > chunkEnd) {
+        if (mStageType == STAGE_XMAS && wx <= chunkEnd + 65.0f) return;
         wx = fmaxf(22.0f, chunkStart + 2.0f);
     }
 
     while (wx < chunkEnd) {
-        float step = fmaxf(8.5f, 11.5f + 3.5f * cosf(wx * 0.17f) + 2.5f * sinf(wx * 0.41f));
-        float bm = fmodf(wx, 120.0f);
-        if (bm < 0.0f) bm += 120.0f;
-        if (bm >= 34.0f && bm <= 56.0f) {
-            wx += step;
-            continue;
+        // Exact StageChristmas @ 0x75a60..0x75ad4 (vt[0xf8]=0 -> +35.0f) + vt[0xfc] @ 0x1422f8: (cosf(x/20 + 1) + 1.1) * 8
+        float step = (mStageType == STAGE_XMAS)
+            ? (35.0f + (cosf(wx / 20.0f + 1.0f) + 1.1f) * 8.0f)
+            : fmaxf(8.5f, 11.5f + 3.5f * cosf(wx * 0.17f) + 2.5f * sinf(wx * 0.41f));
+        if (mStageType != STAGE_XMAS) {
+            float bm = fmodf(wx, 120.0f);
+            if (bm < 0.0f) bm += 120.0f;
+            if (bm >= 34.0f && bm <= 56.0f) {
+                wx += step;
+                continue;
+            }
         }
 
         int slot = -1;
@@ -901,13 +928,13 @@ void Terrain::CapturePreviousTransforms() {
 }
 
 void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& carVel, b2Body* carChassis) {
+    (void)carVel;
     (void)carChassis;
     if ((mStageType != STAGE_FOREST && mStageType != STAGE_XMAS) || dt <= 0.0f) return;
     if (mTreeCrashCooldown > 0.0f) {
         mTreeCrashCooldown = fmaxf(0.0f, mTreeCrashCooldown - dt);
     }
 
-    float invDt = 1.0f / dt;
     for (int t = 0; t < MAX_FOREST_TREES; ++t) {
         ForestTree& tr = mForestTrees[t];
         if (!tr.active) continue;
@@ -924,50 +951,33 @@ void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& ca
 
         if (tr.physSlot < 0) continue;
 
-        bool treeTouched = false;
-        for (int i = 0; i < tr.partCount && !treeTouched; ++i) {
-            b2Body* pb = tr.parts[i].body;
-            if (!pb) continue;
-            for (b2ContactEdge* ce = pb->GetContactList(); ce; ce = ce->next) {
-                if (!ce->contact || !ce->contact->IsTouching()) continue;
-                b2Fixture* fA = ce->contact->GetFixtureA();
-                b2Fixture* fB = ce->contact->GetFixtureB();
-                b2Fixture* other = (fA && fA->GetBody() == pb) ? fB : fA;
-                if (other && (other->GetFilterData().categoryBits & (CAT_CHASSIS | CAT_WHEEL))) {
-                    treeTouched = true;
-                    break;
-                }
-            }
-        }
-
         for (int i = 0; i < tr.partCount; ++i) {
             ForestTreePart& pt = tr.parts[i];
             if (!pt.body) continue;
             pt.worldPos = pt.body->GetPosition();
             pt.angle = pt.body->GetAngle();
-            if (pt.broken || !pt.revJoint || !treeTouched) continue;
+            if (pt.broken || !pt.revJoint) continue;
 
-            float forceSq = pt.revJoint->GetReactionForce(invDt).LengthSquared();
-            float thresh = (i == 0) ? 28.0f : 18.0f;
-            bool overForce = (forceSq > thresh * thresh);
-            bool overAngle = (fabsf(pt.revJoint->GetJointAngle()) > 0.045f &&
-                              fabsf(carVel.x) > 2.5f &&
-                              fabsf(carPos.x - pt.worldPos.x) < 2.5f);
-            if (overForce || overAngle) {
-                for (int j = i; j < tr.partCount; ++j) {
-                    ForestTreePart& br = tr.parts[j];
-                    if (br.broken) continue;
-                    if (mWorld) {
-                        if (br.distJoint) { mWorld->DestroyJoint(br.distJoint); br.distJoint = NULL; }
-                        if (br.revJoint)  { mWorld->DestroyJoint(br.revJoint);  br.revJoint  = NULL; }
-                    }
-                    br.broken = true;
+            // Exact libgame_x86.so Tree update @ 0x8316d..0x83252:
+            // Break ONLY when |revJoint->GetJointAngle()| > 0.05 rad (no overForce threshold),
+            // and destroy ONLY joint i so upper tiers stay attached as an intact piece.
+            if (fabsf(pt.revJoint->GetJointAngle()) > 0.05f) {
+                if (mWorld) {
+                    if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
+                    if (pt.revJoint)  { mWorld->DestroyJoint(pt.revJoint);  pt.revJoint  = NULL; }
                 }
+                if (i == 0) {
+                    if (b2Fixture* f = pt.body->GetFixtureList()) {
+                        b2Filter flt = f->GetFilterData();
+                        flt.maskBits |= CAT_TERRAIN;
+                        f->SetFilterData(flt);
+                    }
+                }
+                pt.broken = true;
                 if (mTreeCrashCooldown <= 0.0f) {
                     AudioEngine::PlaySFX(SFX_WOOD_CRACK);
                     mTreeCrashCooldown = 0.18f;
                 }
-                break;
             }
         }
     }
@@ -2618,6 +2628,17 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         Renderer2D::DrawSprite(&mTexBestFlag, mBestDistanceMeters, flagY, 1.3f, 2.1f, 0.0f);
     }
 
+    // Draw Xmas physical package.png boxes under nearest tree BEFORE collectibles (original draws coins in front of packages & trees)
+    if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0) {
+        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+            const XmasPackage& pr = mPresents[i];
+            if (!pr.active || !pr.body) continue;
+            b2Vec2 pos = pr.body->GetPosition();
+            if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
+            Renderer2D::DrawSprite(&mTexPresentRed, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
+        }
+    }
+
     // Draw Collectibles (only if within visible range)
     for (int i = 0; i < mItemCount; ++i) {
         if (!mItems[i].collected && mItems[i].x >= minVisX && mItems[i].x <= maxVisX) {
@@ -2627,7 +2648,8 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             else if (mItems[i].type == 100) tex = &mTexCoin100;
             else if (mItems[i].type == 25)  tex = &mTexCoin25;
 
-            float size = (mItems[i].type == 1000) ? 1.15f : 1.18f; // Exact libgame_x86.so Coin scale (0x69763: 1.30m * 58/64)
+            // Exact libgame_x86.so Coin::create @ 0x6962b: size = (1.50f, 1.50f) (0x69763 1.30f was friction!)
+            float size = (mItems[i].type == 1000) ? 1.15f : 1.50f;
             Renderer2D::DrawSprite(tex, mItems[i].x, mItems[i].y, size, size);
         }
     }
@@ -2680,17 +2702,6 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         }
     }
 
-    // Draw Xmas physical package.png boxes under nearest tree (exact libgame_x86.so @ 0x75938 + 0xbded8)
-    if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0) {
-        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
-            const XmasPackage& pr = mPresents[i];
-            if (!pr.active || !pr.body) continue;
-            b2Vec2 pos = pr.body->GetPosition();
-            if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
-            Renderer2D::DrawSprite(&mTexPresentRed, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
-        }
-    }
-
     // Draw Arctic Cave dense hanging IceShard clusters (physical breakable center shards + scenic flanking rows)
     if (mStageType == STAGE_ARCTICCAVE && mTexIceShard.GetWidth() > 0) {
         for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
@@ -2721,7 +2732,8 @@ void Terrain::InitPresentPool() {
     fd.friction = 1.30f;
     fd.restitution = 0.0f;
     fd.filter.categoryBits = CAT_OBSTACLE;
-    fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE | CAT_DEBRIS;
+    // Exact PackageProp @ 0xbdf6f (mask=0x0048 vs Tree cat=0x0100): packages do NOT collide with trees or explode them on spawn!
+    fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_DEBRIS;
 
     b2BodyDef bd;
     bd.type = b2_dynamicBody;
