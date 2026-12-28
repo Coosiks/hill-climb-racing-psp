@@ -58,6 +58,7 @@ private:
     int mLayerCount;
     int mStageType;
     float mTime;
+    float mMoonTime;
 };
 
 #endif // HCR_STAGE_PARALLAX_H

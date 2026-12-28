@@ -57,6 +57,9 @@ public:
     ~DriverRig();
 
     void Init(b2World* world, b2Body* chassis, const VehicleConfig* config, const b2Vec2& startPos);
+    void SetNightMode(bool isNight);
+    void SetHauntedMode(bool isHaunted);
+    bool GetHeadLampOrigin(float alpha, b2Vec2* outPos, float* outAngle) const;
     void Destroy();
 
     void CapturePreviousTransforms();
@@ -99,6 +102,17 @@ private:
     bool mUseBikeRagdoll;
     bool mIsOneWheeler;
     bool mIsDead;
+    bool mIsNight;
+    bool mIsHaunted;
+    float mCapeTime;
+    static const int CAPE_NODES = 4;
+    b2Vec2 mCapeTop[CAPE_NODES];
+    b2Vec2 mCapePrevTop[CAPE_NODES];
+    b2Vec2 mCapeBot[CAPE_NODES];
+    b2Vec2 mCapePrevBot[CAPE_NODES];
+    b2Vec2 mCapeRenderPrevTop[CAPE_NODES];
+    b2Vec2 mCapeRenderPrevBot[CAPE_NODES];
+    bool mCapeInitialized;
 
     b2Body* mTorso;
     b2Body* mHead;
@@ -143,6 +157,9 @@ private:
     // Textures
     Texture mTexHead;
     Texture mTexBody;
+    Texture mTexHeadLamp;
+    Texture mTexHeadLampLight;
+    Texture mTexHauntedCape;
     Texture mTexLegs;
     Texture mTexArmUpper;
     Texture mTexArmLower;
@@ -179,6 +196,10 @@ private:
     void InitOneWheelerRagdoll(const b2Vec2& startPos);
     void RenderOneWheelerRagdoll(float alpha, bool foregroundOnly);
     void RenderBikeIK(const b2Vec2& chassisPos, float chassisAngle, const b2Vec2& torsoPos, float torsoAngle, float headSize);
+    void RenderHeadLamp(const b2Vec2& headPos, float headDrawAng, float headW);
+    float GetTorsoUprightAngle() const;
+    void UpdateHauntedCape(float dt, const Terrain* terrain);
+    void RenderHauntedCape(const b2Vec2& torsoPos, float torsoAngle, float alpha);
 };
 
 #endif // HCR_DRIVER_RIG_H

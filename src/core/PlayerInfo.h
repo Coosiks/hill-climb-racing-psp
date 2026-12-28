@@ -7,10 +7,12 @@
 
 #pragma pack(push, 1)
 
+#define SAVE_FLAG_HIDE_PEDALS (1u << 0) // 0 = pedals ON (compatible with v1 flags=0)
+
 struct SaveHeader {
     char     magic[4];        // 'H','C','R','S' (0x53524348 in Little-Endian)
-    uint16_t version;         // Format version (currently 1)
-    uint16_t flags;           // Reserved / settings flags (0)
+    uint16_t version;         // Format version (currently 2; reads 1 and 2)
+    uint16_t flags;           // Settings flags (SAVE_FLAG_HIDE_PEDALS)
     uint32_t payloadSize;     // Sizeof SavePayload (1556 bytes)
     uint32_t crc32;           // IEEE 802.3 CRC32 checksum of SavePayload
 };
@@ -32,7 +34,8 @@ static_assert(sizeof(SavedVehicleEntry) % 4 == 0, "SavedVehicleEntry must have 4
 struct SavedStageEntry {
     uint32_t idHash;          // offset 0: FNV-1a 32-bit hash of stage string ID
     uint8_t  unlocked;        // offset 4: 1 if unlocked, 0 if locked
-    uint8_t  reserved[3];     // offset 5..7: padding for strict 4-byte alignment
+    uint8_t  milestoneLevel;  // offset 5: completed milestone count (0..255, 0 = awaiting L1)
+    uint8_t  reserved[2];     // offset 6..7: padding for strict 4-byte alignment
     int32_t  bestDistance;    // offset 8: record in meters
 };
 static_assert(sizeof(SavedStageEntry) == 12, "SavedStageEntry size must be exactly 12 bytes");
@@ -98,9 +101,19 @@ public:
     static void             UnlockStage(uint32_t idHash);
     static int32_t          GetStageRecord(uint32_t idHash);
     static void             SetStageRecord(uint32_t idHash, int32_t distance);
+    static int              GetStageMilestoneLevel(const char* stageId);
+    static void             SetStageMilestoneLevel(const char* stageId, int level);
+    static int              GetStageMilestoneLevelByHash(uint32_t idHash);
+    static void             SetStageMilestoneLevelByHash(uint32_t idHash, int level);
     static SavedStageEntry* GetStageEntry(uint32_t idHash);
     static SavedStageEntry* GetOrCreateStageEntry(uint32_t idHash);
     static const char*      StageTagAt(int i);
+
+    // Settings API (stored in SaveHeader::flags)
+    static bool GetShowHudPedals();
+    static void SetShowHudPedals(bool show);
+    static uint16_t GetHeaderFlags();
+    static void SetHeaderFlags(uint16_t flags);
 
     // Dirty state management
     static bool IsDirty();
@@ -130,6 +143,7 @@ public:
 
 private:
     static SavePayload sPayload;
+    static uint16_t    sFlags;
     static bool        sDirty;
 
     static void BuildFilePaths(const char* basePath, char* binPath, char* bakPath, char* tmpPath, char* datPath, size_t maxLen);

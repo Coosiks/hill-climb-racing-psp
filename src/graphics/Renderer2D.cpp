@@ -11,6 +11,59 @@ float Renderer2D::sCameraX = 0.0f;
 float Renderer2D::sCameraY = 0.0f;
 float Renderer2D::sCameraZoom = 1.0f;
 bool Renderer2D::sAdditiveBlend = false;
+unsigned int Renderer2D::sSpriteTint = 0xFFFFFFFFu;
+bool Renderer2D::sNightLightEnabled = false;
+float Renderer2D::sNightLightX = 0.0f;
+float Renderer2D::sNightLightY = 0.0f;
+float Renderer2D::sNightLightAngle = 0.0f;
+
+void Renderer2D::SetSpriteTint(unsigned int tint) {
+    sSpriteTint = tint;
+}
+
+unsigned int Renderer2D::GetSpriteTint() {
+    return sSpriteTint;
+}
+
+void Renderer2D::SetNightLight(bool enabled, float posX, float posY, float angleRad) {
+    sNightLightEnabled = enabled;
+    sNightLightX = posX;
+    sNightLightY = posY;
+    sNightLightAngle = angleRad;
+}
+
+// 1:1 assets/shaders/terrain_night.fsh intensity (pure white modulation, DARK_INTENSITY = 0.1f)
+static inline unsigned int EvalNightLightColor(bool enabled, float lx, float ly, float lAng,
+                                               float vx, float vy, unsigned int baseColor, bool forceDark) {
+    if (!enabled) return baseColor;
+    float intensity = 0.1f;
+    if (!forceDark) {
+        float dx = vx - lx;
+        float dy = vy - ly;
+        float distSq = dx * dx + dy * dy;
+        if (distSq < 370.0f) {
+            float pixelAngle = atan2f(dy, dx);
+            float diff = pixelAngle - lAng;
+            while (diff >  3.14159265f) diff -= 6.2831853f;
+            while (diff < -3.14159265f) diff += 6.2831853f;
+            float angleFalloff = (0.7f - fabsf(diff)) / 0.3f;
+            if (angleFalloff < 0.0f) angleFalloff = 0.0f;
+            else if (angleFalloff > 1.0f) angleFalloff = 1.0f;
+            float distFalloff = (370.0f - distSq) / 170.0f;
+            if (distFalloff < 0.0f) distFalloff = 0.0f;
+            else if (distFalloff > 1.0f) distFalloff = 1.0f;
+            float dTerm = 0.004f * distSq;
+            if (dTerm > 0.6f) dTerm = 0.6f;
+            intensity = (1.0f - dTerm) * angleFalloff * distFalloff;
+            if (intensity < 0.1f) intensity = 0.1f;
+            else if (intensity > 1.0f) intensity = 1.0f;
+        }
+    }
+    unsigned int r = (unsigned int)((float)(baseColor & 0xFFu) * intensity);
+    unsigned int g = (unsigned int)((float)((baseColor >> 8) & 0xFFu) * intensity);
+    unsigned int b = (unsigned int)((float)((baseColor >> 16) & 0xFFu) * intensity);
+    return (baseColor & 0xFF000000u) | (b << 16) | (g << 8) | r;
+}
 
 float Renderer2D::GetCameraX() {
     return sCameraX;
@@ -55,6 +108,14 @@ void Renderer2D::AddQuadToBatch(Texture* tex,
                                 unsigned int color) {
     if (!tex) return;
 
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
     if (sBatchTexture != tex || sBatchQuadCount >= MAX_BATCH_SPRITES) {
         FlushBatch();
     }
@@ -90,6 +151,47 @@ void Renderer2D::AddQuadToBatch(Texture* tex,
 
     sBatchQuadCount++;
     sBatchedQuadCount++;
+}
+
+void Renderer2D::DrawSpriteUV(Texture* tex, float worldX, float worldY, float width, float height,
+                              float u0, float v0, float u1, float v1, bool rotated,
+                              float angle, unsigned int color) {
+    if (!tex) return;
+
+    float hw = width * 0.5f;
+    float hh = height * 0.5f;
+    float cosA = 1.0f, sinA = 0.0f;
+    if (angle != 0.0f) {
+        cosA = cosf(angle);
+        sinA = sinf(angle);
+    }
+
+    // World corners: 0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right
+    float x0 = worldX + (-hw * cosA -  hh * sinA);
+    float y0 = worldY + (-hw * sinA +  hh * cosA);
+    float x1 = worldX + ( hw * cosA -  hh * sinA);
+    float y1 = worldY + ( hw * sinA +  hh * cosA);
+    float x2 = worldX + (-hw * cosA - -hh * sinA);
+    float y2 = worldY + (-hw * sinA + -hh * cosA);
+    float x3 = worldX + ( hw * cosA - -hh * sinA);
+    float y3 = worldY + ( hw * sinA + -hh * cosA);
+
+    if (rotated) {
+        // Cocos2d-x TexturePacker rotated=true: sub-rect stored 90 deg CW -> recover upright via 90 deg CCW
+        AddQuadToBatch(tex,
+                       x0, y0, u1, v0,
+                       x1, y1, u1, v1,
+                       x2, y2, u0, v0,
+                       x3, y3, u0, v1,
+                       color);
+    } else {
+        AddQuadToBatch(tex,
+                       x0, y0, u0, v0,
+                       x1, y1, u1, v0,
+                       x2, y2, u0, v1,
+                       x3, y3, u1, v1,
+                       color);
+    }
 }
 
 static inline void ComputeCurveNormal(const float* px, const float* py, int i, int count, float* outNx, float* outNy) {
@@ -245,6 +347,13 @@ void Renderer2D::DrawSprite(Texture* tex, float worldX, float worldY, float widt
 
 void Renderer2D::DrawSoftWheel(Texture* tex, float cx, float cy, float radius, float angle, const float rimScale[16], unsigned int color) {
     if (!tex) return;
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
     if (sBatchTexture != tex || (sBatchQuadCount + 8) > MAX_BATCH_SPRITES) {
         FlushBatch();
     }
@@ -468,14 +577,14 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
 
         v[i * 2 + 0].u = u;
         v[i * 2 + 0].v = vTop;
-        v[i * 2 + 0].color = color;
+        v[i * 2 + 0].color = EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y, color, false);
         v[i * 2 + 0].x = x;
         v[i * 2 + 0].y = y;
         v[i * 2 + 0].z = 0.0f;
 
         v[i * 2 + 1].u = u;
         v[i * 2 + 1].v = vBot;
-        v[i * 2 + 1].color = color;
+        v[i * 2 + 1].color = EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, bottomY, color, true);
         v[i * 2 + 1].x = x;
         v[i * 2 + 1].y = bottomY;
         v[i * 2 + 1].z = 0.0f;
@@ -492,7 +601,11 @@ void Renderer2D::DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, c
     surfaceTex->Bind(GU_LINEAR);
     sceGuTexWrap(GU_REPEAT, GU_CLAMP);
 
-    const float halfThick = thickness * 0.5f;
+    // 1:1 terrain_surface.vsh / terrain_top_surface.vsh: strictly vertical extrusion
+    // top = y + surfaceOffsetY + 0.4 * s, bot = y + surfaceOffsetY - 0.7 * s (s = thickness / 1.1)
+    const float texScale = thickness / 1.1f;
+    const float topOff = invertV ? (0.7f * texScale) : (0.4f * texScale);
+    const float botOff = invertV ? (-0.4f * texScale) : (-0.7f * texScale);
     float maxU = surfaceTex->GetMaxU();
     float maxV = surfaceTex->GetMaxV();
     float vTop = invertV ? maxV : 0.0f;
@@ -504,26 +617,21 @@ void Renderer2D::DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, c
     if (v) {
         for (int i = 0; i < count; ++i) {
             float x = pointsX[i];
-            float y = pointsY[i];
-            float nx = 0.0f, ny = 1.0f;
-            ComputeCurveNormal(pointsX, pointsY, i, count, &nx, &ny);
-
-            float cx = x + nx * surfaceOffsetY;
-            float cy = y + ny * surfaceOffsetY;
+            float y = pointsY[i] + surfaceOffsetY;
             float u = x * uScale * maxU - baseU;
 
             v[i * 2 + 0].u = u;
             v[i * 2 + 0].v = vTop;
-            v[i * 2 + 0].color = color;
-            v[i * 2 + 0].x = cx + nx * halfThick;
-            v[i * 2 + 0].y = cy + ny * halfThick;
+            v[i * 2 + 0].color = EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + topOff, color, false);
+            v[i * 2 + 0].x = x;
+            v[i * 2 + 0].y = y + topOff;
             v[i * 2 + 0].z = 0.0f;
 
             v[i * 2 + 1].u = u;
             v[i * 2 + 1].v = vBot;
-            v[i * 2 + 1].color = color;
-            v[i * 2 + 1].x = cx - nx * halfThick;
-            v[i * 2 + 1].y = cy - ny * halfThick;
+            v[i * 2 + 1].color = EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + botOff, color, false);
+            v[i * 2 + 1].x = x;
+            v[i * 2 + 1].y = y + botOff;
             v[i * 2 + 1].z = 0.0f;
         }
         sceGumDrawArray(GU_TRIANGLE_STRIP, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, vertCount, 0, v);
@@ -560,6 +668,48 @@ void Renderer2D::DrawTexturedRibbon(Texture* tex, const float* xs, const float* 
         v[i * 2 + 1].v = maxV;
         v[i * 2 + 1].color = color;
         v[i * 2 + 1].x = x;
+        v[i * 2 + 1].y = botYs[i];
+        v[i * 2 + 1].z = 0.0f;
+    }
+    sceGumDrawArray(GU_TRIANGLE_STRIP, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D, vertCount, 0, v);
+    sDrawCallCount++;
+}
+
+void Renderer2D::DrawTexturedStrip(Texture* tex, const float* topXs, const float* topYs, const float* botXs, const float* botYs, int count, unsigned int color) {
+    FlushBatch();
+    if (!tex || tex->GetWidth() <= 0 || !tex->GetData() || count < 2) return;
+
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    tex->Bind(GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+
+    float maxU = tex->GetMaxU();
+    float maxV = tex->GetMaxV();
+    int vertCount = count * 2;
+    Vertex2D* v = (Vertex2D*)sceGuGetMemory(vertCount * sizeof(Vertex2D));
+    if (!v) return;
+
+    for (int i = 0; i < count; ++i) {
+        float u = (i & 1) ? maxU : 0.0f;
+
+        v[i * 2 + 0].u = u;
+        v[i * 2 + 0].v = 0.0f;
+        v[i * 2 + 0].color = color;
+        v[i * 2 + 0].x = topXs[i];
+        v[i * 2 + 0].y = topYs[i];
+        v[i * 2 + 0].z = 0.0f;
+
+        v[i * 2 + 1].u = u;
+        v[i * 2 + 1].v = maxV;
+        v[i * 2 + 1].color = color;
+        v[i * 2 + 1].x = botXs[i];
         v[i * 2 + 1].y = botYs[i];
         v[i * 2 + 1].z = 0.0f;
     }
@@ -911,6 +1061,13 @@ void Renderer2D::DrawSprite(Texture* tex, float worldX, float worldY, float widt
 
 void Renderer2D::DrawSoftWheel(Texture* tex, float cx, float cy, float radius, float angle, const float rimScale[16], unsigned int color) {
     if (!tex) return;
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
     if (sBatchTexture != tex || (sBatchQuadCount + 8) > MAX_BATCH_SPRITES) {
         FlushBatch();
     }
@@ -1088,8 +1245,8 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
         float vTop = baseV - y * texScale + vOffset;
         float vBot = baseV - bottomY * texScale + vOffset;
 
-        Vertex2D curTop = { u, vTop, color, x, y, 0.0f };
-        Vertex2D curBot = { u, vBot, color, x, bottomY, 0.0f };
+        Vertex2D curTop = { u, vTop, EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y, color, false), x, y, 0.0f };
+        Vertex2D curBot = { u, vBot, EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, bottomY, color, true), x, bottomY, 0.0f };
         if (i > 0) {
             RasterizeTriangle(prevTop, prevBot, curTop, groundTex, true, true, false);
             RasterizeTriangle(prevBot, curBot, curTop, groundTex, true, true, false);
@@ -1104,7 +1261,10 @@ void Renderer2D::DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, c
     FlushBatch();
     if (!surfaceTex || surfaceTex->GetWidth() <= 0 || !surfaceTex->GetData() || count < 2) return;
 
-    const float halfThick = thickness * 0.5f;
+    // 1:1 terrain_surface.vsh / terrain_top_surface.vsh: strictly vertical extrusion
+    const float texScale = thickness / 1.1f;
+    const float topOff = invertV ? (0.7f * texScale) : (0.4f * texScale);
+    const float botOff = invertV ? (-0.4f * texScale) : (-0.7f * texScale);
     float maxU = surfaceTex->GetMaxU();
     float maxV = surfaceTex->GetMaxV();
     float vTop = invertV ? maxV : 0.0f;
@@ -1114,16 +1274,11 @@ void Renderer2D::DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, c
     Vertex2D prevTop = { 0 }, prevBot = { 0 };
     for (int i = 0; i < count; ++i) {
         float x = pointsX[i];
-        float y = pointsY[i];
-        float nx = 0.0f, ny = 1.0f;
-        ComputeCurveNormal(pointsX, pointsY, i, count, &nx, &ny);
-
-        float cx = x + nx * surfaceOffsetY;
-        float cy = y + ny * surfaceOffsetY;
+        float y = pointsY[i] + surfaceOffsetY;
         float u = x * uScale * maxU - baseU;
 
-        Vertex2D curTop = { u, vTop, color, cx + nx * halfThick, cy + ny * halfThick, 0.0f };
-        Vertex2D curBot = { u, vBot, color, cx - nx * halfThick, cy - ny * halfThick, 0.0f };
+        Vertex2D curTop = { u, vTop, EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + topOff, color, false), x, y + topOff, 0.0f };
+        Vertex2D curBot = { u, vBot, EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + botOff, color, false), x, y + botOff, 0.0f };
         if (i > 0) {
             RasterizeTriangle(prevTop, prevBot, curTop, surfaceTex, true, false, false);
             RasterizeTriangle(prevBot, curBot, curTop, surfaceTex, true, false, false);
@@ -1151,6 +1306,35 @@ void Renderer2D::DrawTexturedRibbon(Texture* tex, const float* xs, const float* 
         if (i > 0) {
             RasterizeTriangle(prevTop, prevBot, curTop, tex, true, false, false);
             RasterizeTriangle(prevBot, curBot, curTop, tex, true, false, false);
+        }
+        prevTop = curTop;
+        prevBot = curBot;
+    }
+    sDrawCallCount++;
+}
+
+void Renderer2D::DrawTexturedStrip(Texture* tex, const float* topXs, const float* topYs, const float* botXs, const float* botYs, int count, unsigned int color) {
+    FlushBatch();
+    if (!tex || tex->GetWidth() <= 0 || !tex->GetData() || count < 2) return;
+
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    float maxU = tex->GetMaxU();
+    float maxV = tex->GetMaxV();
+    Vertex2D prevTop = { 0 }, prevBot = { 0 };
+    for (int i = 0; i < count; ++i) {
+        float u = (i & 1) ? maxU : 0.0f;
+        Vertex2D curTop = { u, 0.0f, color, topXs[i], topYs[i], 0.0f };
+        Vertex2D curBot = { u, maxV, color, botXs[i], botYs[i], 0.0f };
+        if (i > 0) {
+            RasterizeTriangle(prevTop, prevBot, curTop, tex, false, false, false);
+            RasterizeTriangle(prevBot, curBot, curTop, tex, false, false, false);
         }
         prevTop = curTop;
         prevBot = curBot;
@@ -1286,6 +1470,13 @@ void Renderer2D::DrawSprite(Texture* tex, float worldX, float worldY, float widt
 
 void Renderer2D::DrawSoftWheel(Texture* tex, float cx, float cy, float radius, float angle, const float rimScale[16], unsigned int color) {
     if (!tex) return;
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
     if (sBatchTexture != tex || (sBatchQuadCount + 8) > MAX_BATCH_SPRITES) {
         FlushBatch();
     }
@@ -1490,7 +1681,6 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
     float baseU = floorf(minX * texScale);
     float baseV = ceilf(maxY * texScale);
 
-    SetGLColor(color);
     glBegin(GL_TRIANGLE_STRIP);
     for (int i = 0; i < count; ++i) {
         float x = pointsX[i];
@@ -1500,7 +1690,9 @@ void Renderer2D::DrawTerrainFill(Texture* groundTex, const float* pointsX, const
         float vTop = baseV - y * texScale + vOffset;
         float vBot = baseV - bottomY * texScale + vOffset;
 
+        SetGLColor(EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y, color, false));
         glTexCoord2f(u, vTop); glVertex2f(x, y);
+        SetGLColor(EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, bottomY, color, true));
         glTexCoord2f(u, vBot); glVertex2f(x, bottomY);
     }
     glEnd();
@@ -1515,27 +1707,26 @@ void Renderer2D::DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, c
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    const float halfThick = thickness * 0.5f;
+    // 1:1 terrain_surface.vsh / terrain_top_surface.vsh: strictly vertical extrusion
+    const float texScale = thickness / 1.1f;
+    const float topOff = invertV ? (0.7f * texScale) : (0.4f * texScale);
+    const float botOff = invertV ? (-0.4f * texScale) : (-0.7f * texScale);
     float maxU = surfaceTex->GetMaxU();
     float maxV = surfaceTex->GetMaxV();
     float vTop = invertV ? maxV : 0.0f;
     float vBot = invertV ? 0.0f : maxV;
 
     float baseU = floorf(pointsX[0] * uScale) * maxU;
-    SetGLColor(color);
     glBegin(GL_TRIANGLE_STRIP);
     for (int i = 0; i < count; ++i) {
         float x = pointsX[i];
-        float y = pointsY[i];
-        float nx = 0.0f, ny = 1.0f;
-        ComputeCurveNormal(pointsX, pointsY, i, count, &nx, &ny);
-
-        float cx = x + nx * surfaceOffsetY;
-        float cy = y + ny * surfaceOffsetY;
+        float y = pointsY[i] + surfaceOffsetY;
         float u = x * uScale * maxU - baseU;
 
-        glTexCoord2f(u, vTop); glVertex2f(cx + nx * halfThick, cy + ny * halfThick);
-        glTexCoord2f(u, vBot); glVertex2f(cx - nx * halfThick, cy - ny * halfThick);
+        SetGLColor(EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + topOff, color, false));
+        glTexCoord2f(u, vTop); glVertex2f(x, y + topOff);
+        SetGLColor(EvalNightLightColor(sNightLightEnabled, sNightLightX, sNightLightY, sNightLightAngle, x, y + botOff, color, false));
+        glTexCoord2f(u, vBot); glVertex2f(x, y + botOff);
     }
     glEnd();
     sDrawCallCount++;
@@ -1560,6 +1751,36 @@ void Renderer2D::DrawTexturedRibbon(Texture* tex, const float* xs, const float* 
         float u = x * uScale * maxU - baseU;
         glTexCoord2f(u, 0.0f); glVertex2f(x, topYs[i]);
         glTexCoord2f(u, maxV); glVertex2f(x, botYs[i]);
+    }
+    glEnd();
+    sDrawCallCount++;
+}
+
+void Renderer2D::DrawTexturedStrip(Texture* tex, const float* topXs, const float* topYs, const float* botXs, const float* botYs, int count, unsigned int color) {
+    FlushBatch();
+    if (!tex || tex->GetWidth() <= 0 || !tex->GetData() || count < 2) return;
+
+    if (sSpriteTint != 0xFFFFFFFFu) {
+        unsigned int r = ((color & 0xFFu) * (sSpriteTint & 0xFFu)) / 255u;
+        unsigned int g = (((color >> 8) & 0xFFu) * ((sSpriteTint >> 8) & 0xFFu)) / 255u;
+        unsigned int b = (((color >> 16) & 0xFFu) * ((sSpriteTint >> 16) & 0xFFu)) / 255u;
+        unsigned int a = (((color >> 24) & 0xFFu) * ((sSpriteTint >> 24) & 0xFFu)) / 255u;
+        color = (a << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    tex->Bind(GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    float maxU = tex->GetMaxU();
+    float maxV = tex->GetMaxV();
+
+    SetGLColor(color);
+    glBegin(GL_TRIANGLE_STRIP);
+    for (int i = 0; i < count; ++i) {
+        float u = (i & 1) ? maxU : 0.0f;
+        glTexCoord2f(u, 0.0f); glVertex2f(topXs[i], topYs[i]);
+        glTexCoord2f(u, maxV); glVertex2f(botXs[i], botYs[i]);
     }
     glEnd();
     sDrawCallCount++;

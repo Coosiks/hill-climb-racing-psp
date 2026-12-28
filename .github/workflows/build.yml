@@ -75,7 +75,7 @@ jobs:
           cmake -B build-pc -S . -DCMAKE_BUILD_TYPE=Release
           cmake --build build-pc -j2 2>&1 | tee build_pc.log
 
-      - name: Run Asset-Free CTest Suite (20/20)
+      - name: Run Asset-Free CTest Suite (5/5)
         shell: bash
         run: |
           set -euo pipefail
@@ -124,7 +124,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:SDL2_ROOT\lib\x64\SDL2.dll" "build-pc-win\Release\SDL2.dll" -Force
 
-      - name: Run Asset-Free CTest Suite on Windows (20/20)
+      - name: Run Asset-Free CTest Suite on Windows (5/5)
         shell: pwsh
         run: |
           $env:PATH = "$PWD\build-pc-win\Release;$env:PATH"

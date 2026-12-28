@@ -191,6 +191,8 @@ void PhysicsWorld::PostSolve(b2Contact* contact, const b2ContactImpulse* impulse
             uint16 catB = fixB->GetFilterData().categoryBits;
             bool aIsChassis = (catA == CAT_CHASSIS && (catB & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
             bool bIsChassis = (catB == CAT_CHASSIS && (catA & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
+            bool aIsWheel = (catA == CAT_WHEEL && (catB & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
+            bool bIsWheel = (catB == CAT_WHEEL && (catA & (CAT_TERRAIN | CAT_OBSTACLE)) != 0);
             if (aIsChassis || bIsChassis) {
                 b2WorldManifold wm;
                 contact->GetWorldManifold(&wm);
@@ -199,6 +201,11 @@ void PhysicsWorld::PostSolve(b2Contact* contact, const b2ContactImpulse* impulse
                 if (normalImp >= 5.5f) {
                     mListener->OnChassisImpact(normalImp, wm.points[0]);
                 }
+            } else if ((aIsWheel || bIsWheel) && normalImp > 3.5f) {
+                b2WorldManifold wm;
+                contact->GetWorldManifold(&wm);
+                b2Body* wheelBody = aIsWheel ? fixA->GetBody() : fixB->GetBody();
+                mListener->OnBodyImpact(wheelBody, normalImp, wm.points[0]);
             }
         }
     }

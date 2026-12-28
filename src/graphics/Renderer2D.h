@@ -55,6 +55,7 @@ public:
 
     // Sprite drawing (automatically batched)
     static void DrawSprite(Texture* tex, float worldX, float worldY, float width, float height, float angle = 0.0f, unsigned int color = 0xFFFFFFFF);
+    static void DrawSpriteUV(Texture* tex, float worldX, float worldY, float width, float height, float u0, float v0, float u1, float v1, bool rotated = false, float angle = 0.0f, unsigned int color = 0xFFFFFFFF);
     static void DrawSoftWheel(Texture* tex, float cx, float cy, float radius, float angle, const float rimScale[16], unsigned int color = 0xFFFFFFFF);
     static void DrawSpriteScreen(Texture* tex, float screenX, float screenY, float width, float height, unsigned int color = 0xFFFFFFFF);
     static void DrawSpriteScreenRotated(Texture* tex, float pivotX, float pivotY, float w, float h, float pivotRelX, float pivotRelY, float angleRad, uint32_t color = 0xFFFFFFFF);
@@ -67,11 +68,15 @@ public:
     static void DrawLightCone(float originX, float originY, float angle, float length, float startWidth, float endWidth, unsigned int innerColor, unsigned int outerColor);
 
     // Terrain rendering
-    static void DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color = 0xFFFFFFFF, float uOffset = 0.0f, float vOffset = 0.0f, float texScale = 0.25f);
-    static void DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, const float* pointsY, int count, float thickness, unsigned int color = 0xFFFFFFFF, bool invertV = false, float surfaceOffsetY = 0.0f, float uScale = 0.5f);
+    static void DrawTerrainFill(Texture* groundTex, const float* pointsX, const float* pointsY, int count, float bottomY, unsigned int color = 0xFFFFFFFF, float uOffset = 0.0f, float vOffset = 0.0f, float texScale = 0.10f);
+    static void DrawTerrainSurface(Texture* surfaceTex, const float* pointsX, const float* pointsY, int count, float thickness, unsigned int color = 0xFFFFFFFF, bool invertV = false, float surfaceOffsetY = 0.0f, float uScale = 0.05f);
     static void DrawTexturedRibbon(Texture* tex, const float* xs, const float* topYs, const float* botYs, int count, unsigned int color = 0xFFFFFFFF, float uScale = 0.25f);
+    static void DrawTexturedStrip(Texture* tex, const float* topXs, const float* topYs, const float* botXs, const float* botYs, int count, unsigned int color = 0xFFFFFFFF);
 
     // Batching & inspection
+    static void SetSpriteTint(unsigned int tint);
+    static unsigned int GetSpriteTint();
+    static void SetNightLight(bool enabled, float posX, float posY, float angleRad);
     static void SetAdditiveBlend(bool enable);
     static void FlushBatch();
     static void EndFrame();
@@ -102,6 +107,11 @@ private:
     static float sCameraY;
     static float sCameraZoom;
     static bool sAdditiveBlend;
+    static unsigned int sSpriteTint;
+    static bool sNightLightEnabled;
+    static float sNightLightX;
+    static float sNightLightY;
+    static float sNightLightAngle;
 
     static void AddQuadToBatch(Texture* tex,
                                float x0, float y0, float u0, float v0,

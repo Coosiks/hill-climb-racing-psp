@@ -599,6 +599,12 @@ bool AudioEngine::Init() {
     if (!LoadAudioFile("assets/audio/cracking-wood", &mSfxBuffers[SFX_WOOD_CRACK])) {
         LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_WOOD_CRACK]);
     }
+    if (!LoadAudioFile("assets/audio/bone-crack",    &mSfxBuffers[SFX_BONE_CRACK])) {
+        LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_BONE_CRACK]);
+    }
+    LoadAudioFile("assets/audio/splat",              &mSfxBuffers[SFX_SPLAT]);
+    LoadAudioFile("assets/audio/lightning",          &mSfxBuffers[SFX_LIGHTNING]);
+    LoadAudioFile("assets/audio/hohohou",            &mSfxBuffers[SFX_HOHOHOU]);
 
     mAudioRunning = true;
     mAudioThreadId = sceKernelCreateThread("hcr_audio", AudioThread, 0x12, 0x10000, THREAD_ATTR_USER | THREAD_ATTR_VFPU, NULL);
@@ -715,6 +721,12 @@ bool AudioEngine::Init() {
     if (!LoadAudioFile("assets/audio/cracking-wood", &mSfxBuffers[SFX_WOOD_CRACK])) {
         LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_WOOD_CRACK]);
     }
+    if (!LoadAudioFile("assets/audio/bone-crack",    &mSfxBuffers[SFX_BONE_CRACK])) {
+        LoadAudioFile("assets/audio/crack",          &mSfxBuffers[SFX_BONE_CRACK]);
+    }
+    LoadAudioFile("assets/audio/splat",              &mSfxBuffers[SFX_SPLAT]);
+    LoadAudioFile("assets/audio/lightning",          &mSfxBuffers[SFX_LIGHTNING]);
+    LoadAudioFile("assets/audio/hohohou",            &mSfxBuffers[SFX_HOHOHOU]);
 
     SDL_AudioSpec want, have;
     memset(&want, 0, sizeof(want));

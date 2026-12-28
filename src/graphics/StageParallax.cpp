@@ -11,7 +11,7 @@ static float WrapMod(float v, float period) {
 }
 
 StageParallax::StageParallax()
-    : mUniqueCount(0), mLayerCount(0), mStageType(0), mTime(0.0f) {
+    : mUniqueCount(0), mLayerCount(0), mStageType(0), mTime(0.0f), mMoonTime(0.0f) {
     for (int i = 0; i < MAX_LAYERS; ++i) {
         mUniquePaths[i][0] = '\0';
         mUniqueLowres[i] = false;
@@ -35,6 +35,7 @@ void StageParallax::Reset() {
     mUniqueCount = 0;
     mLayerCount = 0;
     mTime = 0.0f;
+    mMoonTime = 0.0f;
 }
 
 Texture* StageParallax::AcquireTexture(const char* texPath, bool* outIsLowres) {
@@ -51,9 +52,14 @@ Texture* StageParallax::AcquireTexture(const char* texPath, bool* outIsLowres) {
     snprintf(mUniquePaths[idx], sizeof(mUniquePaths[0]), "%s", texPath);
     bool loadedLowres = false;
 #if defined(__PSP__)
-    // Load 512x256 full-res RGBA8888 sky-bg-xmas.png directly (lowres-sky-bg-xmas.tex is 256x128 RGBA5551 -> blocky artifacts)
+    // Load 512x256 full-res sky/bg/moon textures directly (avoid 1-bit alpha / 2x stretch)
     if (strncmp(texPath, "assets/", 7) == 0 && strncmp(texPath + 7, "lowres-", 7) != 0 &&
-        strcmp(texPath, "assets/sky-bg-xmas.png") != 0) {
+        strcmp(texPath, "assets/sky-bg-xmas.png") != 0 &&
+        strcmp(texPath, "assets/sky-bg-night.png") != 0 &&
+        strcmp(texPath, "assets/haunted-bg.png") != 0 &&
+        strcmp(texPath, "assets/moon-halloween.png") != 0 &&
+        strcmp(texPath, "assets/northpole-bg.png") != 0 &&
+        strcmp(texPath, "assets/moon-northpole.png") != 0) {
         char lowPath[96];
         snprintf(lowPath, sizeof(lowPath), "assets/lowres-%s", texPath + 7);
         if (mUniqueTex[idx].LoadPNG(lowPath)) {
@@ -149,22 +155,25 @@ void StageParallax::LoadForStage(int stageType, const StageConfig* cfg, const St
             // Exact libgame_x86.so StageAlienPlanet: [33]="sky-bg-spacecraft" gradient ONLY ([32]=NULL, no moon, no clouds)
         } else if (mStageType == STAGE_NIGHT) {
             AddLayer("assets/sky-bg-night-fade.png", 0.02f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0x80FFFFFF, true, false, 1);
-            AddLayer("assets/moon.png",              0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 24.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
+            AddLayer("assets/moon.png",              0.01f, 0.0f, 0.16f, 0.16f, 360.0f, 24.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
         } else if (mStageType == STAGE_ROOFTOPS) {
-            AddLayer("assets/building-02-body.png", 0.14f, 0.0f, 0.95f, 1.15f, 0.0f, 0.0f, 0.0f, 0.0f, 0xA0505870, true, false, 1);
-            AddLayer("assets/moon.png",             0.01f, 0.0f, 0.55f, 0.55f, 355.0f, 24.0f, 0.0f, 0.0f, 0xD8E8F0FF, false, false, 2);
+            // Exact libgame_x86.so StageRoofTops: vt[0x1c0]=0 (no moon), vt[0x1e0]=0 (no bg houses)
         } else if (mStageType == STAGE_HAUNTED) {
-            AddLayer("assets/moon-halloween.png", 0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 22.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
-            AddLayer("assets/haunted-bg.png",     0.12f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xE0FFFFFF, true,  false, 1);
+            // moon-halloween.png is 256x256; scale 0.56f -> ~143px on 480x272 (52.7% height, 1:1 Sky::init 256/480 = 53.3%)
+            AddLayer("assets/moon-halloween.png", 0.01f, 0.0f, 0.56f, 0.56f, 360.0f, 22.0f, 0.0f, 0.0f, 0xFFC8C8C8, false, false, 2);
+            AddLayer("assets/haunted-bg.png",     0.12f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xFFFFFFFF, true,  false, 1);
         } else if (mStageType == STAGE_NORTHPOLE) {
-            AddLayer("assets/moon-northpole.png", 0.01f, 0.0f, 0.70f, 0.70f, 360.0f, 22.0f, 0.0f, 0.0f, 0xF0FFFFFF, false, false, 2);
-            AddLayer("assets/northpole-bg.png",   0.14f, 0.0f, 1.0f,  1.0f,  0.0f,   20.0f, 0.0f, 0.0f, 0xE8FFFFFF, true,  false, 1);
+            // Sky::init @ 0xb7891..0xb78e8, Sky::update @ 0xb755c..0xb766b:
+            // scale 0.44f (~112px on 480x272), tint 0xFFC8C8C8, moving cosine-arc moon, crisp RGBA8888 northpole-bg
+            AddLayer("assets/moon-northpole.png", 0.01f, 0.0f, 0.44f, 0.44f, 76.0f, 66.0f, 0.0f, 0.0f, 0xFFC8C8C8, false, false, 2);
+            AddLayer("assets/northpole-bg.png",   0.14f, 0.0f, 1.0f,  1.0f,  0.0f,  20.0f, 0.0f, 0.0f, 0xFFFFFFFF, true,  false, 1);
         }
     }
 }
 
 void StageParallax::Update(float dt) {
     mTime += dt;
+    mMoonTime += dt;
 }
 
 void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
@@ -197,6 +206,22 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
                 Renderer2D::FlushBatch();
                 continue;
             }
+            if (mStageType == STAGE_NIGHT) {
+                // 1:1 original scale (256/480 = 53.3% screen height) -> static 2x2 grid of 290x145 px tiles, parallax = 0
+                const float tileW = 290.0f;
+                const float tileH = 145.0f;
+                float uEnd = tex->GetMaxU();
+                float vEnd = tex->GetMaxV();
+                for (int gy = 0; gy < 2; ++gy) {
+                    float y0 = (float)gy * tileH;
+                    for (int gx = 0; gx < 2; ++gx) {
+                        float x0 = (float)gx * tileW;
+                        Renderer2D::DrawQuad(tex, x0, y0, x0 + tileW + 0.5f, y0 + tileH + 0.5f, 0.0f, 0.0f, uEnd, vEnd, L.color);
+                    }
+                }
+                Renderer2D::FlushBatch();
+                continue;
+            }
             if (mStageType == STAGE_XMAS) {
                 // Exact StageChristmas vt[0x88] 512x256 tile ratio scaled to viewport height
                 const float tileH = sh * 0.50f;
@@ -221,8 +246,8 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
             Renderer2D::FlushBatch();
             continue;
         }
-        if (mStageType == STAGE_XMAS && L.zorder == 1 && L.continuous) {
-            // sky-bg-xmas-fade.png ON TOP of stars: transparent at top, soft teal fog toward the snow horizon
+        if ((mStageType == STAGE_XMAS || mStageType == STAGE_NIGHT) && L.zorder == 1 && L.continuous) {
+            // sky-bg-xmas-fade.png / sky-bg-night-fade.png ON TOP of stars
             Renderer2D::DrawQuad(tex, 0.0f, 0.0f, sw, sh, 0.0f, 0.0f, tex->GetMaxU(), tex->GetMaxV(), L.color);
             Renderer2D::FlushBatch();
             continue;
@@ -241,8 +266,8 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
         if (texH < 32.0f) texH = 64.0f;
         // Fit tall source textures cleanly inside PSP 480x272 screen space
         float maxH = sh * 0.92f;
-        if (L.zorder == 2 && !L.continuous) {
-            maxH = sh * 0.30f; // Celestial bodies (~81px max)
+        if (L.zorder == 2 && !L.continuous && mStageType != STAGE_HAUNTED && mStageType != STAGE_NORTHPOLE) {
+            maxH = sh * 0.30f; // Celestial bodies (~81px max; Haunted/Northpole moons keep 1:1 size)
         } else if (L.zorder >= 4) {
             maxH = sh * 0.65f; // Background trees (~176px max)
         }
@@ -271,9 +296,40 @@ void StageParallax::Render(float cameraX, float cameraY, float cameraZoom) {
 
         if (L.continuous) {
             float scroll = WrapMod(worldTravel - L.offsetX * 0.25f, texW);
-            for (float x = -scroll; x < sw; x += texW) {
-                Renderer2D::DrawSpriteScreen(tex, x, baseY, texW + 1.0f, texH, L.color);
+            float startX = floorf(-scroll);
+            float stepW = floorf(texW + 0.5f);
+            if (stepW < 1.0f) stepW = texW;
+            for (float x = startX; x < sw; x += stepW) {
+                Renderer2D::DrawSpriteScreen(tex, x, baseY, stepW, texH, L.color);
             }
+            // Solid warm-black horizon fill below haunted-bg.png so sky never peeks underneath during high jumps
+            if (mStageType == STAGE_HAUNTED && L.zorder == 1 && (baseY + texH) < sh) {
+                Renderer2D::FlushBatch();
+                Renderer2D::DrawGradientRect(0.0f, baseY + texH, sw, sh - (baseY + texH), 0xFF05111Bu, 0xFF05111Bu);
+            }
+            // Solid dark blue-teal horizon fill matching northpole-bg.png bottom row RGB(38,87,121) -> ABGR 0xFF795726
+            if (mStageType == STAGE_NORTHPOLE && L.zorder == 1 && (baseY + texH) < sh) {
+                Renderer2D::FlushBatch();
+                Renderer2D::DrawGradientRect(0.0f, baseY + texH - 1.0f, sw, sh - (baseY + texH - 1.0f), 0xFF795726u, 0xFF795726u);
+            }
+        } else if (L.zorder == 2 && !L.continuous && mStageType == STAGE_NORTHPOLE) {
+            // Sky::update @ 0xb755c..0xb766b: moving cosine-arc moon, hidden once past right edge sw
+            const float startX = 76.0f;
+            const float baseY = 66.0f;
+            const float radius = 45.0f;
+            const float speed = 0.022f;
+            float mx = startX + mMoonTime * 3.5f;
+            float my = baseY - radius * (cosf(speed * mMoonTime - 0.8f) - cosf(-0.8f));
+            if (mx - texW * 0.5f <= sw) {
+                Renderer2D::DrawSpriteScreen(tex, mx - texW * 0.5f, my - texH * 0.5f, texW, texH, L.color);
+            }
+        } else if (L.zorder == 2 && !L.continuous &&
+                   (mStageType == STAGE_NIGHT || mStageType == STAGE_HAUNTED)) {
+            // Fixed moon position 1:1 Sky::init @ 0xb783b..0xb790d scaled proportionally to 480x272
+            // Haunted: 100 - winW/2 -> LEFT side fixed at mx = 82.0f, my = 92.0f (no parallax drift)
+            float mx = (mStageType == STAGE_NIGHT) ? (sw - 80.0f) : 82.0f;
+            float my = (mStageType == STAGE_NIGHT) ? 56.0f : 92.0f;
+            Renderer2D::DrawSpriteScreen(tex, mx - texW * 0.5f, my - texH * 0.5f, texW, texH, L.color);
         } else {
             float period = (L.zorder == 2) ? 900.0f : 560.0f;
             float x = period - WrapMod(worldTravel - L.offsetX, period) - texW * 0.5f;

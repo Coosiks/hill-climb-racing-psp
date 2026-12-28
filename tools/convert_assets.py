@@ -313,6 +313,222 @@ def swizzle_image(data_bytes, width, height, bytes_per_pixel=4):
                 dst_offset += 16
     return bytes(out)
 
+def extract_upgrade_icon_silhouette(img, out_size=128):
+    """Extracts the crisp dark silhouette from an HCR MainMenuUpgrade*.png card (white card +
+    translucent bottom strip) into a clean white/silver RGBA silhouette centered on a transparent canvas."""
+    img = img.convert("RGBA")
+    w, h = img.size
+    px = img.load()
+
+    # Locate the opaque white card body rows, excluding the translucent bottom shadow/label strip
+    solid_rows = [y for y in range(h) if px[w // 2, y][3] >= 200 and px[min(10, w - 1), y][3] >= 200]
+    if not solid_rows:
+        return img
+    card_top = min(solid_rows) + 2
+    card_bot = max(solid_rows) - 2
+
+    out_raw = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    opx = out_raw.load()
+    min_x, max_x, min_y, max_y = w, -1, h, -1
+
+    # Convert dark/gray ink on white card -> crisp white/silver alpha silhouette
+    for y in range(card_top, card_bot + 1):
+        for x in range(2, w - 2):
+            r, g, b, a = px[x, y]
+            if a < 180:
+                continue
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            if lum >= 224.0:
+                continue
+            # Smooth ramp: lum<=120 -> full opacity bright white; lum 120..224 -> crisp AA silver
+            alpha = (224.0 - lum) / (224.0 - 125.0)
+            if alpha > 1.0:
+                alpha = 1.0
+            elif alpha < 0.0:
+                alpha = 0.0
+            ai = int(round(alpha * 255.0))
+            if ai < 12:
+                continue
+            # Preserve subtle two-tone depth (e.g. TireSize rear gray wheel vs front black wheel)
+            shade = 248 if lum < 120.0 else int(round(205.0 + 43.0 * alpha))
+            opx[x, y] = (shade, shade, min(255, shade + 4), ai)
+            if ai >= 64:
+                if x < min_x: min_x = x
+                if x > max_x: max_x = x
+                if y < min_y: min_y = y
+                if y > max_y: max_y = y
+
+    if max_x < min_x or max_y < min_y:
+        return out_raw
+
+    cropped = out_raw.crop((min_x, min_y, max_x + 1, max_y + 1))
+    cw, ch = cropped.size
+    target_inner = int(round(out_size * 0.84))
+    scale = float(target_inner) / float(max(cw, ch))
+    nw = max(1, int(round(cw * scale)))
+    nh = max(1, int(round(ch * scale)))
+    resample = getattr(Image, "Resampling", Image).LANCZOS if hasattr(Image, "Resampling") else Image.ANTIALIAS
+    resized = cropped.resize((nw, nh), resample)
+
+    canvas = Image.new("RGBA", (out_size, out_size), (0, 0, 0, 0))
+    canvas.paste(resized, ((out_size - nw) // 2, (out_size - nh) // 2), resized)
+    return canvas
+
+
+def generate_garage_ui_assets(out_dir="assets"):
+    """Generates crisp 4x-supersampled (LANCZOS) PSP-POT RGBA8888 UI textures for the garage:
+    - ui-icon-circle.png/.tex  (64x64): smooth recessed dark graphite circular pedestal with metallic rim
+    - ui-psp-icons.png/.tex   (256x32): 5 slots (32x32 each): Cross, Circle, D-Pad, L, R
+    - ui-round-fill.png/.tex   (32x32): smooth white rounded-rect 9-slice fill (r=6px)
+    - ui-round-border.png/.tex (32x32): smooth white rounded-rect 9-slice outline (r=6px, 1.5px stroke)
+    """
+    from PIL import ImageDraw, ImageFont
+    os.makedirs(out_dir, exist_ok=True)
+    resample = getattr(Image, "Resampling", Image).LANCZOS if hasattr(Image, "Resampling") else Image.ANTIALIAS
+
+    def _load_bold_font(px_size):
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        ]
+        for c in candidates:
+            if os.path.isfile(c):
+                return ImageFont.truetype(c, px_size)
+        return ImageFont.load_default()
+
+    # 1. ui-icon-circle (256x256 -> 64x64 LANCZOS)
+    S = 256
+    circ = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    px = circ.load()
+    cx, cy = (S - 1) * 0.5, (S - 1) * 0.5
+    outer_r = 118.0
+    rim_in_r = 109.0
+    inner_r = 105.0
+    for y in range(S):
+        dy = y - cy
+        for x in range(S):
+            dx = x - cx
+            d = (dx * dx + dy * dy) ** 0.5
+            if d > outer_r + 1.5:
+                continue
+            # Smooth AA outer alpha
+            alpha = max(0.0, min(1.0, (outer_r + 0.75 - d) / 1.5))
+            if alpha <= 0.0:
+                continue
+            ny = dy / outer_r  # -1 top, +1 bottom
+            if d >= rim_in_r:
+                # Metallic beveled outer rim (lighter top, darker bottom)
+                lit = 0.5 - 0.5 * ny
+                v = int(round(78 + 72 * lit))
+                px[x, y] = (v, v + 2, min(255, v + 6), int(round(alpha * 255)))
+            elif d >= inner_r:
+                # Crisp dark inner bevel crease
+                px[x, y] = (14, 16, 20, int(round(alpha * 255)))
+            else:
+                # Deep recessed graphite radial well + soft top inner shadow
+                r_norm = d / inner_r
+                base = 34.0 + 10.0 * (0.5 + 0.5 * ny) - 10.0 * (r_norm ** 2.2)
+                # Subtle top inner AO
+                if ny < -0.25 and r_norm > 0.65:
+                    base -= 9.0 * ((r_norm - 0.65) / 0.35) * ((-ny - 0.25) / 0.75)
+                v = max(14, min(62, int(round(base))))
+                px[x, y] = (v, v + 2, v + 6, 255)
+    circ64 = circ.resize((64, 64), resample)
+    circ_png = os.path.join(out_dir, "ui-icon-circle.png")
+    circ64.save(circ_png, "PNG")
+    convert_image_to_tex(circ_png, os.path.join(out_dir, "ui-icon-circle.tex"), FORMAT_RGBA8888, swizzle=True)
+
+    # 2. ui-psp-icons (1024x128 -> 256x32 LANCZOS, 5 slots of 32x32)
+    ss = 4
+    slot_ss = 32 * ss  # 128
+    sheet = Image.new("RGBA", (256 * ss, slot_ss), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sheet)
+    f_lr = _load_bold_font(62)
+
+    def _draw_button_disc(slot_idx, rim_rgb):
+        ox = slot_idx * slot_ss
+        d.ellipse([ox + 10, 10, ox + 118, 118], fill=(*rim_rgb, 255))
+        d.ellipse([ox + 16, 16, ox + 112, 112], fill=(24, 28, 34, 255))
+        # Subtle top glossy inner arc
+        d.ellipse([ox + 22, 18, ox + 106, 82], fill=(42, 48, 58, 120))
+        d.ellipse([ox + 20, 20, ox + 108, 108], outline=(60, 68, 78, 90), width=2)
+
+    # Slot 0: Cross (blue-white X dead center)
+    _draw_button_disc(0, (125, 148, 178))
+    ox = 0
+    cx0, cy0, arm, lw = ox + 64, 64, 24, 10
+    d.line([(cx0 - arm, cy0 - arm), (cx0 + arm, cy0 + arm)], fill=(120, 190, 255, 255), width=lw)
+    d.line([(cx0 - arm, cy0 + arm), (cx0 + arm, cy0 - arm)], fill=(120, 190, 255, 255), width=lw)
+    d.line([(cx0 - arm, cy0 - arm), (cx0 + arm, cy0 + arm)], fill=(238, 246, 255, 255), width=6)
+    d.line([(cx0 - arm, cy0 + arm), (cx0 + arm, cy0 - arm)], fill=(238, 246, 255, 255), width=6)
+
+    # Slot 1: Circle (red-white O dead center)
+    _draw_button_disc(1, (175, 125, 125))
+    ox = 1 * slot_ss
+    d.ellipse([ox + 38, 38, ox + 90, 90], outline=(255, 110, 110, 255), width=10)
+    d.ellipse([ox + 40, 40, ox + 88, 88], outline=(255, 232, 232, 255), width=5)
+
+    # Slot 2: D-Pad (clean 3D rounded cross)
+    ox = 2 * slot_ss
+    d.rounded_rectangle([ox + 44, 14, ox + 84, 114], radius=12, fill=(138, 146, 158, 255))
+    d.rounded_rectangle([ox + 14, 44, ox + 114, 84], radius=12, fill=(138, 146, 158, 255))
+    d.rounded_rectangle([ox + 49, 19, ox + 79, 109], radius=8, fill=(44, 50, 58, 255))
+    d.rounded_rectangle([ox + 19, 49, ox + 109, 79], radius=8, fill=(44, 50, 58, 255))
+    # Highlight arrows
+    d.polygon([(ox + 64, 24), (ox + 56, 36), (ox + 72, 36)], fill=(225, 232, 240, 255))
+    d.polygon([(ox + 64, 104), (ox + 56, 92), (ox + 72, 92)], fill=(225, 232, 240, 255))
+    d.polygon([(ox + 24, 64), (ox + 36, 56), (ox + 36, 72)], fill=(225, 232, 240, 255))
+    d.polygon([(ox + 104, 64), (ox + 92, 56), (ox + 92, 72)], fill=(225, 232, 240, 255))
+    d.ellipse([ox + 54, 54, ox + 74, 74], fill=(30, 34, 40, 255))
+
+    # Slots 3 & 4: Rounded metallic L and R shoulder keycaps
+    for s_idx, ch in ((3, "L"), (4, "R")):
+        ox = s_idx * slot_ss
+        d.rounded_rectangle([ox + 12, 20, ox + 116, 108], radius=22, fill=(158, 166, 178, 255))
+        d.rounded_rectangle([ox + 17, 25, ox + 111, 103], radius=17, fill=(40, 46, 54, 255))
+        d.rounded_rectangle([ox + 20, 27, ox + 108, 60], radius=12, fill=(68, 76, 88, 140))
+        bb = d.textbbox((0, 0), ch, font=f_lr)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        tx = ox + (slot_ss - tw) * 0.5 - bb[0]
+        ty = (slot_ss - th) * 0.5 - bb[1]
+        d.text((tx, ty), ch, font=f_lr, fill=(240, 244, 250, 255))
+
+    sheet32 = sheet.resize((256, 32), resample)
+    psp_png = os.path.join(out_dir, "ui-psp-icons.png")
+    sheet32.save(psp_png, "PNG")
+    convert_image_to_tex(psp_png, os.path.join(out_dir, "ui-psp-icons.tex"), FORMAT_RGBA8888, swizzle=True)
+
+    # 3. 9-slice rounded rect fill & border (128x128 -> 32x32 LANCZOS, r=6px @ 1x)
+    rs = 32 * ss  # 128
+    r_px = 6 * ss  # 24
+    rf = Image.new("RGBA", (rs, rs), (0, 0, 0, 0))
+    ImageDraw.Draw(rf).rounded_rectangle([0, 0, rs - 1, rs - 1], radius=r_px, fill=(255, 255, 255, 255))
+    rf32 = rf.resize((32, 32), resample)
+    rf_png = os.path.join(out_dir, "ui-round-fill.png")
+    rf32.save(rf_png, "PNG")
+    convert_image_to_tex(rf_png, os.path.join(out_dir, "ui-round-fill.tex"), FORMAT_RGBA8888, swizzle=True)
+
+    rb = Image.new("RGBA", (rs, rs), (0, 0, 0, 0))
+    ImageDraw.Draw(rb).rounded_rectangle([2, 2, rs - 3, rs - 3], radius=r_px - 2, outline=(255, 255, 255, 255), width=6)
+    rb32 = rb.resize((32, 32), resample)
+    rb_png = os.path.join(out_dir, "ui-round-border.png")
+    rb32.save(rb_png, "PNG")
+    convert_image_to_tex(rb_png, os.path.join(out_dir, "ui-round-border.tex"), FORMAT_RGBA8888, swizzle=True)
+
+    # 4. White silhouette copy of icon-restart.png (preserves alpha, RGB -> pure white 255,255,255)
+    restart_src = os.path.join(out_dir, "icon-restart.png")
+    if os.path.exists(restart_src):
+        rimg = Image.open(restart_src).convert("RGBA")
+        _, _, _, ralpha = rimg.split()
+        white_rgb = Image.new("RGB", rimg.size, (255, 255, 255))
+        rwhite = Image.merge("RGBA", (*white_rgb.split(), ralpha))
+        rw_png = os.path.join(out_dir, "ui-icon-restart.png")
+        rwhite.save(rw_png, "PNG")
+        convert_image_to_tex(rw_png, os.path.join(out_dir, "ui-icon-restart.tex"), FORMAT_RGBA8888, swizzle=True)
+    print(f"[UI] Generated ui-icon-circle, ui-psp-icons, ui-round-fill, ui-round-border, ui-icon-restart in {out_dir}")
+
+
 def convert_image_to_tex(img_data_or_path, dst_path, target_format=FORMAT_RGBA8888, swizzle=True):
     """Converts a PNG image (file path or bytes) to PSP .tex format"""
     if isinstance(img_data_or_path, (bytes, bytearray)):
@@ -348,6 +564,16 @@ def convert_image_to_tex(img_data_or_path, dst_path, target_format=FORMAT_RGBA88
     else:
         pot_img.paste(img, (0, 0))
     raw_pixels = pot_img.tobytes()
+
+    # Zero RGB on fully transparent pixels (a == 0) to eliminate bilinear color bleed halos
+    # (e.g. sky-bg-night.png has 55.3% transparent pixels containing non-zero RGB garbage)
+    clean_pixels = bytearray(raw_pixels)
+    for i in range(0, len(clean_pixels), 4):
+        if clean_pixels[i + 3] == 0:
+            clean_pixels[i] = 0
+            clean_pixels[i + 1] = 0
+            clean_pixels[i + 2] = 0
+    raw_pixels = bytes(clean_pixels)
 
     if target_format == FORMAT_RGBA5551:
         bpp = 2
@@ -424,10 +650,21 @@ def get_target_format(filename, cli_format):
     # Smooth-alpha / gradient textures use RGBA4444 (16bpp with 4-bit smooth alpha instead of 1-bit cutout)
     smooth_alpha_keywords = [
         "font", "lava", "slime", "cloud", "snow", "-surface", "light", "mud",
-        "leaf", "mist", "water", "star", "fire"
+        "leaf", "mist", "water", "star", "fire", "haunted.png", "haunted-bg.png", "skeleton.png",
+        "workshop-out.png", "package.png", "package_green.png"
     ]
     if any(k in fname for k in smooth_alpha_keywords) or fname.startswith("rain"):
         return FORMAT_RGBA4444
+
+    # Crisp 8-bit alpha for Night starfield, fade gradient, moon craters, Northpole bg & sign, Vampire cape (eliminates 1-bit cutout / 4-bit banding)
+    if fname in ("sky-bg-night.png", "lowres-sky-bg-night.png", "sky-bg-night-fade.png",
+                 "moon-halloween.png", "moon-northpole.png", "northpole-bg.png", "sign-northpole.png",
+                 "haunted-cape.png"):
+        return FORMAT_RGBA8888
+
+    # Clean monochrome silver/white garage upgrade silhouettes (smooth 8-bit alpha, no white square artifacts)
+    if fname.startswith("mainmenuupgrade") and "-pressed" not in fname:
+        return FORMAT_RGBA8888
 
     # High-detail props
     if fname in ["antenna.png", "bridgewoodblock.png"]:
@@ -435,6 +672,14 @@ def get_target_format(filename, cli_format):
 
     # Default: 5551 for opaque terrain ground fills and simple icons
     return FORMAT_RGBA5551
+
+def should_skip_apk_asset(rel_path):
+    """Skip non-game ad SDK, webview, and metadata files from source APK/assets."""
+    base = os.path.basename(rel_path).lower()
+    if base.startswith("getjar") or base.startswith("rewards") or base.startswith("jquery"):
+        return True
+    return base in ("errormessage.html", "config.ini")
+
 
 def process_assets(apk_path=None, assets_dir=None, out_dir="assets", format_mode="auto", swizzle=True, convert_audio=True, convert_music=True):
     print("==================================================")
@@ -465,6 +710,8 @@ def process_assets(apk_path=None, assets_dir=None, out_dir="assets", format_mode
 
             for entry in asset_entries:
                 rel_path = entry[len("assets/"):] if entry.startswith("assets/") else entry
+                if should_skip_apk_asset(rel_path):
+                    continue
                 dst_path = os.path.join(out_dir, rel_path)
                 data = z.read(entry)
 
@@ -514,6 +761,8 @@ def process_assets(apk_path=None, assets_dir=None, out_dir="assets", format_mode
             for f in sorted(files):
                 src_path = os.path.join(root, f)
                 rel_path = os.path.relpath(src_path, assets_dir)
+                if should_skip_apk_asset(rel_path):
+                    continue
                 dst_path = os.path.join(out_dir, rel_path)
 
                 if f.lower().endswith(".png"):
@@ -780,28 +1029,14 @@ def compile_stage_binaries(out_dir="assets"):
         "volcano": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 2, "assets/terrain-volcano.png", "assets/terrain-volcano-surface.png")],
-            "props": [
-                (16.0, -0.15, 2.2, 1.4, 0.0, 1, "assets/rocks-mars.png"),
-                (62.0, -0.15, 2.0, 1.3, 0.0, 1, "assets/rocks.png"),
-                (96.0, -0.15, 2.5, 1.6, 0.0, 1, "assets/rocks-mars.png"),
-            ],
-            "obstacles": [
-                (44.0, 0.0, 1.4, 3.2, 0.0, 8, 0),
-                (102.0, 0.0, 1.6, 3.5, 0.0, 8, 0),
-            ],
+            "props": [],
+            "obstacles": [],
         },
         "beach": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-beach.png", "assets/terrain-beach-surface.png")],
-            "props": [
-                (18.0, -0.10, 1.1, 1.0, 0.0, 1, "assets/flower.png"),
-                (46.0, -0.12, 1.6, 1.0, 0.0, 1, "assets/rocks.png"),
-                (84.0, -0.10, 1.2, 1.1, 0.0, 1, "assets/flower.png"),
-            ],
-            "obstacles": [
-                (38.0, 0.9, 1.15, 1.15, 0.0, 5, 1),
-                (94.0, 0.9, 1.15, 1.15, 0.0, 5, 1),
-            ],
+            "props": [],
+            "obstacles": [],
         },
         "rollercoaster": {
             "bg_json": None,
@@ -812,44 +1047,25 @@ def compile_stage_binaries(out_dir="assets"):
         "night": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/terrain-night.png", "assets/terrain-night-surface.png")],
-            "props": [
-                (20.0, -0.12, 2.6, 3.4, 0.0, 1, "assets/seasons-autumn-tree.png"),
-                (56.0, -0.15, 1.8, 1.1, 0.0, 1, "assets/rocks.png"),
-                (90.0, -0.12, 2.8, 3.6, 0.0, 1, "assets/seasons-autumn-tree.png"),
-            ],
+            "props": [],
             "obstacles": [],
         },
         "rooftops": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 0, "assets/highway-ground.png", "assets/highway-surface.png")],
-            "props": [
-                (22.0, -0.15, 1.3, 1.9, 0.0, 1, "assets/building-chimney.png"),
-                (54.0, -0.10, 2.4, 1.1, 0.0, 1, "assets/building-ramp.png"),
-                (86.0, -0.15, 1.3, 1.9, 0.0, 1, "assets/building-chimney.png"),
-            ],
+            "props": [],
             "obstacles": [],
         },
         "haunted": {
             "bg_json": None,
             "zones": [(0.0, 500.0, 500.0, 0, 3, "assets/terrain-haunted.png", "assets/terrain-haunted-surface.png")],
-            "props": [
-                (16.0, -0.12, 1.1, 1.0, 0.0, 1, "assets/haunted-pumpkin1.png"),
-                (38.0, -0.25, 4.2, 4.0, 0.0, 1, "assets/haunted-house.png"),
-                (64.0, -0.15, 2.6, 3.2, 0.0, 1, "assets/haunted-tree-branch0.png"),
-                (84.0, -0.12, 1.2, 1.1, 0.0, 1, "assets/haunted-pumpkin1.png"),
-                (106.0, -0.10, 4.0, 1.6, 0.0, 1, "assets/haunted-mist.png"),
-            ],
+            "props": [],
             "obstacles": [],
         },
         "northpole": {
             "bg_json": None,
-            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/terrain-northpole.png", "assets/arctic-surface.png")],
-            "props": [
-                (18.0, -0.12, 1.8, 2.8, 0.0, 1, "assets/sign-northpole.png"),
-                (44.0, -0.12, 2.8, 3.8, 0.0, 1, "assets/seasons-winter-tree.png"),
-                (76.0, -0.15, 1.5, 1.3, 0.0, 1, "assets/icecube.png"),
-                (102.0, -0.10, 1.1, 1.1, 0.0, 1, "assets/package.png"),
-            ],
+            "zones": [(0.0, 500.0, 500.0, 0, 1, "assets/terrain-northpole.png", "assets/terrain-xmas-surface.png")],
+            "props": [],
             "obstacles": [],
         },
     }

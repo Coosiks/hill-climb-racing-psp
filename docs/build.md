@@ -58,10 +58,10 @@ cmake -B build-pc -S .
 # Compile executable
 cmake --build build-pc -j2
 
-# Run asset-free CI unit tests (20/20)
+# Run asset-free CI unit tests (5/5)
 ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
-# Run full local test suite (22/22, requires converted assets/)
+# Run full local test suite (5 CI asset-free + 1 local assets = 6 total; requires converted assets/)
 ctest --test-dir build-pc --output-on-failure -j2
 
 # Run the game

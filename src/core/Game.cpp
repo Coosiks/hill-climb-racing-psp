@@ -114,7 +114,13 @@ Game::Game()
       mGarageTab(0), mSelectedUpgradeSlot(0), mPauseMenuIndex(0), mGameOverCursor(0),
       mPhysics(NULL), mTerrain(NULL), mCar(NULL),
       mSessionCoins(0), mRaceCollectedCoins(0), mRaceTrickBonusCoins(0),
-      mRaceDistanceBonusCoins(0), mIsNewRecord(false),
+      mRaceDistanceBonusCoins(0),
+      mStageGoalLevel(0), mStageGoalDist(0), mStageGoalReward(0), mStageGoalCompleted(false),
+      mDistanceBonusPaid(0), mDistanceBonusPending(0),
+      mGameOverBonusDelay(1.0f), mGameOverBonusTick(0.0f),
+      mRaceTime(0.0f),
+      mStuntCountAirTime(0), mStuntCountFlip(0), mStuntCountBackflip(0), mStuntCountNeckFlip(0),
+      mIsNewRecord(false),
       mMaxDistance(0.0f), mGameOverReasonDriverDown(false), mResultsCommitted(false),
       mStuntTimer(0.0f), mStuntName(NULL), mStuntCoins(0),
       mMilestoneTimer(0.0f), mMilestoneCoins(0),
@@ -200,8 +206,53 @@ void Game::FlushPendingSave() {
     }
 }
 
+void Game::FlushPendingDistanceBonus() {
+    if (mDistanceBonusPending > 0) {
+        int rem = mDistanceBonusPending;
+        mDistanceBonusPending = 0;
+        mDistanceBonusPaid += rem;
+        mRaceDistanceBonusCoins += rem;
+        mSessionCoins += rem;
+        if (mResultsCommitted) {
+            PlayerInfo::AddCoins(rem);
+        }
+    }
+}
+
+void Game::UpdateGameOverBonusTick(float dt) {
+    if (dt <= 0.0f || mDistanceBonusPending <= 0) return;
+    if (mGameOverBonusDelay > 0.0f) {
+        mGameOverBonusDelay -= dt;
+        if (mGameOverBonusDelay > 0.0f) return;
+        // Carry over negative remainder into tick timer
+        dt = -mGameOverBonusDelay;
+        mGameOverBonusDelay = 0.0f;
+    }
+    const float kTickInterval = 1.0f / 12.0f; // 0.083333s @ 0x7fa05
+    mGameOverBonusTick += dt;
+    while (mGameOverBonusTick >= kTickInterval && mDistanceBonusPending > 0) {
+        mGameOverBonusTick -= kTickInterval;
+        int chunk = (mDistanceBonusPending > 500) ? 500 : mDistanceBonusPending;
+        mDistanceBonusPending -= chunk;
+        mDistanceBonusPaid += chunk;
+        mRaceDistanceBonusCoins += chunk;
+        mSessionCoins += chunk;
+        if (mResultsCommitted) {
+            PlayerInfo::AddCoins(chunk);
+        }
+        if (mCoinSfxCooldown <= 0.0f) {
+            AudioEngine::PlaySFXVolPitch(SFX_COIN, 0.35f, 1.0f);
+            mCoinSfxCooldown = 0.1f;
+        }
+    }
+}
+
 void Game::CommitRaceResults(bool flushSave) {
     if (!mResultsCommitted) {
+        // Note: if CommitRaceResults is called from Pause/Garage/Restart, flush pending milestone bonus immediately
+        if (mState != STATE_GAMEOVER) {
+            FlushPendingDistanceBonus();
+        }
         mResultsCommitted = true;
         PlayerInfo::AddCoins(mSessionCoins);
         mIsNewRecord = false;
@@ -216,6 +267,8 @@ void Game::CommitRaceResults(bool flushSave) {
                 PlayerInfo::HighScores[mCurrentStage] = (int)mMaxDistance;
             }
         }
+    } else {
+        FlushPendingDistanceBonus();
     }
     if (flushSave) {
         FlushPendingSave();
@@ -281,6 +334,10 @@ bool Game::Init() {
     mTexUpgradeItemBg.LoadPNG("assets/upgrade-item-bg.png");
     mTexUpgradeLevelBg.LoadPNG("assets/upgrade-level-bg.png");
     mTexUpgradeArrow.LoadPNG("assets/upgrade-arrow.png");
+    mTexUIIconCircle.LoadPNG("assets/ui-icon-circle.png");
+    mTexUIPspIcons.LoadPNG("assets/ui-psp-icons.png");
+    mTexUIRoundFill.LoadPNG("assets/ui-round-fill.png");
+    mTexUIRoundBorder.LoadPNG("assets/ui-round-border.png");
 
     mTexButtonBg.LoadPNG("assets/button-bg.png");
     mTexBtnMusicEnabled.LoadPNG("assets/button-music-enabled.png");
@@ -291,6 +348,7 @@ bool Game::Init() {
     mTexSliderProgress.LoadPNG("assets/slider-progress.png");
     mTexSliderThumb.LoadPNG("assets/slider-thumb.png");
     mTexIconRestart.LoadPNG("assets/icon-restart.png");
+    mTexUIIconRestart.LoadPNG("assets/ui-icon-restart.png");
     mTexGameLogo.LoadPNG("assets/game-logo-HD.png");
 
     // Sync active selection with Config
@@ -484,6 +542,25 @@ void Game::StartRace() {
     mRaceCollectedCoins = 0;
     mRaceTrickBonusCoins = 0;
     mRaceDistanceBonusCoins = 0;
+    mStageGoalLevel = 0;
+    mStageGoalDist = 0;
+    mStageGoalReward = 0;
+    mStageGoalCompleted = false;
+    mDistanceBonusPaid = 0;
+    mDistanceBonusPending = 0;
+    mGameOverBonusDelay = 1.0f;
+    mGameOverBonusTick = 0.0f;
+    mRaceTime = 0.0f;
+    mStuntCountAirTime = 0;
+    mStuntCountFlip = 0;
+    mStuntCountBackflip = 0;
+    mStuntCountNeckFlip = 0;
+    if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) {
+        const StageConfig* stCfg = &Config::Stages[mCurrentStage];
+        mStageGoalLevel = PlayerInfo::GetStageMilestoneLevel(stCfg->id);
+        mStageGoalDist = Config::GetGoalDistance(stCfg, mStageGoalLevel);
+        mStageGoalReward = Config::GetGoalReward(stCfg, mStageGoalLevel);
+    }
     mIsNewRecord = false;
     mResultsCommitted = false;
     mMaxDistance = 0.0f;
@@ -493,6 +570,7 @@ void Game::StartRace() {
     mStuntName = NULL;
     mStuntCoins = 0;
     mMilestoneTimer = 0.0f;
+    mMilestoneBannerBuf[0] = '\0';
     mMilestoneCoins = 0;
     mOutOfFuelStopTimer = 0.0f;
     mOutOfFuelFallbackTimer = 0.0f;
@@ -588,7 +666,7 @@ void Game::OnDriverDown() {
         mAccumulator = 0.0f;
         mRenderAlpha = 1.0f;
         if (mCar) mCar->Kill();
-        AudioEngine::PlaySFX(SFX_CRACK);
+        AudioEngine::PlaySFX(SFX_BONE_CRACK);
         mGameOverCursor = 0;
         mState = STATE_GAMEOVER;
         CommitRaceResults(false);
@@ -953,7 +1031,7 @@ void Game::RenderGarage() {
         g.stageNextUnlocked = PlayerInfo::IsStageUnlocked(PlayerInfo::HashId(Config::Stages[nextS].id));
         g.stageBestMeters = PlayerInfo::GetStageRecord(sHash);
         g.stageUnlockCost = Config::Stages[curS].unlock_cost;
-        g.stageCount = (Config::StageCount > 16) ? 16 : Config::StageCount;
+        g.stageCount = (Config::StageCount > 20) ? 20 : Config::StageCount;
         g.currentStage = curS;
         for (int s = 0; s < g.stageCount; ++s) {
             g.stageUnlockedList[s] = PlayerInfo::IsStageUnlocked(PlayerInfo::HashId(Config::Stages[s].id));
@@ -972,7 +1050,7 @@ void Game::RenderGarage() {
         g.vehiclePrevUnlocked = PlayerInfo::IsVehicleUnlocked(PlayerInfo::HashId(Config::Vehicles[prevV].id));
         g.vehicleNextUnlocked = PlayerInfo::IsVehicleUnlocked(PlayerInfo::HashId(Config::Vehicles[nextV].id));
         g.vehicleUnlockCost = Config::Vehicles[curV].unlock_cost;
-        g.vehicleCount = (Config::VehicleCount > 16) ? 16 : Config::VehicleCount;
+        g.vehicleCount = (Config::VehicleCount > 20) ? 20 : Config::VehicleCount;
         g.currentVehicle = curV;
         for (int v = 0; v < g.vehicleCount; ++v) {
             g.vehicleUnlockedList[v] = PlayerInfo::IsVehicleUnlocked(PlayerInfo::HashId(Config::Vehicles[v].id));
@@ -1056,6 +1134,10 @@ void Game::RenderGarage() {
     tex.upgradeItemBg = &mTexUpgradeItemBg;
     tex.upgradeLevelBg = &mTexUpgradeLevelBg;
     tex.upgradeArrow = &mTexUpgradeArrow;
+    tex.uiIconCircle = &mTexUIIconCircle;
+    tex.uiPspIcons = &mTexUIPspIcons;
+    tex.uiRoundFill = &mTexUIRoundFill;
+    tex.uiRoundBorder = &mTexUIRoundBorder;
     for (int i = 0; i < 3; ++i) {
         tex.stageCarousel[i] = &mTexStageCarousel[i];
         tex.vehicleCarousel[i] = &mTexVehicleCarousel[i];
@@ -1146,12 +1228,36 @@ void Game::UpdatePhysicsStep(float dt) {
         OnDriverDown();
         return;
     }
+    if (mTerrain && mTerrain->GetStageType() == STAGE_ROOFTOPS && mState == STATE_PLAYING) {
+        if (pos.y < mTerrain->GetRooftopFallLimitY(pos.x)) {
+            mCar->Kill();
+            OnDriverDown();
+            return;
+        }
+    }
     mTerrain->Update(pos.x, dt);
     {
         b2Body* ch = mCar->GetChassisBody();
         b2Vec2 carVel = ch ? ch->GetLinearVelocity() : b2Vec2_zero;
         mTerrain->UpdateForestTrees(dt, pos, carVel, ch);
         mTerrain->UpdateStageMechanics(dt, pos, ch);
+        int santaBonus = mTerrain->ConsumeSantaBonusCoins();
+        if (santaBonus > 0) {
+            mRaceTrickBonusCoins += santaBonus;
+            mSessionCoins += santaBonus;
+            mStuntName = "PRESENT DELIVERED!";
+            mStuntCoins = santaBonus;
+            mStuntTimer = 3.0f;
+        }
+        int loopBonus = mTerrain->ConsumeLoopBonusCoins();
+        if (loopBonus > 0) {
+            mRaceTrickBonusCoins += loopBonus;
+            mSessionCoins += loopBonus;
+            mStuntName = "LOOP";
+            mStuntCoins = loopBonus;
+            mStuntTimer = 2.0f;
+            AudioEngine::PlaySFX(SFX_COIN);
+        }
     }
     {
         b2Vec2 rPos = mCar->GetRearWheelBody() ? mCar->GetRearWheelBody()->GetPosition() : pos;
@@ -1160,66 +1266,75 @@ void Game::UpdatePhysicsStep(float dt) {
         mTerrain->CheckCollectibles(pos, rPos, fPos, hPos, this);
     }
 
-    // Update Distance and Distance Bonus Coins (T-133)
+    mRaceTime += dt;
+
+    // Update Distance and 1:1 Stage Level Milestone (libgame_x86.so @ 0x7a5e3..0x7a6bc)
     if (pos.x > mMaxDistance) {
-        float step = (Config::Physics.distance_bonus_step > 0.0f) ? Config::Physics.distance_bonus_step : 100.0f;
-        int coinsPerStep = (Config::Physics.distance_bonus_coins > 0) ? Config::Physics.distance_bonus_coins : 500;
-        int oldStepIdx = (int)(mMaxDistance / step);
         mMaxDistance = pos.x;
-        int newStepIdx = (int)(mMaxDistance / step);
-        if (newStepIdx > oldStepIdx) {
-            int added = (newStepIdx - oldStepIdx) * coinsPerStep;
-            mRaceDistanceBonusCoins += added;
-            mSessionCoins += added;
-            mMilestoneCoins = added;
-            mMilestoneTimer = 2.0f;
+    }
+    if (!mStageGoalCompleted && mStageGoalDist > 0 && (int)mMaxDistance >= mStageGoalDist) {
+        mStageGoalCompleted = true;
+        mDistanceBonusPending = mStageGoalReward;
+        if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) {
+            PlayerInfo::SetStageMilestoneLevel(Config::Stages[mCurrentStage].id, mStageGoalLevel + 1);
+        }
+        snprintf(mMilestoneBannerBuf, sizeof(mMilestoneBannerBuf), "LEVEL %d COMPLETE", mStageGoalLevel + 1);
+        mMilestoneCoins = mStageGoalReward;
+        mMilestoneTimer = 3.0f;
+        AudioEngine::PlaySFX(SFX_COIN);
+    }
+
+    // Stunt Tracking (1:1 libgame_x86.so v1.30.0 — WHEELIE removed)
+    // 1. Flips in air (handles multiple rotations per tick + NECK FLIP @ 0x79ed2)
+    int flips = mCar->PopFlips();
+    if (flips != 0) {
+        int n = (flips > 0) ? flips : -flips;
+        if (mCar->IsDead()) {
+            int bonus = n * 2500;
+            mRaceTrickBonusCoins += bonus;
+            mSessionCoins += bonus;
+            mStuntCountNeckFlip += n;
+            mStuntName = "NECK FLIP";
+            mStuntCoins = bonus;
+            mStuntTimer = 2.0f;
+            AudioEngine::PlaySFX(SFX_COIN);
+        } else {
+            int perFlip = (Config::Physics.flip_bonus_coins > 0) ? Config::Physics.flip_bonus_coins : 1000;
+            int bonus = n * perFlip;
+            mRaceTrickBonusCoins += bonus;
+            mSessionCoins += bonus;
+            if (flips > 0) {
+                mStuntCountBackflip += n;
+                mStuntName = "BACK FLIP";
+            } else {
+                mStuntCountFlip += n;
+                mStuntName = "FLIP";
+            }
+            mStuntCoins = bonus;
+            mStuntTimer = 2.0f;
             AudioEngine::PlaySFX(SFX_COIN);
         }
     }
 
-    // Stunt Tracking
-    // 1. Flips in air
-    int flip = mCar->PopFlips();
-    if (flip > 0) {
-        int bonus = Config::Physics.flip_bonus_coins;
-        mRaceTrickBonusCoins += bonus;
-        mSessionCoins += bonus;
-        mStuntName = "BACKFLIP!";
-        mStuntCoins = bonus;
-        mStuntTimer = 2.0f;
-        AudioEngine::PlaySFX(SFX_COIN);
-    } else if (flip < 0) {
-        int bonus = Config::Physics.flip_bonus_coins;
-        mRaceTrickBonusCoins += bonus;
-        mSessionCoins += bonus;
-        mStuntName = "FRONTFLIP!";
-        mStuntCoins = bonus;
-        mStuntTimer = 2.0f;
-        AudioEngine::PlaySFX(SFX_COIN);
-    }
-
-    // 2. Air Time bonus
+    // 2. Live AIR TIME ticks (0x7f6b9..0x7f920: +25 / +100 / +500 every 0.2s after 0.75s)
     float airSec = 0.0f;
-    int airBonus = mCar->PopAirTimeBonus(&airSec);
+    int airTier = 0;
+    int airJumpTotal = 0;
+    bool airNewJump = false;
+    int airBonus = mCar->PopAirTimeBonus(&airSec, &airTier, &airJumpTotal, &airNewJump);
     if (airBonus > 0) {
         mRaceTrickBonusCoins += airBonus;
         mSessionCoins += airBonus;
-        mStuntName = "AIR TIME!";
-        mStuntCoins = airBonus;
+        if (airNewJump) mStuntCountAirTime++;
+        if (airTier >= 3)      mStuntName = "INSANE AIR TIME";
+        else if (airTier == 2) mStuntName = "BIG AIR TIME";
+        else                   mStuntName = "AIR TIME";
+        mStuntCoins = airJumpTotal;
         mStuntTimer = 2.0f;
-        AudioEngine::PlaySFX(SFX_COIN);
-    }
-
-    // 3. Wheelie bonus
-    float wheelieSec = 0.0f;
-    int wheelieBonus = mCar->PopWheelieBonus(&wheelieSec);
-    if (wheelieBonus > 0) {
-        mRaceTrickBonusCoins += wheelieBonus;
-        mSessionCoins += wheelieBonus;
-        mStuntName = "WHEELIE!";
-        mStuntCoins = wheelieBonus;
-        mStuntTimer = 2.0f;
-        AudioEngine::PlaySFX(SFX_COIN);
+        if (mCoinSfxCooldown <= 0.0f) {
+            AudioEngine::PlaySFXVolPitch(SFX_COIN, 0.35f, 1.0f);
+            mCoinSfxCooldown = 0.1f;
+        }
     }
 
     if (mStuntTimer > 0.0f) {
@@ -1304,12 +1419,12 @@ void Game::UpdatePhysicsStep(float dt) {
                         b2Vec2 wp = w->GetPosition();
                         b2Vec2 wv = w->GetLinearVelocity();
                         if (!isHighway && mTerrain && mTerrain->IsInMudZone(wp.x)) {
-                            uint32_t splashCol = 0xFF284868;
+                            // 1:1 libgame_x86.so splash tints: Volcano @ 0xc5c4d (1.0, 0.7, 0.0), Beach @ 0xc5cc9 (0.235, 0.60, 0.815)
+                            StageType st = mTerrain->GetStageType();
+                            uint32_t splashCol = (st == STAGE_VOLCANO) ? 0xFF00B2FFu :
+                                                 (st == STAGE_BEACH)   ? 0xFFD0993Cu : 0xFF284868u;
                             ParticleSystem::SpawnParticle(wp.x, wp.y - r * 0.7f, wv.x * 0.3f - 1.8f, 3.2f, 0.22f, 0.24f, 0.42f, splashCol, PARTICLE_DIRT);
-                            if (mSplashSfxTimer <= 0.0f) {
-                                AudioEngine::PlaySFX(SFX_SPLASH);
-                                mSplashSfxTimer = 0.35f;
-                            }
+                            // SFX_SPLASH is triggered strictly once on pit entry edge in PlayerCar (1:1 0x7b1a8..0x7b1d2)
                         } else {
                             sEmergSmokeAccum[idx] += dt * 20.0f;
                             if (sEmergSmokeAccum[idx] > 3.0f) sEmergSmokeAccum[idx] = 3.0f;
@@ -1383,12 +1498,12 @@ void Game::UpdatePhysicsStep(float dt) {
                 b2Vec2 wp = w->GetPosition();
                 b2Vec2 wv = w->GetLinearVelocity();
                 if (mTerrain && mTerrain->IsInMudZone(wp.x)) {
-                    uint32_t splashCol = 0xFF284868; // Mud brown
+                    // 1:1 libgame_x86.so splash tints: Volcano @ 0xc5c4d (1.0, 0.7, 0.0), Beach @ 0xc5cc9 (0.235, 0.60, 0.815)
+                    StageType st = mTerrain->GetStageType();
+                    uint32_t splashCol = (st == STAGE_VOLCANO) ? 0xFF00B2FFu :
+                                         (st == STAGE_BEACH)   ? 0xFFD0993Cu : 0xFF284868u;
                     ParticleSystem::SpawnParticle(wp.x, wp.y - r * 0.7f, wv.x * 0.3f - 1.8f, 3.2f, 0.22f, 0.24f, 0.42f, splashCol, PARTICLE_DIRT);
-                    if (mSplashSfxTimer <= 0.0f) {
-                        AudioEngine::PlaySFX(SFX_SPLASH);
-                        mSplashSfxTimer = 0.35f;
-                    }
+                    // SFX_SPLASH is triggered strictly once on pit entry edge in PlayerCar (1:1 0x7b1a8..0x7b1d2)
                 } else {
                     ParticleSystem::EmitWheelDirt(wp.x, wp.y - r, wv.x, wv.y, mCurrentStage);
                 }
@@ -1525,11 +1640,23 @@ void Game::UpdatePlaying(float frameTime) {
             b2Vec2 exPos;
             if (mCar->GetChassisBody() && mCar->GetExhaustWorldPos(&exPos)) {
                 b2Vec2 cVel = mCar->GetChassisBody()->GetLinearVelocity();
-                if (strcmp(cid, "tractor") == 0 || strcmp(cid, "truck") == 0 || strcmp(cid, "hippievan") == 0) {
+                if (strcmp(cid, "tractor") == 0 || strcmp(cid, "truck") == 0) {
                     ParticleSystem::EmitDieselSmoke1300(exPos.x, exPos.y, cVel.x, cVel.y,
                                                         mCar->IsThrottleActive() ? 1.0f : 0.0f,
                                                         mCar->GetHudBoost(), 1.0f,
                                                         carActive, frameTime);
+                } else if (mCar->IsHippieVan()) {
+                    // 1:1 libgame_x86.so @ 0xe9352..0xe96bd: NO constant exhaust smoke on normal driving.
+                    // Emit light smoke strictly from rear radiator grille during tire repair or periodic boost.
+                    b2Vec2 grillePos;
+                    if ((mCar->IsHippieRepairSmoking() || mCar->IsHippieBoostActive()) &&
+                        mCar->GetHippieGrilleWorldPos(&grillePos)) {
+                        float density = mCar->IsHippieRepairSmoking() ? 0.65f : 0.30f;
+                        ParticleSystem::EmitDieselSmoke1300(grillePos.x, grillePos.y, cVel.x, cVel.y,
+                                                            density,
+                                                            mCar->IsHippieBoostActive() ? 0.45f : 0.10f,
+                                                            1.0f, carActive, frameTime, 2);
+                    }
                 } else if (strcmp(cid, "screwfinger") == 0) {
                     ParticleSystem::EmitScrewFingerExhaust(exPos.x, exPos.y, cVel.x, cVel.y,
                                                          mCar->GetHudBoost(), mCar->GetEngineLevel(),
@@ -1633,6 +1760,10 @@ void Game::UpdatePlaying(float frameTime) {
 
         mCameraX += (targetCamX - mCameraX) * camAlpha;
         mCameraY += (targetCamY - mCameraY) * camAlpha;
+        if (mTerrain && mTerrain->GetStageType() == STAGE_ROOFTOPS) {
+            float minCamY = mTerrain->GetRooftopFallLimitY(mCameraX) + 4.0f;
+            if (mCameraY < minCamY) mCameraY = minCamY;
+        }
 
         float speed = mCar->GetChassisSpeed();
         if (speed > 20.0f) speed = 20.0f;
@@ -1701,15 +1832,33 @@ void Game::RenderWorldScene() {
     }
     Renderer2D::DrawGradientRect(0.0f, 0.0f, (float)PSP_SCREEN_WIDTH, (float)PSP_SCREEN_HEIGHT, skyTop, skyBot);
 
-    // Smooth atmospheric horizon band without rectangular wrap seams
-    uint32_t fogTop = (skyBot & 0x00FFFFFF);
-    uint32_t fogBot = (skyBot & 0x00FFFFFF) | 0x28000000;
-    Renderer2D::DrawGradientRect(0.0f, 150.0f, (float)PSP_SCREEN_WIDTH, 122.0f, fogTop, fogBot);
+    // Smooth atmospheric horizon band without rectangular wrap seams (skip on STAGE_NIGHT)
+    const bool isNightSky = (mCurrentStage >= 0 && mCurrentStage < Config::StageCount && Config::Stages[mCurrentStage].is_night == 1);
+    if (!isNightSky) {
+        uint32_t fogTop = (skyBot & 0x00FFFFFF);
+        uint32_t fogBot = (skyBot & 0x00FFFFFF) | 0x28000000;
+        Renderer2D::DrawGradientRect(0.0f, 150.0f, (float)PSP_SCREEN_WIDTH, 122.0f, fogTop, fogBot);
+    }
 
     mStageParallax.Render(mCameraX, mCameraY, mCameraZoom);
 
     // 1. World Rendering
+    const bool isNightStage = (mCurrentStage >= 0 && mCurrentStage < Config::StageCount && Config::Stages[mCurrentStage].is_night == 1);
+    if (isNightStage && mCar) {
+        b2Vec2 origin(0.0f, 0.0f);
+        float angle = 0.0f;
+        if (!mCar->GetDriverRig().GetHeadLampOrigin(mRenderAlpha, &origin, &angle)) {
+            origin = mCar->GetInterpolatedPosition(mRenderAlpha);
+            angle = mCar->GetInterpolatedAngle(mRenderAlpha);
+        }
+        Renderer2D::SetNightLight(true, origin.x, origin.y, angle);
+    } else {
+        Renderer2D::SetNightLight(false, 0.0f, 0.0f, 0.0f);
+    }
+
     Renderer2D::SetupCamera(mCameraX, mCameraY, mCameraZoom);
+
+    ParticleSystem::RenderBehindTerrain();
 
     if (mTerrain) {
         mTerrain->Render(mCameraX, mCameraY, mRenderAlpha);
@@ -1721,30 +1870,29 @@ void Game::RenderWorldScene() {
         mCar->Render(mRenderAlpha);
     }
 
+    ParticleSystem::RenderLayer(2); // Foreground vehicle smoke (Hippie Van rear grille)
+
     if (mTerrain) {
+        mTerrain->RenderForeground(mCameraX, mCameraY, mRenderAlpha);
         mTerrain->RenderMudOverlay(mCameraX, mCameraY, mCameraZoom);
     }
 
-    // Night Mode overlay: ambient darkening FIRST, then headlight cone on top (H11 / T-125)
-    if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount && Config::Stages[mCurrentStage].is_night == 1) {
-        Renderer2D::SetupScreenSpace();
-        Renderer2D::DrawFilledRect(0.0f, 0.0f, (float)PSP_SCREEN_WIDTH, (float)PSP_SCREEN_HEIGHT, 0xB0080604);
-
-        if (mCar) {
-            b2Vec2 pos = mCar->GetInterpolatedPosition(mRenderAlpha);
-            float angle = mCar->GetInterpolatedAngle(mRenderAlpha);
-            float cosA = cosf(angle);
-            float sinA = sinf(angle);
-            float noseOffset = (mCar->GetConfig() && mCar->GetConfig()->sprite_width > 0.0f) ? (mCar->GetConfig()->sprite_width * 0.42f) : 1.4f;
-            float originX = pos.x + cosA * noseOffset - sinA * 0.15f;
-            float originY = pos.y + sinA * noseOffset + cosA * 0.15f;
-            Renderer2D::DrawLightCone(originX, originY, angle, 15.0f, 0.35f, 4.4f, 0x9CA0FFFF, 0x00A0FFFF);
-        }
-    }
+    Renderer2D::SetNightLight(false, 0.0f, 0.0f, 0.0f);
 }
 
 void Game::RenderPlaying() {
     RenderWorldScene();
+
+    // Subtle dimmed lightning flash overlay on STAGE_HAUNTED (0 runtime allocs)
+    if (mTerrain) {
+        float flash = mTerrain->GetHauntedLightningFlash();
+        if (flash > 0.005f) {
+            unsigned int a = (unsigned int)(flash * 255.0f);
+            if (a > 120u) a = 120u;
+            Renderer2D::SetupScreenSpace();
+            Renderer2D::DrawFilledRect(0.0f, 0.0f, (float)PSP_SCREEN_WIDTH, (float)PSP_SCREEN_HEIGHT, (a << 24) | 0x00FFF6E0u);
+        }
+    }
 
     // 2. HUD Rendering in Screen Space
     RenderHUD();
@@ -1767,17 +1915,23 @@ void Game::RenderHUD() {
     hud.fuelPct = fuelPct;
     hud.distanceMeters = (int)mMaxDistance;
     hud.bestMeters = bestMeters;
+    hud.stageGoalDist = mStageGoalDist;
+    hud.stageGoalLevel = mStageGoalLevel;
+    hud.stageGoalCompleted = mStageGoalCompleted;
+    hud.showPedals = PlayerInfo::GetShowHudPedals();
     hud.coins = mSessionCoins;
     hud.rpmSmooth = mHudRpmSmooth;
     hud.boostSmooth = mHudBoostSmooth;
     hud.hudTime = mHudTime;
     hud.lowFuelBeepTimer = mLowFuelBeepTimer;
+    hud.burningInLava = (mCar && mCar->IsBurningInLava());
     hud.brakePressed = (System::ButtonsHeld & (PSP_CTRL_LTRIGGER | PSP_CTRL_SQUARE | PSP_CTRL_LEFT)) != 0;
     hud.gasPressed   = (System::ButtonsHeld & (PSP_CTRL_RTRIGGER | PSP_CTRL_CROSS | PSP_CTRL_RIGHT)) != 0;
     hud.stuntTimer = mStuntTimer;
     hud.stuntName = mStuntName;
     hud.stuntCoins = mStuntCoins;
     hud.milestoneTimer = mMilestoneTimer;
+    hud.milestoneLabel = mMilestoneBannerBuf;
     hud.milestoneCoins = mMilestoneCoins;
 
     HudTextures tex;
@@ -1786,6 +1940,7 @@ void Game::RenderHUD() {
     tex.fuelWarning = &mTexFuelWarning;
     tex.progressBg = &mTexProgressBg;
     tex.progressBar = &mTexProgressBar;
+    tex.star = &mTexStar;
     tex.meterRpm = &mTexMeterRpm;
     bool isElectric = (mCar && mCar->GetConfig() && strcmp(mCar->GetConfig()->id, "electric") == 0);
     tex.meterBoost = (isElectric && mTexMeterOverheat.GetWidth() > 0)
@@ -1797,6 +1952,8 @@ void Game::RenderHUD() {
     tex.pedalGasPressed = &mTexPedalGasPressed;
     tex.pedalBrake = &mTexPedalBrake;
     tex.pedalBrakePressed = &mTexPedalBrakePressed;
+    tex.uiRoundFill = &mTexUIRoundFill;
+    tex.uiRoundBorder = &mTexUIRoundBorder;
 
     RenderHUDOverlay(hud, mFont, tex);
 
@@ -1836,8 +1993,8 @@ void Game::UpdatePause() {
         return;
     }
 
-    // Menu Navigation: Up / Down (0=Resume, 1=Restart, 2=Garage, 3=Music, 4=SFX)
-    const int kPauseCount = 5;
+    // Menu Navigation: Up / Down (0=Resume, 1=Restart, 2=Garage, 3=Music, 4=SFX, 5=HUD Pedals)
+    const int kPauseCount = 6;
     if (System::ButtonsPressed & PSP_CTRL_UP) {
         mPauseMenuIndex = (mPauseMenuIndex - 1 + kPauseCount) % kPauseCount;
         AudioEngine::PlaySFX(SFX_CLICK);
@@ -1850,15 +2007,20 @@ void Game::UpdatePause() {
     int volDir = 0;
     if (System::ButtonsPressed & PSP_CTRL_LEFT) volDir = -1;
     else if (System::ButtonsPressed & PSP_CTRL_RIGHT) volDir = 1;
-    if (volDir != 0 && (mPauseMenuIndex == 3 || mPauseMenuIndex == 4)) {
+    if (volDir != 0) {
         if (mPauseMenuIndex == 3) {
             float v = AudioEngine::GetMusicVolume() + 0.25f * (float)volDir;
             AudioEngine::SetMusicVolume(v);
-        } else {
+            AudioEngine::PlaySFX(SFX_CLICK);
+        } else if (mPauseMenuIndex == 4) {
             float v = AudioEngine::GetSFXVolume() + 0.25f * (float)volDir;
             AudioEngine::SetSFXVolume(v);
+            AudioEngine::PlaySFX(SFX_CLICK);
+        } else if (mPauseMenuIndex == 5) {
+            PlayerInfo::SetShowHudPedals(!PlayerInfo::GetShowHudPedals());
+            FlushPendingSave();
+            AudioEngine::PlaySFX(SFX_CLICK);
         }
-        AudioEngine::PlaySFX(SFX_CLICK);
     }
 
     // Select with Cross
@@ -1895,6 +2057,9 @@ void Game::UpdatePause() {
             float v = AudioEngine::GetSFXVolume() - 0.25f;
             if (v < -0.05f) v = 1.0f;
             AudioEngine::SetSFXVolume(v);
+        } else if (mPauseMenuIndex == 5) {
+            PlayerInfo::SetShowHudPedals(!PlayerInfo::GetShowHudPedals());
+            FlushPendingSave();
         }
     }
 
@@ -1918,7 +2083,7 @@ void Game::RenderPause() {
     tex.buttonSmall = &mTexButtonSmall;
     tex.buttonSmallBlue = &mTexButtonSmallBlue;
     tex.iconStart = &mTexIconStart;
-    tex.iconRestart = &mTexIconRestart;
+    tex.iconRestart = (mTexUIIconRestart.GetWidth() > 0) ? &mTexUIIconRestart : &mTexIconRestart;
     tex.iconPrevious = &mTexIconPrevious;
     tex.btnMusicEnabled = &mTexBtnMusicEnabled;
     tex.btnMusicDisabled = &mTexBtnMusicDisabled;
@@ -1927,11 +2092,18 @@ void Game::RenderPause() {
     tex.sliderBg = &mTexSliderBg;
     tex.sliderProgress = &mTexSliderProgress;
     tex.sliderThumb = &mTexSliderThumb;
+    tex.uiRoundFill = &mTexUIRoundFill;
+    tex.uiRoundBorder = &mTexUIRoundBorder;
+    tex.uiPspIcons = &mTexUIPspIcons;
 
     PauseState p = {};
     p.menuIndex = mPauseMenuIndex;
     p.musicVolume = AudioEngine::GetMusicVolume();
     p.sfxVolume = AudioEngine::GetSFXVolume();
+    p.showPedals = PlayerInfo::GetShowHudPedals();
+    p.stageName = (mCurrentStage >= 0 && mCurrentStage < Config::StageCount)
+        ? Config::Stages[mCurrentStage].name : "";
+    p.distanceMeters = (int)mMaxDistance;
 
     RenderPauseOverlay(p, mFont, tex);
 }
@@ -1942,6 +2114,11 @@ void Game::UpdateGameOver(float frameTime) {
     AudioEngine::UpdateEngineSound(0.0f, false, Config::Physics.fixed_timestep);
     AudioEngine::UpdateTurboSound(0.0f, false);
     AudioEngine::UpdateMusicStream();
+
+    if (mCoinSfxCooldown > 0.0f) mCoinSfxCooldown -= frameTime;
+    if (mStuntTimer > 0.0f) mStuntTimer -= frameTime;
+    if (mMilestoneTimer > 0.0f) mMilestoneTimer -= frameTime;
+    UpdateGameOverBonusTick(frameTime);
 
     // Advance post-crash physics & flying detached parts with fixed-timestep accumulator
     if (frameTime > 0.0f && mGameOverTimer < 2.5f) {
@@ -1954,7 +2131,24 @@ void Game::UpdateGameOver(float frameTime) {
             while (mAccumulator >= fixedDt && substeps < Config::Physics.max_sub_steps) {
                 if (mCar) mCar->CapturePreviousTransforms();
                 if (mPhysics) mPhysics->Step(fixedDt);
-                if (mCar) mCar->Update(fixedDt);
+                if (mCar) {
+                    mCar->Update(fixedDt);
+                    int postFlips = mCar->PopFlips();
+                    if (postFlips != 0) {
+                        int n = (postFlips > 0) ? postFlips : -postFlips;
+                        int bonus = n * 2500; // NECK FLIP @ 0x79ed2..0x79fb8
+                        mRaceTrickBonusCoins += bonus;
+                        mSessionCoins += bonus;
+                        mStuntCountNeckFlip += n;
+                        mStuntName = "NECK FLIP";
+                        mStuntCoins = bonus;
+                        mStuntTimer = 2.0f;
+                        if (mResultsCommitted) {
+                            PlayerInfo::AddCoins(bonus);
+                        }
+                        AudioEngine::PlaySFX(SFX_COIN);
+                    }
+                }
                 mStageParallax.Update(fixedDt);
                 if (mTerrain) mTerrain->AdvanceVisualTime(fixedDt);
                 float gravY = (mPhysics && mPhysics->GetWorld()) ? mPhysics->GetWorld()->GetGravity().y : -9.8f;
@@ -1977,6 +2171,10 @@ void Game::UpdateGameOver(float frameTime) {
                 float followAlpha = 1.0f - powf(0.88f, frameTime * 60.0f);
                 mCameraX += (fp.x + 1.5f - mCameraX) * followAlpha;
                 mCameraY += (fp.y + 0.5f - mCameraY) * followAlpha;
+                if (mTerrain && mTerrain->GetStageType() == STAGE_ROOFTOPS) {
+                    float minCamY = mTerrain->GetRooftopFallLimitY(mCameraX) + 4.0f;
+                    if (mCameraY < minCamY) mCameraY = minCamY;
+                }
             }
         }
     }
@@ -1989,6 +2187,7 @@ void Game::UpdateGameOver(float frameTime) {
 
     // Cross activates focused button
     if (System::ButtonsPressed & PSP_CTRL_CROSS) {
+        FlushPendingDistanceBonus();
         FlushPendingSave();
         if (mGameOverCursor == 0) {
             StartRace();
@@ -2004,6 +2203,7 @@ void Game::UpdateGameOver(float frameTime) {
 
     // Circle or Start acts as quick shortcut back to Garage
     if ((System::ButtonsPressed & PSP_CTRL_CIRCLE) || (System::ButtonsPressed & PSP_CTRL_START)) {
+        FlushPendingDistanceBonus();
         FlushPendingSave();
         EndRace();
         AudioEngine::PlayMusic("assets/audio/bgmusic00.ogg");
@@ -2021,10 +2221,13 @@ void Game::RenderGameOver() {
     tex.buttonBg = &mTexButtonBg;
     tex.buttonSmall = &mTexButtonSmall;
     tex.buttonSmallBlue = &mTexButtonSmallBlue;
-    tex.iconRestart = &mTexIconRestart;
+    tex.iconRestart = (mTexUIIconRestart.GetWidth() > 0) ? &mTexUIIconRestart : &mTexIconRestart;
     tex.iconPrevious = &mTexIconPrevious;
     tex.star = &mTexStar;
     tex.coinIcon = &mTexCoinIcon;
+    tex.uiRoundFill = &mTexUIRoundFill;
+    tex.uiRoundBorder = &mTexUIRoundBorder;
+    tex.uiPspIcons = &mTexUIPspIcons;
 
     int bestMeters = 0;
     if (mCurrentStage >= 0 && mCurrentStage < Config::StageCount) {
@@ -2036,6 +2239,11 @@ void Game::RenderGameOver() {
     go.isNewRecord = mIsNewRecord;
     go.distanceMeters = (int)mMaxDistance;
     go.bestMeters = bestMeters;
+    go.stageGoalDist = mStageGoalDist;
+    go.stageGoalLevel = mStageGoalLevel;
+    go.stageGoalCompleted = mStageGoalCompleted;
+    go.distanceBonusPaid = mDistanceBonusPaid;
+    go.distanceBonusPending = mDistanceBonusPending;
     go.coinsCollected = mRaceCollectedCoins;
     go.stuntBonus = mRaceTrickBonusCoins;
     go.distanceBonus = mRaceDistanceBonusCoins;

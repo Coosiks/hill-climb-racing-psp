@@ -11,7 +11,7 @@ PhysicsConfig Config::Physics = {
     0.60f,          // fuel_drain_idle
     2.20f,          // fuel_drain_drive
     1000,           // flip_bonus_coins
-    1.0f,           // air_time_threshold
+    0.75f,          // air_time_threshold
     250.0f,         // air_time_bonus_rate
     1.50f,          // wheelie_threshold
     500,            // wheelie_bonus_coins
@@ -98,7 +98,8 @@ VehicleConfig Config::VehicleJeep = {
     1000,                       // base_cost_engine
     1000,                       // base_cost_suspension
     1000,                       // base_cost_tires
-    1000                        // base_cost_4th
+    1000,                       // base_cost_4th
+    4.0f                        // pit_damping (1:1 libgame_x86.so base ctor @ 0x0c72c4)
 };
 
 VehicleConfig Config::Vehicles[MAX_CONFIG_VEHICLES] = { Config::VehicleJeep };
@@ -361,6 +362,7 @@ bool Config::LoadVehicles(const char* filepath) {
                 else if (strcmp(key, "thruster_g_mult") == 0) v.thruster_g_mult = (float)atof(val);
                 else if (strcmp(key, "thruster_boost_per_level") == 0) v.thruster_boost_per_level = (float)atof(val);
                 else if (strcmp(key, "thruster_fuel_drain") == 0) v.thruster_fuel_drain = (float)atof(val);
+                else if (strcmp(key, "pit_damping") == 0) v.pit_damping = (float)atof(val);
             }
         }
     }
@@ -410,6 +412,9 @@ bool Config::LoadStages(const char* filepath) {
                     Stages[currentStage].has_mud_pools = 0;
                     Stages[currentStage].mud_damping = 0.0f;
                     Stages[currentStage].is_night = 0;
+                    Stages[currentStage].goalBaseDistance = 200;
+                    Stages[currentStage].goalDistanceStep = 200;
+                    Stages[currentStage].goalRewardPerMeter = 15;
                 } else {
                     currentStage = -1;
                 }
@@ -433,6 +438,9 @@ bool Config::LoadStages(const char* filepath) {
                 Stages[currentStage].has_mud_pools = 0;
                 Stages[currentStage].mud_damping = 0.0f;
                 Stages[currentStage].is_night = 0;
+                Stages[currentStage].goalBaseDistance = 200;
+                Stages[currentStage].goalDistanceStep = 200;
+                Stages[currentStage].goalRewardPerMeter = 15;
             } else {
                 currentStage = 0;
             }
@@ -467,6 +475,9 @@ bool Config::LoadStages(const char* filepath) {
                 else if (strcmp(key, "bg_mid_texture") == 0) CopyCfgStr(s.bg_mid_texture, val);
                 else if (strcmp(key, "celestial_texture") == 0) CopyCfgStr(s.celestial_texture, val);
                 else if (strcmp(key, "weather_type") == 0) s.weather_type = atoi(val);
+                else if (strcmp(key, "goal_base_distance") == 0) s.goalBaseDistance = atoi(val);
+                else if (strcmp(key, "goal_distance_step") == 0) s.goalDistanceStep = atoi(val);
+                else if (strcmp(key, "goal_reward_per_meter") == 0) s.goalRewardPerMeter = atoi(val);
             }
         }
     }
@@ -552,4 +563,17 @@ const StageConfig* Config::FindStageByHash(uint32_t idHash) {
         }
     }
     return NULL;
+}
+
+int Config::GetGoalDistance(const StageConfig* stage, int level) {
+    if (level < 0) level = 0;
+    int base = (stage && stage->goalBaseDistance > 0) ? stage->goalBaseDistance : 200;
+    int step = (stage && stage->goalDistanceStep > 0) ? stage->goalDistanceStep : 200;
+    return base + level * step;
+}
+
+int Config::GetGoalReward(const StageConfig* stage, int level) {
+    int dist = GetGoalDistance(stage, level);
+    int mult = (stage && stage->goalRewardPerMeter > 0) ? stage->goalRewardPerMeter : 15;
+    return dist * mult + 2500;
 }

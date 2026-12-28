@@ -81,10 +81,11 @@ static void CheckStageHeightfieldsAndMechanics(int& failures) {
         if (rs.hasMudPools) {
             terrain.Update(25.0f);
             bool anyMud = false;
-            for (float x = 15.0f; x < 100.0f; x += 0.5f) {
+            // Exact libgame_x86.so @ 0x6daa0 (0x42dc0000): first Pit starts at 110.0f (width 15..25m)
+            for (float x = 105.0f; x < 140.0f; x += 0.5f) {
                 if (terrain.IsInMudZone(x)) { anyMud = true; break; }
             }
-            if (!anyMud) ReportDiff(failures, "mudpool", rs.id, "IsInMudZone returned false across 15..100m");
+            if (!anyMud) ReportDiff(failures, "mudpool", rs.id, "IsInMudZone returned false across 105..140m");
         }
 
         // Bridge test on bridge-enabled stages

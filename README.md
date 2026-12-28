@@ -26,17 +26,23 @@ An unofficial, open-source **C++11** native fan port of *Hill Climb Racing (v1.3
 | :--- | :--- |
 | **Target Hardware** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 MB user RAM, 2 MB VRAM) + PC (Windows & Linux / SDL2 / OpenGL) |
 | **Performance & Memory** | **60 FPS** on PSP-1000, **0 heap allocations & 0 disk I/O in the gameplay loop** (`test_psp_budgets`), `<= 55` active Box2D bodies |
-| **Rendering & Audio** | Batched `sceGu` 2D renderer, swizzled power-of-two `.tex` pipeline (`RGBA8888` / `RGBA5551`), lock-free SPSC streaming WAV mixer (22050 Hz mono) |
-| **Persistence & Tooling** | Atomic binary saves (`HCRS` with CRC32), chunked terrain streaming, headless PNG snapshot verifier (`render_snapshots`), **20 CI asset-free unit tests + 2 local asset-integration tests (22 total)** |
+| **Rendering & Audio** | Batched `sceGu` 2D renderer, swizzled power-of-two `.tex` pipeline (`RGBA8888` / `RGBA4444` / `RGBA5551`), matte `480×272` console UI, lock-free SPSC streaming WAV mixer (22050 Hz mono) |
+| **Persistence & Tooling** | Atomic binary saves (`HCRS v2` with CRC32 & `v1 -> v2` migration), chunked terrain & `.stg` parallax/zone packages, headless PNG snapshot verifier (`render_snapshots`), **5 asset-free CI parity test suites + 1 local asset test suite (6 total)** |
 
 ---
 
-## 2. Content Roster (10 Vehicles × 10 Stages)
+## 2. Content Roster (20 Vehicles × 20 Stages)
 
-- **10 Vehicles (`config/vehicles.cfg`):**
-  `Jeep` (Hill Climber), `Motocross Bike`, `Monster Truck`, `Race Car`, `Tractor`, `Hippie Van`, `Quad Bike`, `Tourist Bus`, `Onewheeler`, `Screw Finger` — with multi-body driver/passenger ragdolls (`DriverRig`), aligned suspension/CoM geometry, per-vehicle fuel drain rates, and 4 upgrade slots (`Engine`, `Suspension`, `Tires`, plus vehicle-specific `4WD` / `Fuel` / `Air Ctrl` / `Downforce` / `Stability` / `Boost`).
-- **10 Stages (`config/stages.cfg`):**
-  `Countryside`, `Desert`, `Arctic`, `Moon`, `Highway`, `Cave`, `Mars`, `Forest`, `Mountain`, `Mudpool` — featuring deterministic `double`-precision heightfields, suspension bridges, cave ceilings (`Cave`, `Mars`), viscous mud (`Mudpool`), physical trees (`Forest`), progressive fuel canister spacing (`Highway`), and reduced lunar/martian gravity.
+- **20 Vehicles (`config/vehicles.cfg`):**
+  `Hill Climber` (Jeep), `Motocross Bike`, `Monster Truck`, `Race Car`, `Tractor`, `Hippie Van`, `Quad Bike`, `Tourist Bus`, `One Wheeler`, `Finger Screw`, `Police Car`, `Ambulance`, `Electric Car`, `Super Diesel 4x4`, `Rally Car`, `Dune Buggy`, `Truck`, `Minibike`, `Bigfinger`, `Dragster` — with multi-body driver/passenger ragdolls (`DriverRig`), roll cages, calibrated suspension/CoM geometry, per-vehicle fuel drain rates, dual-layer engine audio, and 4 upgrade slots.
+- **20 Stages (`config/stages.cfg`):**
+  `Countryside`, `Desert`, `Arctic`, `Moon`, `Highway`, `Cave`, `Mars`, `Forest`, `Mountain`, `Mudpool`, `Xmas`, `Alien Planet`, `Arctic Cave`, `Volcano`, `Beach`, `Rollercoaster`, `Night`, `Rooftops`, `Haunted`, `Northpole` — featuring deterministic `double`-precision heightfields, suspension bridges, cave/icicle ceilings, horizontal `Mud`/`Lava`/`Water` pits, physical destructible trees & snowmen, dynamic loops (`Rollercoaster`), headlamp night lighting (`Night`), rooftop facades & chimneys (`Rooftops`), zombie ragdolls/lightning/vampire cape (`Haunted`), sleigh & presents (`Northpole`), and compiled `.stg` parallax/prop packages.
+
+### What's New in `v2.0.0`
+- **1:1 Bonus & Stage Milestone System:** Per-stage progressive distance milestones (`Stage Level`, `%dm / %dm` HUD target, rolling coin payout) plus stunt & event bonuses (`AIR TIME`, `BIG AIR TIME`, `INSANE AIR TIME`, `FLIP`, `BACK FLIP`, `NECK FLIP`, `LOOP`, `WHEELIE`, `PRESENT DELIVERED!`).
+- **Matte Console UI (`480×272`):** Unified dark-slate Garage (`STAGE` / `VEHICLE` / `TUNE`) with `4×` supersampled UI textures, clean HUD, Pause menu with **`HUD PEDALS`** toggle, and unified `DRIVER DOWN` / `OUT OF FUEL` summary card.
+- **Save Format `HCRS v2`:** Automatic `v1 -> v2` migration preserving legacy progress while persisting per-stage milestone levels and the `HUD PEDALS` preference.
+- **Haunted Vampire Costume & Seamless Cape:** 1:1 8-node cape physics rendered as a smooth continuous `TRIANGLE_STRIP` with `RGBA8888` alpha edges.
 
 ---
 
@@ -87,10 +93,10 @@ sudo apt-get update && sudo apt-get install -y build-essential cmake libsdl2-dev
 cmake -B build-pc -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build-pc -j2
 
-# Run the 20 asset-free unit tests (headless CI mode)
+# Run the 5 asset-free parity test suites (headless CI mode)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
-# Run all 22 tests locally (requires converted assets/ from Section 5)
+# Run all 6 parity test suites locally (5 asset-free + 1 assets; requires converted assets/ from Section 5)
 ctest --test-dir build-pc --output-on-failure -j2
 
 # Launch game
@@ -118,11 +124,14 @@ Requires the `pspdev` toolchain (`/opt/pspdev`) and Python 3 + `Pillow` (optiona
 PROCEDURAL_XMB=1 MAKEFLAGS=-j2 ./tools/build_psp.sh
 ```
 
+> [!NOTE]
+> Public GitHub Release builds of `EBOOT.PBP` are compiled via CI with `PROCEDURAL_XMB=1`, embedding clean-room procedural `ICON0.PNG` / `PIC1.PNG` artwork with zero copyrighted assets.
+
 ---
 
 ## 5. BYO-APK Asset Conversion
 
-To respect intellectual property, **no original Fingersoft textures, audio, or binaries** are distributed in this repository or its releases. Extract and convert assets locally from your own legally obtained Android installation of *Hill Climb Racing* **v1.30.0** (e.g., via Google Play; requires `Pillow` and `ffmpeg` or `oggdec`):
+To respect intellectual property, **no original Fingersoft textures, audio, or binaries** are distributed in this repository or its releases. Extract and convert assets locally from your own legally obtained Android installation of *Hill Climb Racing* **v1.30.0** (requires `Pillow` and `ffmpeg` or `oggdec`; non-game ad/webview extras are automatically skipped):
 
 ```bash
 python3 tools/convert_assets.py --apk <path_to_your_hcr_1.30.0.apk> --out assets
@@ -170,7 +179,9 @@ Launch via XMB (**Game -> Memory Stick -> Hill Climb Racing**) on ARK-4 / PRO / 
 - [Vendor Patches (Box2D)](docs/VENDOR_PATCHES.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security Policy](SECURITY.md)
+- [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
 ---
 

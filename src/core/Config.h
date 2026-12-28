@@ -98,6 +98,7 @@ struct VehicleConfig {
     int base_cost_suspension;
     int base_cost_tires;
     int base_cost_4th;
+    float pit_damping;
 };
 
 struct StageConfig {
@@ -124,6 +125,9 @@ struct StageConfig {
     char bg_mid_texture[64];
     char celestial_texture[64];
     int weather_type;
+    int goalBaseDistance;
+    int goalDistanceStep;
+    int goalRewardPerMeter;
 };
 
 class Config {
@@ -150,6 +154,8 @@ public:
     static const StageConfig* GetStage(int index);
     static const StageConfig* FindStageById(const char* id);
     static const StageConfig* FindStageByHash(uint32_t idHash);
+    static int GetGoalDistance(const StageConfig* stage, int level);
+    static int GetGoalReward(const StageConfig* stage, int level);
 };
 
 #endif // HCR_CONFIG_H

@@ -2,6 +2,9 @@
 #include "Terrain.h"
 #include "core/Config.h"
 #include "audio/AudioEngine.h"
+#ifndef HCR_HEADLESS_SNAPSHOT
+#include "graphics/ParticleSystem.h"
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -29,8 +32,10 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mMaxFuel(mFuel),
       mEngineRev(0.0f), mHudRPM((vConfig && strcmp(vConfig->id, "electric") == 0) ? 0.0f : 1.0f), mHudBoost(0.0f), mIsDead(false), mOutOfFuel(false),
       mThrottleActive(false), mBrakeActive(false), mThrusterActive(false),
-      mAirTime(0.0f), mAirFrames(0), mAirRotation(0.0f), mLastAngle(0.0f), mFlipsCount(0),
-      mPrevInAir(false), mPendingAirTimeBonus(0), mPendingAirTimeSeconds(0.0f),
+      mAirTime(0.0f), mRaceTime(0.0f), mAirFrames(0), mAirRotation(0.0f), mLastAngle(0.0f), mFlipsCount(0),
+      mPrevInAir(false), mLastAirTimeStep(0), mAirTimeJumpBonus(0),
+      mPendingAirTimeBonus(0), mPendingAirTimeTier(0), mPendingAirTimeTotal(0),
+      mPendingAirTimeNewJump(false), mPendingAirTimeSeconds(0.0f),
       mWheelieTime(0.0f), mPendingWheelieBonus(0), mPendingWheelieTime(0.0f),
       mPartCount(0), mNextDebrisCursor(0),
       mHasPendingImpact(false), mPendingImpactImpulse(0.0f), mPendingImpactPoint(0.0f, 0.0f),
@@ -41,6 +46,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mIsHippieVan(false), mHippieCrashTimer(0.0f),
       mHippieBoostActive(false), mHippieBoostTimer(0.0f),
       mHippieBoostCooldown(10.0f), mHippieBoostDuration(3.0f), mHippieBoostMult(1.0f),
+      mHippieDestroyedCount(0), mHippieRepairTimer(0.0f), mHippieRepairSmoking(false),
       mTractorExhaustBody(NULL), mTractorExhaustJoint(NULL),
       mPrevExhaustPos(0.0f, 0.0f), mPrevExhaustAngle(0.0f),
       mIsPoliceCar(false), mPoliceTurbo(0.0f), mSirenActive(false),
@@ -52,7 +58,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mElectricGlowPhase(0.0f), mElectricGlowAlpha(0),
       mElectricFlashActive(false), mElectricFlashTimer(0.0f),
       mElectricFlashScale(2.0f), mElectricFlashAlpha(0.0f),
-      mElectricCooldownActive(false), mElectricCooldownTimer(0.0f),
+      mElectricCooldownActive(false), mElectricCooldownTimer(0.0f), mElectricGasOffTimer(0.0f),
       mEmergencySmoothedRPM(1.0f), mEmergencyThrottleSmooth(0.0f),
       mEmergencyThrottleHeldTime(0.0f), mEmergencyBrakingSkid(false),
       mIsDieselTruck(false), mDieselTurbo(0.0f), mDieselEngineRev(1.0f),
@@ -63,12 +69,18 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
       mBigFingerCageFadeTimer(0.0f),
       mDuneDragThrottleSmooth(0.0f), mDuneGasHeldTime(0.0f),
       mDragsterWingFactor(0.10f), mDragsterRearSquish(0.0f),
-      mOneWheelerTilt(0.0f)
+      mOneWheelerTilt(0.0f),
+      mWasInLiquidPit(false),
+      mLiquidPitExitTimer(0.0f),
+      mSplashSfxCooldown(0.0f),
+      mBodyCrashSfxCooldown(0.0f),
+      mLavaFireEmitAccum(0.0f)
 #ifdef HCR_HEADLESS_SNAPSHOT
       , mHideFrontAttachments(false)
       , mPatientCutaway(false)
 #endif
 {
+    for (int i = 0; i < 5; ++i) mLavaFireCounter[i] = 0;
 
     for (int i = 0; i < 4; ++i) {
         mAntennaSegAng[i] = 0.0f;
@@ -85,6 +97,11 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     }
     for (int i = 0; i < 4; ++i) {
         mScrewIdlerDistJoints[i] = NULL;
+    }
+    for (int i = 0; i < 2; ++i) {
+        mHippieTireHP[i] = 140.0f;
+        mHippieTireStage[i] = 0;
+        mHippieTireHitCooldown[i] = 0.0f;
     }
     for (int i = 0; i < 7; ++i) {
         mHippieParts[i].body = NULL;
@@ -217,6 +234,11 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     mTexChassis.LoadPNG(bodyTex);
     mTexTire.LoadPNG(rearTireTex);
     mTexFrontTire.LoadPNG(frontTireTex);
+
+    if (mIsHippieVan) {
+        mTexHippieTire2.LoadPNG("assets/car-hippievan-tire2.png");
+        mTexHippieTire3.LoadPNG("assets/car-hippievan-tire3.png");
+    }
 
     if (mIsPoliceCar || mIsAmbulance) {
         mTexPoliceLight.LoadPNG("assets/car-police-light.png");
@@ -359,7 +381,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
             : (isOneWheelerVeh
                 ? (0.50f * powf(1.16f, (float)cappedTire1))
                 : (isTractorVeh
-                    ? (0.80f * powf(1.15f, (float)(tire1 > 15 ? 15 : tire1)))
+                    ? (0.80f * powf(1.15f, (float)(susp1 > 15 ? 15 : susp1)))
                     : (mConfig->wheel_base_friction * powf(mConfig->upg_mult_tires, (float)cappedTire1)))));
     float rearFriction = isScrewVeh ? (screwBaseFric * 1.15f) : wheelFriction;
     float frontFriction = isScrewVeh ? (screwBaseFric * 0.90f) : wheelFriction;
@@ -377,7 +399,7 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     b2FixtureDef rwfd;
     rwfd.shape = &rearWheelShape;
-    rwfd.density = mIsElectric ? (0.15f - 0.006f * rearRadius) : (isTractorVeh ? 0.60f : mConfig->wheel_density);
+    rwfd.density = mIsElectric ? (0.15f - 0.006f * rearRadius) : mConfig->wheel_density;
     rwfd.friction = rearFriction;
     rwfd.restitution = isTractorVeh ? 0.0f : mConfig->wheel_restitution;
     rwfd.filter.categoryBits = CAT_WHEEL;
@@ -583,8 +605,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
     b2Vec2 rearAxis = mIsElectric ? b2Vec2(0.30f, 1.0f) : (isBigFingerVeh ? b2Vec2(0.30f, 1.0f) : axis);
     jd.Initialize(wheelParent, mRearWheel, mRearWheel->GetPosition(), rearAxis);
     if (isScrewVeh) jd.localAxisA.Set(0.8f, 0.6f);
-    jd.frequencyHz = isScrewVeh ? screwRearFreq : (isTractorVeh ? 6.0f : springFreq);
-    jd.dampingRatio = isTractorVeh ? 0.50f : springDamp;
+    jd.frequencyHz = isScrewVeh ? screwRearFreq : springFreq;
+    jd.dampingRatio = springDamp;
     jd.maxMotorTorque = initMotorCap;
     jd.motorSpeed = 0.0f;
     jd.enableMotor = (mConfig->drive_type == 0 || mConfig->drive_type == 2);
@@ -660,6 +682,8 @@ PlayerCar::PlayerCar(b2World* world, const b2Vec2& startPos, int engineLvl, int 
 
     // 4. Create Driver Rig & static pre-allocated DebrisPool (or 1:1 Box2D parts)
     mDriver.Init(mWorld, mChassis, mConfig, startPos);
+    mDriver.SetNightMode(mTerrain && mTerrain->GetStageType() == STAGE_NIGHT);
+    mDriver.SetHauntedMode(mTerrain && mTerrain->GetStageType() == STAGE_HAUNTED);
     if (mIsPoliceCar) {
         InitPoliceParts(startPos);
     } else if (mIsAmbulance) {
@@ -1865,6 +1889,214 @@ void PlayerCar::UpdateHippieParts(float dt) {
     }
 }
 
+bool PlayerCar::GetHippieGrilleWorldPos(b2Vec2* outPos) const {
+    if (!mIsHippieVan || !mChassis || !outPos) return false;
+    // Exact center of rear louver stripes on car-hippievan-chassis.png (511x178 -> 6.012x2.094m, x=26..89 y=24..76)
+    *outPos = mChassis->GetWorldPoint(b2Vec2(-2.330f, 0.459f));
+    return true;
+}
+
+Texture* PlayerCar::GetHippieWheelTexture(int wheelIdx) {
+    if (wheelIdx == 0 || wheelIdx == 1) {
+        if (mHippieTireStage[wheelIdx] == 1 && mTexHippieTire2.GetWidth() > 0) return &mTexHippieTire2;
+        if (mHippieTireStage[wheelIdx] == 2 && mTexHippieTire3.GetWidth() > 0) return &mTexHippieTire3;
+    }
+    return (wheelIdx == 1) ? &mTexFrontTire : &mTexTire;
+}
+
+float PlayerCar::GetHippieWheelRadiusScale(int wheelIdx) const {
+    if (wheelIdx < 0 || wheelIdx > 1) return 1.0f;
+    if (mHippieTireStage[wheelIdx] == 1) return 0.92f;
+    if (mHippieTireStage[wheelIdx] == 2) return 0.85f;
+    return 1.0f;
+}
+
+void PlayerCar::DamageHippieTire(int wheelIdx, float impulse) {
+    if (!mIsHippieVan || wheelIdx < 0 || wheelIdx > 1) return;
+    if (impulse <= 3.5f || mHippieTireStage[wheelIdx] >= 3 || mHippieTireHitCooldown[wheelIdx] > 0.0f) return;
+
+    mHippieTireHitCooldown[wheelIdx] = 0.12f;
+    mHippieTireHP[wheelIdx] -= impulse;
+
+    if (mHippieTireHP[wheelIdx] <= 0.0f) {
+        BlowoutHippieTire(wheelIdx);
+        return;
+    }
+
+    b2Body* wb = (wheelIdx == 0) ? mRearWheel : mFrontWheel;
+    float baseR = (wheelIdx == 0)
+        ? ((mConfig && mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.54f))
+        : ((mConfig && mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.54f));
+
+    if (mHippieTireHP[wheelIdx] < 42.0f && mHippieTireStage[wheelIdx] < 2) {
+        mHippieTireStage[wheelIdx] = 2;
+        if (wb && wb->GetFixtureList() && wb->GetFixtureList()->GetShape()) {
+            wb->GetFixtureList()->GetShape()->m_radius = baseR * 0.85f;
+            wb->ResetMassData();
+        }
+        AudioEngine::PlaySFX(SFX_CRASH);
+    } else if (mHippieTireHP[wheelIdx] < 84.0f && mHippieTireStage[wheelIdx] < 1) {
+        mHippieTireStage[wheelIdx] = 1;
+        if (wb && wb->GetFixtureList() && wb->GetFixtureList()->GetShape()) {
+            wb->GetFixtureList()->GetShape()->m_radius = baseR * 0.92f;
+            wb->ResetMassData();
+        }
+        AudioEngine::PlaySFX(SFX_CRASH);
+    }
+}
+
+void PlayerCar::BlowoutHippieTire(int wheelIdx) {
+    if (!mWorld || (wheelIdx != 0 && wheelIdx != 1)) return;
+    b2WheelJoint*& wj = (wheelIdx == 0) ? mRearJoint : mFrontJoint;
+    b2Body*& wb = (wheelIdx == 0) ? mRearWheel : mFrontWheel;
+
+    b2Vec2 popPos = mChassis ? mChassis->GetPosition() : b2Vec2(0.0f, 0.0f);
+    b2Vec2 popVel(0.0f, 0.0f);
+    if (wb) {
+        popPos = wb->GetPosition();
+        popVel = wb->GetLinearVelocity();
+    }
+
+    if (wj) {
+        mWorld->DestroyJoint(wj);
+        wj = NULL;
+    }
+    if (wb) {
+        mWorld->DestroyBody(wb);
+        wb = NULL;
+    }
+
+    mHippieTireStage[wheelIdx] = 3;
+    mHippieTireHP[wheelIdx] = 0.0f;
+    mHippieDestroyedCount++;
+    AudioEngine::PlaySFX(SFX_CRASH);
+
+#ifndef HCR_HEADLESS_SNAPSHOT
+    for (int p = 0; p < 10; ++p) {
+        float ang = (float)p * 0.6283185f;
+        float spd = 1.6f + 0.35f * (float)(p % 4);
+        uint32_t col = (p & 1) ? 0xD0404040u : 0xB8909090u;
+        ParticleSystem::SpawnParticle(
+            popPos.x, popPos.y,
+            popVel.x * 0.3f + cosf(ang) * spd,
+            popVel.y * 0.3f + sinf(ang) * spd + 1.2f,
+            0.45f + 0.08f * (float)(p % 3),
+            0.22f, 0.58f,
+            col, PARTICLE_EXHAUST, PTEX_SMOKE, -0.10f
+        );
+    }
+#endif
+}
+
+void PlayerCar::RespawnHippieTire(int wheelIdx) {
+    if (!mWorld || !mChassis || !mConfig || (wheelIdx != 0 && wheelIdx != 1)) return;
+    b2Body*& wb = (wheelIdx == 0) ? mRearWheel : mFrontWheel;
+    b2WheelJoint*& wj = (wheelIdx == 0) ? mRearJoint : mFrontJoint;
+    if (wb || wj) return;
+
+    float baseR = (wheelIdx == 0)
+        ? ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius)
+        : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
+    b2Vec2 offset = (wheelIdx == 0)
+        ? b2Vec2(mConfig->rear_wheel_offset[0], mConfig->rear_wheel_offset[1])
+        : b2Vec2(mConfig->front_wheel_offset[0], mConfig->front_wheel_offset[1]);
+
+    b2Vec2 cPos = mChassis->GetPosition();
+    float cAng = mChassis->GetAngle();
+    b2Vec2 wheelPos = cPos + b2Mul(b2Rot(cAng), offset);
+    if (mTerrain) {
+        float gy = mTerrain->GetBridgeOrTerrainHeightAtX(wheelPos.x);
+        float pen = gy - (wheelPos.y - baseR);
+        if (pen > -0.05f) {
+            float lift = (pen > 0.0f) ? (pen + 0.15f) : 0.25f;
+            if (lift > 0.65f) lift = 0.65f;
+            mChassis->SetTransform(b2Vec2(cPos.x, cPos.y + lift), cAng);
+            cPos = mChassis->GetPosition();
+            wheelPos = cPos + b2Mul(b2Rot(cAng), offset);
+        }
+    }
+
+    b2BodyDef bd;
+    bd.type = b2_dynamicBody;
+    bd.position = wheelPos;
+    bd.linearDamping = 0.0f;
+    bd.angularDamping = 0.0f;
+    bd.bullet = false;
+    wb = mWorld->CreateBody(&bd);
+    if (!wb) return;
+
+    b2CircleShape wShape;
+    wShape.m_radius = baseR;
+    b2FixtureDef wfd;
+    wfd.shape = &wShape;
+    wfd.density = mConfig->wheel_density; // 0.20f
+    wfd.friction = 5.73338f;              // exact Hippie Van wheelFriction
+    wfd.restitution = 0.0f;
+    wfd.filter.categoryBits = CAT_WHEEL;
+    wfd.filter.maskBits = CAT_TERRAIN | CAT_ITEM | CAT_OBSTACLE;
+    wb->CreateFixture(&wfd);
+
+    int maxSuspCap = Config::GetVehicleMaxUpgradeLevel(mConfig, 1);
+    if (maxSuspCap < 1) maxSuspCap = 15;
+    int susp1 = (mSuspensionLevel < 1) ? 1 : mSuspensionLevel;
+    int cappedSusp1 = (susp1 > maxSuspCap) ? maxSuspCap : susp1;
+    float springFreq = mConfig->base_spring_freq;
+    float springDamp = 0.20f * powf(1.103f, (float)cappedSusp1);
+
+    b2WheelJointDef jd;
+    jd.Initialize(mChassis, wb, wb->GetPosition(), b2Vec2(0.0f, 1.0f));
+    jd.frequencyHz = springFreq;
+    jd.dampingRatio = springDamp;
+    jd.maxMotorTorque = 500.0f;
+    jd.motorSpeed = 0.0f;
+    jd.enableMotor = true;
+    jd.enableLimit = false;
+    wj = (b2WheelJoint*)mWorld->CreateJoint(&jd);
+
+    if (wheelIdx == 0) {
+        mPrevRearWheel.position = wb->GetPosition();
+        mPrevRearWheel.angle = wb->GetAngle();
+    } else {
+        mPrevFrontWheel.position = wb->GetPosition();
+        mPrevFrontWheel.angle = wb->GetAngle();
+    }
+
+    mHippieTireStage[wheelIdx] = 0;
+    mHippieTireHP[wheelIdx] = 140.0f + 15.0f * (float)mHippieDestroyedCount;
+    mHippieTireHitCooldown[wheelIdx] = 0.25f;
+}
+
+void PlayerCar::UpdateHippieTires(float dt) {
+    if (!mIsHippieVan || !mChassis || !mWorld) return;
+    for (int i = 0; i < 2; ++i) {
+        if (mHippieTireHitCooldown[i] > 0.0f) {
+            mHippieTireHitCooldown[i] -= dt;
+            if (mHippieTireHitCooldown[i] < 0.0f) mHippieTireHitCooldown[i] = 0.0f;
+        }
+    }
+
+    bool missingAny = (mHippieTireStage[0] >= 3 || mHippieTireStage[1] >= 3);
+    if (missingAny && !mIsDead) {
+        b2Vec2 vel = mChassis->GetLinearVelocity();
+        if (fabsf(vel.x) < 1.2f && fabsf(vel.y) < 1.2f) {
+            mHippieRepairSmoking = true;
+            mHippieRepairTimer += dt;
+            if (mHippieRepairTimer >= 2.0f) {
+                if (mHippieTireStage[0] >= 3) RespawnHippieTire(0);
+                if (mHippieTireStage[1] >= 3) RespawnHippieTire(1);
+                mHippieRepairTimer = 0.0f;
+                mHippieRepairSmoking = false;
+            }
+        } else {
+            mHippieRepairSmoking = false;
+            mHippieRepairTimer = 0.0f;
+        }
+    } else {
+        mHippieRepairSmoking = false;
+        mHippieRepairTimer = 0.0f;
+    }
+}
+
 void PlayerCar::DetachBreakableParts() {
     if (!mChassis) return;
     if (mIsPoliceCar) {
@@ -1908,6 +2140,16 @@ void PlayerCar::OnImpact(float normalImpulse, const b2Vec2& worldPoint) {
 
 void PlayerCar::OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& worldPoint) {
     (void)worldPoint;
+    if (mIsHippieVan && body && normalImpulse > 3.5f) {
+        if (body == mRearWheel) {
+            DamageHippieTire(0, normalImpulse);
+            return;
+        }
+        if (body == mFrontWheel) {
+            DamageHippieTire(1, normalImpulse);
+            return;
+        }
+    }
     if (!mConfig || strcmp(mConfig->id, "bigfinger") != 0 || !mAuxBody || body != mAuxBody) return;
     if (mBigFingerCageHealth <= 0.0f) return;
     // Exact 1:1 libgame_x86.so PlayerCarBigFinger cage damage (0xd0272..0xd0444):
@@ -1919,10 +2161,16 @@ void PlayerCar::OnBodyImpact(b2Body* body, float normalImpulse, const b2Vec2& wo
     }
     if (mBigFingerCageHealth < 0.40f * mBigFingerCageMaxHealth && mBigFingerCageStage != 2) {
         mBigFingerCageStage = 2;
-        AudioEngine::PlaySFX(SFX_CRASH2);
+        if (mBodyCrashSfxCooldown <= 0.0f && normalImpulse >= 3.5f) {
+            AudioEngine::PlaySFX(SFX_CRASH2);
+            mBodyCrashSfxCooldown = 0.28f;
+        }
     } else if (mBigFingerCageHealth < 0.80f * mBigFingerCageMaxHealth && mBigFingerCageStage != 1) {
         mBigFingerCageStage = 1;
-        AudioEngine::PlaySFX(SFX_CRASH);
+        if (mBodyCrashSfxCooldown <= 0.0f && normalImpulse >= 3.5f) {
+            AudioEngine::PlaySFX(SFX_CRASH);
+            mBodyCrashSfxCooldown = 0.28f;
+        }
     }
 }
 
@@ -2428,11 +2676,15 @@ int PlayerCar::PopFlips() {
     return f;
 }
 
-int PlayerCar::PopAirTimeBonus(float* outSec) {
+int PlayerCar::PopAirTimeBonus(float* outSec, int* outTier, int* outJumpTotal, bool* outNewJump) {
     int b = mPendingAirTimeBonus;
     if (outSec) *outSec = mPendingAirTimeSeconds;
+    if (outTier) *outTier = mPendingAirTimeTier;
+    if (outJumpTotal) *outJumpTotal = mPendingAirTimeTotal;
+    if (outNewJump) *outNewJump = mPendingAirTimeNewJump;
     mPendingAirTimeBonus = 0;
     mPendingAirTimeSeconds = 0.0f;
+    mPendingAirTimeNewJump = false;
     return b;
 }
 
@@ -2542,7 +2794,7 @@ float PlayerCar::GetFuelDrainFactor() const {
     if (mIsElectric)                     return 1.00f - 0.35f * (float)mSuspensionLevel / 21.0f;
     if (mIsDieselTruck)                  return 1.50f - 0.90f * (float)mAWDLevel / 21.0f;
     if (strcmp(cid, "dunebuggy") == 0)   return 1.65f - 0.90f * (float)mAWDLevel / 21.0f;
-    if (strcmp(cid, "truck") == 0)       return 1.50f - 1.04f * (float)mAWDLevel / 26.0f;
+    if (strcmp(cid, "truck") == 0)       return 1.50f - 1.10f * (float)mAWDLevel / 26.0f;
     if (strcmp(cid, "minibike") == 0)    return 1.20f - 0.03f * (float)mAWDLevel;
     if (strcmp(cid, "bigfinger") == 0)   return 1.65f - 0.90f * (float)mAWDLevel / 21.0f;
     if (strcmp(cid, "dragster") == 0)    return 1.40f - 0.70f * (float)(mTireLevel - 1) / 19.0f;
@@ -2556,6 +2808,7 @@ void PlayerCar::Update(float dt) {
     UpdateAmbulanceParts(dt);
     UpdateElectricParts(dt);
     UpdateHippieParts(dt);
+    UpdateHippieTires(dt);
 
     if ((mIsPoliceCar || mIsAmbulance) && mSirenActive && !mIsDead && IsEmergencyLampIntact()) {
         mPoliceLightPhase += (mPoliceLightDirPos ? 11.6f : -11.6f) * dt;
@@ -2636,7 +2889,7 @@ void PlayerCar::Update(float dt) {
 
     if (mIsDead) {
         mEngineRev = 0.0f;
-        mRearJoint->EnableMotor(false);
+        if (mRearJoint) mRearJoint->EnableMotor(false);
         if (mFrontJoint) mFrontJoint->EnableMotor(false);
         for (int i = 0; i < mExtraWheelCount; ++i) {
             if (mExtraJoints[i]) mExtraJoints[i]->EnableMotor(false);
@@ -2669,6 +2922,7 @@ void PlayerCar::Update(float dt) {
         }
 
         if (mThrottleActive && !mOutOfFuel && !mElectricOverheated && !mElectricCooldownActive) {
+            mElectricGasOffTimer = 0.0f;
             mElectricBoost = clampf(mElectricBoost + ((0.75f * mElectricBoost + 0.35f) * boostRate) * dt, 0.0f, maxBoost);
             if (mElectricBoost >= maxBoost) {
                 mElectricOverheatTimer += dt * 1.6f;
@@ -2692,7 +2946,9 @@ void PlayerCar::Update(float dt) {
                 }
             }
         } else {
-            mElectricBoost = clampf(mElectricBoost - (4.0f * mElectricBoost + 1.0f) * dt, 0.0f, maxBoost);
+            mElectricGasOffTimer += dt;
+            float decayRate = (mElectricGasOffTimer < 0.35f) ? 1.2f : 2.8f;
+            mElectricBoost = clampf(mElectricBoost - decayRate * dt, 0.0f, maxBoost);
             mElectricOverheatTimer = clampf(mElectricOverheatTimer - dt * 2.0f, 0.0f, 5.0f);
         }
 
@@ -2752,6 +3008,9 @@ void PlayerCar::Update(float dt) {
             if (IsGroundContact(ce, mChassis)) { chassisOnGround = true; break; }
         }
     }
+    if (!mIsDead) {
+        mRaceTime += dt;
+    }
     bool inAir = IsInAir();
     if (inAir && !chassisOnGround) {
         mAirFrames++;
@@ -2760,21 +3019,39 @@ void PlayerCar::Update(float dt) {
     }
     if (inAir) {
         mAirTime += dt;
-    } else {
-        if (mPrevInAir && !mIsDead && mAirTime >= Config::Physics.air_time_threshold) {
-            int seconds = (int)floorf(mAirTime);
-            if (seconds < 1) seconds = 1;
-            mPendingAirTimeBonus = seconds * (int)Config::Physics.air_time_bonus_rate;
-            mPendingAirTimeSeconds = mAirTime;
+        // Exact libgame_x86.so @ 0x7f6b9..0x7f920: live AIR TIME ticks every 0.2s after 0.75s (once raceTime >= 3.0s)
+        const float thr = (Config::Physics.air_time_threshold > 0.0f) ? Config::Physics.air_time_threshold : 0.75f;
+        if (!mIsDead && mRaceTime >= 3.0f && mAirTime >= thr) {
+            int step = (int)floorf((mAirTime - thr) * 5.0f + 1.0f);
+            if (step > mLastAirTimeStep) {
+                for (int s = mLastAirTimeStep + 1; s <= step; ++s) {
+                    int add = 25;
+                    int tier = 1;
+                    if (s >= 9) { add = 500; tier = 3; }
+                    else if (s >= 5) { add = 100; tier = 2; }
+                    mAirTimeJumpBonus += add;
+                    mPendingAirTimeBonus += add;
+                    mPendingAirTimeTier = tier;
+                    mPendingAirTimeTotal = mAirTimeJumpBonus;
+                    mPendingAirTimeSeconds = mAirTime;
+                }
+                if (mLastAirTimeStep == 0) {
+                    mPendingAirTimeNewJump = true;
+                }
+                mLastAirTimeStep = step;
+            }
         }
+    } else {
         mAirTime = 0.0f;
+        mLastAirTimeStep = 0;
+        mAirTimeJumpBonus = 0;
         mAirRotation = 0.0f;
     }
     mPrevInAir = inAir;
 
-    // Track flips in air
+    // Track flips in air (and continue tracking tumbling rotation after mIsDead for NECK FLIP @ 0xc6966..0xc6973)
     float angle = mChassis->GetAngle();
-    if (mAirTime > 0.08f) {
+    if (mAirTime > 0.08f || mIsDead) {
         float deltaAngle = angle - mLastAngle;
         while (deltaAngle > 3.14159265f)  deltaAngle -= 6.2831853f;
         while (deltaAngle < -3.14159265f) deltaAngle += 6.2831853f;
@@ -2794,24 +3071,10 @@ void PlayerCar::Update(float dt) {
     }
     mLastAngle = angle;
 
-    // 2b. Wheelie tracking (rear wheel on ground, front in air, pitch angle in [0.08, 1.40] rad)
-    bool rearOnGround = IsRearWheelOnGround();
-    bool frontOnGround = IsFrontWheelOnGround();
-    float wrappedAngle = WrapAnglePi(angle);
-    bool isWheelie = (!mIsDead && !singleWheel && rearOnGround && !frontOnGround &&
-                      wrappedAngle > 0.08f && wrappedAngle < 1.40f);
-
-    if (isWheelie) {
-        mWheelieTime += dt;
-    } else {
-        if (mWheelieTime >= Config::Physics.wheelie_threshold && !mIsDead) {
-            int seconds = (int)floorf(mWheelieTime);
-            if (seconds < 1) seconds = 1;
-            mPendingWheelieBonus = seconds * Config::Physics.wheelie_bonus_coins;
-            mPendingWheelieTime = mWheelieTime;
-        }
-        mWheelieTime = 0.0f;
-    }
+    // WHEELIE bonus removed: [NOT FOUND IN BINARY] in libgame_x86.so v1.30.0
+    mWheelieTime = 0.0f;
+    mPendingWheelieBonus = 0;
+    mPendingWheelieTime = 0.0f;
 
     // 3. 1:1 Motor & Wheel Physics Actuation (aligned with libgame.so v1.30.0)
     const int eng1  = (mEngineLevel < 1) ? 1 : mEngineLevel;
@@ -3191,15 +3454,17 @@ void PlayerCar::Update(float dt) {
         } else if (isHippieVeh || isTouristBusVeh) {
             float hvBoostMult = isHippieVeh ? mHippieBoostMult : 1.0f;
             float hvMaxSpeed = maxSpeed * hvBoostMult;
-            float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
-            float frontOmega = mFrontWheel ? fabsf(mFrontWheel->GetAngularVelocity()) : 0.0f;
-            float rearRatio = clampf(hvMaxSpeed - rearOmega, 0.0f, 1.0f);
-            float frontRatio = clampf(hvMaxSpeed - frontOmega, 0.0f, 1.0f);
             float airMult = (mAirFrames > 5) ? 0.25f : 1.0f;
-            mRearJoint->SetMotorSpeed(-hvMaxSpeed);
-            mRearJoint->SetMaxMotorTorque(engineTorque * hvBoostMult * 0.5f * (0.25f + 2.0f * rawBoost) * rearRatio * airMult);
-            mRearJoint->EnableMotor(true);
-            if (mFrontJoint) {
+            if (mRearJoint && mRearWheel) {
+                float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
+                float rearRatio = clampf(hvMaxSpeed - rearOmega, 0.0f, 1.0f);
+                mRearJoint->SetMotorSpeed(-hvMaxSpeed);
+                mRearJoint->SetMaxMotorTorque(engineTorque * hvBoostMult * 0.5f * (0.25f + 2.0f * rawBoost) * rearRatio * airMult);
+                mRearJoint->EnableMotor(true);
+            }
+            if (mFrontJoint && mFrontWheel) {
+                float frontOmega = fabsf(mFrontWheel->GetAngularVelocity());
+                float frontRatio = clampf(hvMaxSpeed - frontOmega, 0.0f, 1.0f);
                 mFrontJoint->SetMotorSpeed(-hvMaxSpeed);
                 mFrontJoint->SetMaxMotorTorque(engineTorque * hvBoostMult * 0.5f * (0.50f + 2.0f * rawBoost) * frontRatio * airMult);
                 mFrontJoint->EnableMotor(true);
@@ -3261,8 +3526,8 @@ void PlayerCar::Update(float dt) {
             float rearShare = (mConfig->drive_type == 2) ? (1.0f - awdFactor) : (mConfig->drive_type == 0 ? 1.0f : 0.0f);
             float frontShare = (mConfig->drive_type == 2) ? awdFactor : (mConfig->drive_type == 1 ? 1.0f : 0.0f);
             if (isTractorVeh) {
-                rearShare = 0.0f;
-                frontShare = 1.0f;
+                rearShare = 0.50f;
+                frontShare = 0.50f;
             } else if (strcmp(mConfig->id, "minibike") == 0) {
                 rearShare = 0.60f;
                 frontShare = 0.40f;
@@ -3270,7 +3535,7 @@ void PlayerCar::Update(float dt) {
                 rearShare = 0.25f;
                 frontShare = 0.50f;
             }
-            float gasBoostMultRear = isTractorVeh ? (0.5f + 0.5f * rawBoost)
+            float gasBoostMultRear = isTractorVeh ? (1.0f + rawBoost)
                 : ((strcmp(mConfig->id, "truck") == 0) ? (0.50f + 2.0f * rawBoost)
                 : ((strcmp(mConfig->id, "dragster") == 0) ? (1.0f + rawBoost) : (0.5f + rawBoost)));
             float gasBoostMultFront = gasBoostMultRear;
@@ -3388,9 +3653,11 @@ void PlayerCar::Update(float dt) {
                         mFrontJoint->EnableMotor(true);
                     }
                 } else {
-                    mRearJoint->SetMotorSpeed(0.0f);
-                    mRearJoint->SetMaxMotorTorque(brakeTorque);
-                    mRearJoint->EnableMotor(true);
+                    if (mRearJoint) {
+                        mRearJoint->SetMotorSpeed(0.0f);
+                        mRearJoint->SetMaxMotorTorque(brakeTorque);
+                        mRearJoint->EnableMotor(true);
+                    }
                     for (int i = 0; i < mExtraWheelCount; ++i) {
                         if (mExtraJoints[i]) {
                             mExtraJoints[i]->SetMotorSpeed(0.0f);
@@ -3405,13 +3672,15 @@ void PlayerCar::Update(float dt) {
                     }
                 }
             } else {
-                float rearOmega = fabsf(mRearWheel->GetAngularVelocity());
+                float rearOmega = mRearWheel ? fabsf(mRearWheel->GetAngularVelocity()) : 0.0f;
                 float rearRatio = powf(clampf(maxSpeed - rearOmega, 0.0f, 1.0f), 4.05f);
                 if (isHippieVeh || isTouristBusVeh) {
-                    mRearJoint->SetMotorSpeed(maxSpeed);
-                    mRearJoint->SetMaxMotorTorque(engineTorque * 0.5f * (0.30f + 0.70f * rawBoost) * rearRatio);
-                    mRearJoint->EnableMotor(true);
-                    if (mFrontJoint) {
+                    if (mRearJoint && mRearWheel) {
+                        mRearJoint->SetMotorSpeed(maxSpeed);
+                        mRearJoint->SetMaxMotorTorque(engineTorque * 0.5f * (0.30f + 0.70f * rawBoost) * rearRatio);
+                        mRearJoint->EnableMotor(true);
+                    }
+                    if (mFrontJoint && mFrontWheel) {
                         float frontOmega = fabsf(mFrontWheel->GetAngularVelocity());
                         float frontRatio = powf(clampf(maxSpeed - frontOmega, 0.0f, 1.0f), 4.05f);
                         mFrontJoint->SetMotorSpeed(maxSpeed);
@@ -3447,7 +3716,7 @@ void PlayerCar::Update(float dt) {
                     float frontRatio = powf(clampf(frontMaxSpeed - frontOmega, 0.0f, 1.0f), 4.05f);
                     float rearShare = (mConfig->drive_type == 2) ? (1.0f - awdFactor) : (mConfig->drive_type == 0 ? 1.0f : 0.0f);
                     float frontShare = (mConfig->drive_type == 2) ? awdFactor : (mConfig->drive_type == 1 ? 1.0f : 0.0f);
-                    if (isTractorVeh) { rearShare = 0.0f; frontShare = 0.5f; }
+                    if (isTractorVeh) { rearShare = 0.50f; frontShare = 0.50f; }
                     else if (strcmp(mConfig->id, "minibike") == 0) {
                         float mbAir = (mAirFrames > 5) ? 0.15f : 1.0f;
                         rearShare = 0.60f * mbAir;
@@ -3488,7 +3757,7 @@ void PlayerCar::Update(float dt) {
         }
     } else {
         // Coasting / Idle: disable motor so wheels rotate completely freely down hills
-        mRearJoint->EnableMotor(false);
+        if (mRearJoint) mRearJoint->EnableMotor(false);
         if (mFrontJoint) {
             mFrontJoint->EnableMotor(false);
         }
@@ -3512,20 +3781,21 @@ void PlayerCar::Update(float dt) {
     // 5. Engine rev & electric throttle modulation for sound/RPM dial
     float targetRev = 0.0f;
     if (mThrottleActive && !mOutOfFuel) {
-        float speed = fabsf(mRearWheel->GetAngularVelocity()) / maxSpeed;
+        b2Body* revWheel = mRearWheel ? mRearWheel : (mIsHippieVan ? mFrontWheel : NULL);
+        float speed = revWheel ? (fabsf(revWheel->GetAngularVelocity()) / maxSpeed) : 0.0f;
         if (speed > 1.0f) speed = 1.0f;
         targetRev = 0.35f + speed * 0.65f;
     } else if (mBrakeActive && !mOutOfFuel) {
         targetRev = 0.25f;
     }
     mEngineRev += (targetRev - mEngineRev) * 10.0f * dt;
-    if (mRearWheel && !mIsPoliceCar && !mIsAmbulance && !mIsDieselTruck && !mIsRallyCar) {
+    if ((mRearWheel || (mIsHippieVan && mFrontWheel)) && !mIsPoliceCar && !mIsAmbulance && !mIsDieselTruck && !mIsRallyCar) {
         bool engineOn = !mOutOfFuel && !mIsDead;
         float idle = mIsElectric ? 0.0f : (engineOn ? 1.0f : 0.0f);
         bool active = (mThrottleActive || mBrakeActive) && engineOn;
         if (active) {
             float div = 5.0f;
-            float rpmOmega = mRearWheel->GetAngularVelocity();
+            float rpmOmega = mRearWheel ? mRearWheel->GetAngularVelocity() : (mFrontWheel ? mFrontWheel->GetAngularVelocity() : 0.0f);
             if (mConfig) {
                 if (strcmp(mConfig->id, "screwfinger") == 0) {
                     div = 15.0f;
@@ -3868,30 +4138,132 @@ void PlayerCar::Update(float dt) {
     }
 
     // 8. Viscous Mud Damping (1:1 HCR 1.30.0 libgame.so 0x0c4a87..0x0c4bbe: chassis-only damping, zero wheel kill)
+    if (mBodyCrashSfxCooldown > 0.0f) {
+        mBodyCrashSfxCooldown -= dt;
+        if (mBodyCrashSfxCooldown < 0.0f) mBodyCrashSfxCooldown = 0.0f;
+    }
+    if (mSplashSfxCooldown > 0.0f) {
+        mSplashSfxCooldown -= dt;
+        if (mSplashSfxCooldown < 0.0f) mSplashSfxCooldown = 0.0f;
+    }
     if (mChassis && mTerrain && mTerrain->GetStageConfig() && mTerrain->GetStageConfig()->has_mud_pools != 0) {
-        float mudDamping = mTerrain->GetStageConfig()->mud_damping;
-        if (mudDamping > 0.0f) {
+        // 1:1 libgame_x86.so @ 0xc4a87..0xc4bbe & 0xc3206/0xc3218:
+        // per-vehicle mPitDamping ([esi+0xd4], default 4.0f), strictly 2 main wheels (rear & front),
+        // submerged below pool surface (analog of 0x200 liquid contact fixture), direct chassis damping write.
+        float pitDamping = (mConfig && mConfig->pit_damping > 0.0f) ? mConfig->pit_damping : 4.0f;
+        if (pitDamping > 0.0f) {
+            float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig && mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.40f));
+            float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig && mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : (mConfig ? mConfig->wheel_radius : 0.40f));
             int wheelsInMud = 0;
-            if (mRearWheel && IsRearWheelOnGround() && mTerrain->IsInMudZone(mRearWheel->GetPosition().x)) {
-                ++wheelsInMud;
-            }
-            if (mFrontWheel && IsFrontWheelOnGround() && mTerrain->IsInMudZone(mFrontWheel->GetPosition().x)) {
-                ++wheelsInMud;
-            }
-            for (int i = 0; i < mExtraWheelCount; ++i) {
-                if (mExtraWheels[i] && IsWheelOnGround(mExtraWheels[i]) && mTerrain->IsInMudZone(mExtraWheels[i]->GetPosition().x)) {
+            bool rearInMud = false;
+            bool frontInMud = false;
+            if (mRearWheel) {
+                b2Vec2 wp = mRearWheel->GetPosition();
+                // Exact 0xc2463..0xc2590 sensor top edge: (y0 - 0.25f) == (GetPoolSurfaceY(x) - 0.13f)
+                if (mTerrain->IsInMudZone(wp.x) && (wp.y - rearRadius) < (mTerrain->GetPoolSurfaceY(wp.x) - 0.13f)) {
                     ++wheelsInMud;
+                    rearInMud = true;
+                }
+            }
+            if (mFrontWheel) {
+                b2Vec2 wp = mFrontWheel->GetPosition();
+                if (mTerrain->IsInMudZone(wp.x) && (wp.y - frontRadius) < (mTerrain->GetPoolSurfaceY(wp.x) - 0.13f)) {
+                    ++wheelsInMud;
+                    frontInMud = true;
+                }
+            }
+            // 1:1 libgame_x86.so @ 0xc46ee -> Vehicle::vt[0xc4] (0xc358a..0xc3bca):
+            // Volcano lava ignition counters, fire particles, and accelerated fuel drain (-0.02f/frame per chassis emitter)
+            if (mTerrain->GetStageType() == STAGE_VOLCANO) {
+                int* c = mLavaFireCounter;
+                if (rearInMud || frontInMud) {
+                    if ((c[4] > 10 || c[0] > 10) && c[3] < 100) ++c[3];
+                    if (c[3] > 10 && c[1] < 100) ++c[1];
+                    if (c[1] > 10 && c[2] < 100) ++c[2];
+                    if ((rearInMud  || c[2] > 10) && c[4] < 100) ++c[4]; // 0xc3613: rear -> [4]
+                    if ((frontInMud || c[2] > 10) && c[0] < 100) ++c[0]; // 0xc362f: front -> [0]
+                } else {
+                    for (int fi = 0; fi < 5; ++fi) {
+                        if (c[fi] > 0) --c[fi];
+                    }
+                }
+                int activeChassisFire = 0;
+                if (c[0] > 0) ++activeChassisFire;
+                if (c[1] > 0) ++activeChassisFire;
+                if (c[3] > 0) ++activeChassisFire;
+                if (c[4] > 0) ++activeChassisFire;
+                if (activeChassisFire > 0 && mFuel > 0.0f) {
+                    mFuel -= 0.02f * (float)activeChassisFire * (dt * 60.0f);
+                    if (mFuel <= 0.0f) {
+                        mFuel = 0.0f;
+                        mOutOfFuel = true;
+                    }
+                }
+#ifndef HCR_HEADLESS_SNAPSHOT
+                if (activeChassisFire > 0 || c[2] > 0) {
+                    mLavaFireEmitAccum += dt;
+                    if (mLavaFireEmitAccum >= 0.06f) {
+                        mLavaFireEmitAccum = 0.0f;
+                        b2Vec2 cpos = mChassis->GetPosition();
+                        b2Rot crot(mChassis->GetAngle());
+                        b2Vec2 cvel = mChassis->GetLinearVelocity();
+                        const b2Vec2 offsets[5] = {
+                            b2Vec2(-0.85f, -0.10f), // 0: rear
+                            b2Vec2( 0.00f,  0.25f), // 1: mid chassis
+                            b2Vec2(-0.10f,  0.95f), // 2: driver head area
+                            b2Vec2( 0.35f,  0.05f), // 3: mid-front
+                            b2Vec2( 0.85f, -0.10f)  // 4: front
+                        };
+                        for (int fi = 0; fi < 5; ++fi) {
+                            if (c[fi] <= 0) continue;
+                            float intensity = (c[fi] > 99) ? 1.0f : ((float)c[fi] / 100.0f);
+                            uint8_t alpha = (uint8_t)(115 + (int)(130.0f * intensity));
+                            uint32_t col = ((uint32_t)alpha << 24) | (fi == 1 ? 0x0000AAFFu : 0x002266FFu); // ABGR orange/yellow flame
+                            b2Vec2 fp = cpos + b2Mul(crot, offsets[fi]);
+                            float jx = (float)((((fi * 37) + c[fi] * 13) % 11) - 5) * 0.06f;
+                            ParticleSystem::SpawnParticle(
+                                fp.x + jx, fp.y,
+                                cvel.x * 0.35f + jx * 2.0f,
+                                1.8f + 0.9f * intensity,
+                                0.30f + 0.16f * intensity,
+                                0.32f + 0.18f * intensity,
+                                0.66f + 0.24f * intensity,
+                                col, PARTICLE_EXHAUST, PTEX_SMOKE, -0.35f
+                            );
+                        }
+                    }
+                } else {
+                    mLavaFireEmitAccum = 0.0f;
+                }
+#endif
+            }
+            // 1:1 libgame_x86.so @ 0x7b1a8..0x7b1d2: play splash.ogg strictly once on pit entry
+            // with 0.35s exit hysteresis & 0.60s cooldown to prevent micro-bounce retrigger spam
+            if (wheelsInMud > 0) {
+                mLiquidPitExitTimer = 0.0f;
+                if (!mWasInLiquidPit) {
+                    if (mSplashSfxCooldown <= 0.0f) {
+                        AudioEngine::PlaySFX(SFX_SPLASH);
+                        mSplashSfxCooldown = 0.60f;
+                    }
+                    mWasInLiquidPit = true;
+                }
+            } else if (mWasInLiquidPit) {
+                mLiquidPitExitTimer += dt;
+                if (mLiquidPitExitTimer >= 0.35f) {
+                    mWasInLiquidPit = false;
+                    mLiquidPitExitTimer = 0.0f;
                 }
             }
             if (wheelsInMud == 0) {
                 mChassis->SetLinearDamping(mBaseChassisLinearDamping);
-                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping);
+                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : 0.0f);
             } else if (wheelsInMud == 1) {
-                mChassis->SetLinearDamping(mBaseChassisLinearDamping + 0.5f * mudDamping);
-                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping);
+                mChassis->SetLinearDamping(0.5f * pitDamping);
+                // 1:1 0xc4afb..0xc4b88: single wheel in liquid does NOT modify angular damping
             } else {
-                mChassis->SetLinearDamping(mBaseChassisLinearDamping + mudDamping);
-                mChassis->SetAngularDamping((isOneWheelerVeh ? 52.0f : mBaseChassisAngularDamping) + mudDamping);
+                mChassis->SetLinearDamping(pitDamping);
+                mChassis->SetAngularDamping(isOneWheelerVeh ? 52.0f : pitDamping);
             }
         }
     }
@@ -4015,6 +4387,12 @@ static void DrawElectricWheelGlowFront(Texture* softTex, const b2Vec2& pos, floa
 void PlayerCar::Render(float alpha) {
     if (!mChassis) return;
 
+    const unsigned int prevSpriteTint = Renderer2D::GetSpriteTint();
+    if (mTerrain && mTerrain->GetStageType() == STAGE_NIGHT) {
+        // Exact libgame_x86.so vt[0x0e0] (20/20 calls): tint entire vehicle & driver RGB {0x64,0x64,0x64}
+        Renderer2D::SetSpriteTint(0xFF646464u);
+    }
+
     b2Vec2 curChassisPos = mChassis->GetPosition();
     float curChassisAngle = mChassis->GetAngle();
     b2Vec2 chassisPos = (1.0f - alpha) * mPrevChassis.position + alpha * curChassisPos;
@@ -4111,13 +4489,17 @@ void PlayerCar::Render(float alpha) {
     if (wheelsBehindChassis && (!mConfig || mConfig->hide_wheels == 0)) {
         if (mRearWheel) {
             float rearRadius = mIsElectric ? mElectricTireRadius : ((mConfig->rear_wheel_radius > 0.0f) ? mConfig->rear_wheel_radius : mConfig->wheel_radius);
+            if (isHippie) rearRadius *= GetHippieWheelRadiusScale(0);
             float diameter = rearRadius * 2.15f;
-            Renderer2D::DrawSprite(&mTexTire, rearPos.x, rearPos.y, diameter, diameter, rearAngle);
+            Texture* rearTex = isHippie ? GetHippieWheelTexture(0) : &mTexTire;
+            Renderer2D::DrawSprite(rearTex, rearPos.x, rearPos.y, diameter, diameter, rearAngle);
         }
         if (mFrontWheel && !singleWheel) {
             float frontRadius = mIsElectric ? mElectricTireRadius : ((mConfig->front_wheel_radius > 0.0f) ? mConfig->front_wheel_radius : mConfig->wheel_radius);
+            if (isHippie) frontRadius *= GetHippieWheelRadiusScale(1);
             float diameter = frontRadius * 2.15f;
-            Renderer2D::DrawSprite(&mTexFrontTire, frontPos.x, frontPos.y, diameter, diameter, frontAngle);
+            Texture* frontTex = isHippie ? GetHippieWheelTexture(1) : &mTexFrontTire;
+            Renderer2D::DrawSprite(frontTex, frontPos.x, frontPos.y, diameter, diameter, frontAngle);
         }
     }
 
@@ -4512,6 +4894,7 @@ void PlayerCar::Render(float alpha) {
             Renderer2D::DrawSprite(drawTex, pPos.x, pPos.y, p.width, p.height, pAng);
         }
     }
+    Renderer2D::SetSpriteTint(prevSpriteTint);
 }
 
 bool PlayerCar::ConsumeElectricOverheatEvent() {

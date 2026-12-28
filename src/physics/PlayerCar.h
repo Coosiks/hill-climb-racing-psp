@@ -123,8 +123,8 @@ public:
     bool IsFrontWheelOnGround() const;
     float GetAirTime() const { return mAirTime; }
     float GetWheelieTime() const { return mWheelieTime; }
-    int PopFlips(); // Returns +1 for backflip, -1 for frontflip, 0 for none
-    int PopAirTimeBonus(float* outSec = NULL);
+    int PopFlips(); // Returns +N for backflips, -N for frontflips, 0 for none
+    int PopAirTimeBonus(float* outSec = NULL, int* outTier = NULL, int* outJumpTotal = NULL, bool* outNewJump = NULL);
     int PopWheelieBonus(float* outSec = NULL);
 
     b2WheelJoint* GetRearJoint() const { return mRearJoint; }
@@ -192,6 +192,16 @@ public:
     float GetAirPitchTorque() const;
     float GetDownforce() const;
 
+    bool IsBurningInLava() const {
+        return (mLavaFireCounter[0] > 0 || mLavaFireCounter[1] > 0 ||
+                mLavaFireCounter[3] > 0 || mLavaFireCounter[4] > 0);
+    }
+    bool IsHippieVan() const { return mIsHippieVan; }
+    bool IsHippieRepairSmoking() const { return mHippieRepairSmoking; }
+    bool GetHippieGrilleWorldPos(b2Vec2* outPos) const;
+    uint8_t GetHippieTireStage(int wheelIdx) const { return (wheelIdx >= 0 && wheelIdx < 2) ? mHippieTireStage[wheelIdx] : 0; }
+    float GetHippieTireHP(int wheelIdx) const { return (wheelIdx >= 0 && wheelIdx < 2) ? mHippieTireHP[wheelIdx] : 0.0f; }
+
 private:
     b2World* mWorld;
 
@@ -238,13 +248,19 @@ private:
 
     // Dynamic smoothing and stunt tracking
     float mAirTime;
+    float mRaceTime;
     int mAirFrames;
     float mAirRotation;
     float mLastAngle;
     int mFlipsCount;
 
     bool mPrevInAir;
+    int mLastAirTimeStep;
+    int mAirTimeJumpBonus;
     int mPendingAirTimeBonus;
+    int mPendingAirTimeTier;
+    int mPendingAirTimeTotal;
+    bool mPendingAirTimeNewJump;
     float mPendingAirTimeSeconds;
 
     float mWheelieTime;
@@ -364,11 +380,25 @@ private:
     float mHippieBoostCooldown;
     float mHippieBoostDuration;
     float mHippieBoostMult;
+    float mHippieTireHP[2];           // 0 = rear, 1 = front (start 140.0f @ 0xedec9)
+    uint8_t mHippieTireStage[2];      // 0 = full, 1 = tire2 (<84), 2 = tire3 (<42), 3 = blown (<=0)
+    int mHippieDestroyedCount;        // +15 HP per destroyed tire on respawn (0xe8334)
+    float mHippieRepairTimer;         // wait ~2.0s near rest to respawn blown tire
+    bool mHippieRepairSmoking;        // smoke from rear radiator grille during repair (0xe936f)
+    float mHippieTireHitCooldown[2];  // prevent single frame multi-contact burst
+    Texture mTexHippieTire2;
+    Texture mTexHippieTire3;
     HippiePart mHippieParts[7];
 
     void InitHippieParts(const b2Vec2& startPos);
     void UpdateHippieParts(float dt);
     void DetachHippiePart(int idx);
+    void DamageHippieTire(int wheelIdx, float impulse);
+    void BlowoutHippieTire(int wheelIdx);
+    void RespawnHippieTire(int wheelIdx);
+    void UpdateHippieTires(float dt);
+    Texture* GetHippieWheelTexture(int wheelIdx);
+    float GetHippieWheelRadiusScale(int wheelIdx) const;
 
     b2Body* mTractorExhaustBody;
     b2RevoluteJoint* mTractorExhaustJoint;
@@ -474,6 +504,7 @@ private:
     float mElectricFlashAlpha;
     bool mElectricCooldownActive;
     float mElectricCooldownTimer;
+    float mElectricGasOffTimer;
     ElectricPart mElectricParts[3];
     Texture mTexElectricGlowCore;
     Texture mTexElectricGlowSoft;
@@ -513,6 +544,12 @@ private:
     float mDragsterWingFactor;
     float mDragsterRearSquish;
     float mOneWheelerTilt;
+    bool mWasInLiquidPit;
+    float mLiquidPitExitTimer;
+    float mSplashSfxCooldown;
+    float mBodyCrashSfxCooldown;
+    int mLavaFireCounter[5];     // 1:1 libgame_x86.so @ 0xc358a..0xc3bca (Volcano lava fire intensity)
+    float mLavaFireEmitAccum;
 #ifdef HCR_HEADLESS_SNAPSHOT
     bool mHideFrontAttachments;
     bool mPatientCutaway;

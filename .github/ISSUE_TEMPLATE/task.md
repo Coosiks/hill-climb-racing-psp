@@ -1,7 +1,7 @@
 ---
 name: Development Task
 about: Specify a targeted feature, physics calibration, or refactoring task
-title: '[TASK] T-xxx: <title>'
+title: '[TASK] <title>'
 labels: ['task']
 assignees: ''
 ---
@@ -18,12 +18,10 @@ assignees: ''
 - `config/...`
 
 ## 4. Acceptance Criteria
-- [ ] Compiles cleanly on both PC (CMake) and PSP (PSPSDK).
+- [ ] Compiles cleanly on both PC (CMake) and PSP (`PROCEDURAL_XMB=1 ./tools/build_psp.sh`).
+- [ ] Asset-free parity tests pass (`ctest --test-dir build-pc -LE assets --output-on-failure`).
 - [ ] No heap memory allocations in the hot game loop.
 - [ ] Tested on target hardware / PPSSPP emulator without regression.
 
-## 5. Agent Report Deliverables
-<!-- What the developer/agent must include in docs/agent_reports/T-xxx.md -->
-- Summary of changes and modified files.
-- Verification evidence (terminal output, build log, or performance metrics).
-- Updates to `docs/STATUS.md` and `docs/ROADMAP.md`.
+## 5. Verification Notes
+<!-- Build output, test summary, or links to updated documentation (CONTRIBUTING.md / docs/build.md) -->

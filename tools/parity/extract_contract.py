@@ -23,8 +23,7 @@ import zipfile
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '..', '..'))
 DEFAULT_APK = os.path.abspath(os.path.join(
-    REPO_ROOT, '..',
-    'com.fingersoft.hillclimb_1.30.0-119_minAPI17(armeabi,armeabi-v7a,x86)(nodpi)_apkmirror.com.apk'
+    REPO_ROOT, 'original_apk', 'hcr_1.30.0.apk'
 ))
 
 sys.path.insert(0, SCRIPT_DIR)

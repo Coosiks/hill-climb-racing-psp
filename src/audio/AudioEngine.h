@@ -32,6 +32,10 @@ enum SoundEffect {
     SFX_STEAM_RELEASE,
     SFX_COIN_HOLIDAY,
     SFX_WOOD_CRACK,
+    SFX_BONE_CRACK,
+    SFX_SPLAT,
+    SFX_LIGHTNING,
+    SFX_HOHOHOU,
     SFX_COUNT
 };
 

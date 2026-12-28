@@ -7,6 +7,7 @@
 #include <math.h>
 
 SavePayload PlayerInfo::sPayload;
+uint16_t PlayerInfo::sFlags = 0;
 bool PlayerInfo::sDirty = false;
 
 int PlayerInfo::Coins = 0;
@@ -234,12 +235,114 @@ int32_t PlayerInfo::GetStageRecord(uint32_t idHash) {
     return s ? s->bestDistance : 0;
 }
 
+static void LookupStageGoalBaseStep(uint32_t idHash, int* outBase, int* outStep) {
+    struct Entry { const char* id; int base; int step; };
+    static const Entry kTable[] = {
+        { "countryside",   200, 200 },
+        { "desert",        200, 200 },
+        { "arctic",        200, 200 },
+        { "moon",          200, 300 },
+        { "highway",       600, 300 },
+        { "cave",          300, 300 },
+        { "mars",          200, 300 },
+        { "forest",        200, 250 },
+        { "mountain",      200, 250 },
+        { "mudpool",       200, 250 },
+        { "xmas",          200, 250 },
+        { "alienplanet",   200, 300 },
+        { "arcticcave",    200, 300 },
+        { "volcano",       200, 250 },
+        { "beach",         200, 250 },
+        { "rollercoaster", 200, 200 },
+        { "night",         200, 250 },
+        { "rooftops",      200, 250 },
+        { "haunted",       200, 250 },
+        { "northpole",     300, 400 },
+    };
+    for (size_t i = 0; i < sizeof(kTable) / sizeof(kTable[0]); ++i) {
+        if (HashFNV1a_32(kTable[i].id) == idHash) {
+            *outBase = kTable[i].base;
+            *outStep = kTable[i].step;
+            return;
+        }
+    }
+    *outBase = 200;
+    *outStep = 200;
+}
+
+static void MigrateV1Milestones(SavePayload* payload, bool* dirtyFlag) {
+    if (!payload) return;
+    for (uint16_t i = 0; i < payload->stageCount && i < SAVE_MAX_STAGES; ++i) {
+        SavedStageEntry& s = payload->stages[i];
+        int base = 200, step = 200;
+        LookupStageGoalBaseStep(s.idHash, &base, &step);
+        int passed = 0;
+        if (s.bestDistance >= base && step > 0) {
+            passed = (s.bestDistance - base) / step + 1;
+            if (passed > 255) passed = 255;
+        }
+        s.milestoneLevel = (uint8_t)passed;
+        s.reserved[0] = 0;
+        s.reserved[1] = 0;
+    }
+    if (dirtyFlag) *dirtyFlag = true;
+}
+
 void PlayerInfo::SetStageRecord(uint32_t idHash, int32_t distance) {
     SavedStageEntry* s = GetOrCreateStageEntry(idHash);
     if (s && s->bestDistance < distance) {
         s->bestDistance = distance;
         sDirty = true;
         SyncToLegacy();
+    }
+}
+
+int PlayerInfo::GetStageMilestoneLevelByHash(uint32_t idHash) {
+    SavedStageEntry* s = GetStageEntry(idHash);
+    return s ? (int)s->milestoneLevel : 0;
+}
+
+void PlayerInfo::SetStageMilestoneLevelByHash(uint32_t idHash, int level) {
+    SavedStageEntry* s = GetOrCreateStageEntry(idHash);
+    if (!s) return;
+    uint8_t uLvl = (uint8_t)(level < 0 ? 0 : (level > 255 ? 255 : level));
+    if (s->milestoneLevel != uLvl) {
+        s->milestoneLevel = uLvl;
+        sDirty = true;
+    }
+}
+
+int PlayerInfo::GetStageMilestoneLevel(const char* stageId) {
+    if (!stageId || stageId[0] == '\0') return 0;
+    return GetStageMilestoneLevelByHash(HashId(stageId));
+}
+
+void PlayerInfo::SetStageMilestoneLevel(const char* stageId, int level) {
+    if (!stageId || stageId[0] == '\0') return;
+    SetStageMilestoneLevelByHash(HashId(stageId), level);
+}
+
+bool PlayerInfo::GetShowHudPedals() {
+    return (sFlags & SAVE_FLAG_HIDE_PEDALS) == 0;
+}
+
+void PlayerInfo::SetShowHudPedals(bool show) {
+    uint16_t newFlags = show ? (uint16_t)(sFlags & ~SAVE_FLAG_HIDE_PEDALS)
+                             : (uint16_t)(sFlags | SAVE_FLAG_HIDE_PEDALS);
+    if (newFlags != sFlags) {
+        sFlags = newFlags;
+        sDirty = true;
+    }
+}
+
+uint16_t PlayerInfo::GetHeaderFlags() {
+    return sFlags;
+}
+
+void PlayerInfo::SetHeaderFlags(uint16_t flags) {
+    if (sFlags != flags) {
+        sFlags = flags;
+        sDirty = true;
     }
 }
 
@@ -263,6 +366,7 @@ void PlayerInfo::SetPayload(const SavePayload& payload) {
 
 void PlayerInfo::Reset() {
     memset(&sPayload, 0, sizeof(SavePayload));
+    sFlags = 0;
 
     sPayload.coins = 0;
     uint32_t defaultVehicleHash = HashId("jeep");
@@ -341,7 +445,7 @@ void PlayerInfo::SyncFromLegacy() {
     }
 }
 
-static bool ValidateSaveBuffer(const uint8_t* buf, size_t len, SavePayload* outPayload) {
+static bool ValidateSaveBuffer(const uint8_t* buf, size_t len, SavePayload* outPayload, uint16_t* outVersion, uint16_t* outFlags) {
     const size_t totalSize = sizeof(SaveHeader) + sizeof(SavePayload);
     if (!buf || len < totalSize || !outPayload) return false;
 
@@ -350,7 +454,9 @@ static bool ValidateSaveBuffer(const uint8_t* buf, size_t len, SavePayload* outP
     memcpy(&header, buf, sizeof(SaveHeader));
     memcpy(&payload, buf + sizeof(SaveHeader), sizeof(SavePayload));
 
-    if (memcmp(header.magic, "HCRS", 4) != 0 || header.version != 1 || header.payloadSize != sizeof(SavePayload)) {
+    if (memcmp(header.magic, "HCRS", 4) != 0 ||
+        (header.version != 1 && header.version != 2) ||
+        header.payloadSize != sizeof(SavePayload)) {
         return false;
     }
 
@@ -363,6 +469,8 @@ static bool ValidateSaveBuffer(const uint8_t* buf, size_t len, SavePayload* outP
     }
 
     *outPayload = payload;
+    if (outVersion) *outVersion = header.version;
+    if (outFlags) *outFlags = header.flags;
     return true;
 }
 
@@ -420,8 +528,8 @@ size_t PlayerInfo::SerializeToBuffer(uint8_t* outBuf, size_t capacity) {
     header.magic[1] = 'C';
     header.magic[2] = 'R';
     header.magic[3] = 'S';
-    header.version = 1;
-    header.flags = 0;
+    header.version = 2;
+    header.flags = sFlags;
     header.payloadSize = sizeof(SavePayload);
     header.crc32 = CalculateCRC32(&sPayload, sizeof(SavePayload));
 
@@ -432,12 +540,18 @@ size_t PlayerInfo::SerializeToBuffer(uint8_t* outBuf, size_t capacity) {
 
 bool PlayerInfo::DeserializeFromBuffer(const uint8_t* buf, size_t len) {
     SavePayload loadedPayload;
-    if (!ValidateSaveBuffer(buf, len, &loadedPayload)) {
+    uint16_t loadedVer = 0;
+    uint16_t loadedFlags = 0;
+    if (!ValidateSaveBuffer(buf, len, &loadedPayload, &loadedVer, &loadedFlags)) {
         return false;
     }
 
     sPayload = loadedPayload;
+    sFlags = loadedFlags;
     sDirty = false;
+    if (loadedVer == 1) {
+        MigrateV1Milestones(&sPayload, &sDirty);
+    }
     MigrateLegacyVehicleHashes(&sPayload, &sDirty);
     SyncToLegacy();
     return true;
@@ -470,7 +584,7 @@ void PlayerInfo::FormatSaveSummary(char* outBuf, size_t capacity) {
     outBuf[copyLen] = '\0';
 }
 
-static bool ReadSaveFile(const char* filepath, SavePayload* outPayload) {
+static bool ReadSaveFile(const char* filepath, SavePayload* outPayload, uint16_t* outVersion, uint16_t* outFlags) {
     FILE* f = fopen(filepath, "rb");
     if (!f) return false;
 
@@ -481,7 +595,7 @@ static bool ReadSaveFile(const char* filepath, SavePayload* outPayload) {
     }
     fclose(f);
 
-    return ValidateSaveBuffer(buf, sizeof(buf), outPayload);
+    return ValidateSaveBuffer(buf, sizeof(buf), outPayload, outVersion, outFlags);
 }
 
 bool PlayerInfo::Load(const char* basePath) {
@@ -504,19 +618,26 @@ bool PlayerInfo::Load(const char* basePath) {
 
     // 1. Try primary binary save
     SavePayload loadedPayload;
+    uint16_t loadedVer = 0;
+    uint16_t loadedFlags = 0;
     bool loaded = false;
-    if (ReadSaveFile(binPath, &loadedPayload)) {
+    if (ReadSaveFile(binPath, &loadedPayload, &loadedVer, &loadedFlags)) {
         sPayload = loadedPayload;
+        sFlags = loadedFlags;
         sDirty = false;
         loaded = true;
-    } else if (ReadSaveFile(bakPath, &loadedPayload)) {
+    } else if (ReadSaveFile(bakPath, &loadedPayload, &loadedVer, &loadedFlags)) {
         sPayload = loadedPayload;
+        sFlags = loadedFlags;
         sDirty = true; // Mark dirty so primary save will be re-created on next save point
         loaded = true;
         printf("[SAVE] Primary save missing or corrupted. Recovered from %s\n", bakPath);
     }
 
     if (loaded) {
+        if (loadedVer == 1) {
+            MigrateV1Milestones(&sPayload, &sDirty);
+        }
         MigrateLegacyVehicleHashes(&sPayload, &sDirty);
         SyncToLegacy();
 #ifdef __PSP__
@@ -632,7 +753,7 @@ bool PlayerInfo::Save(const char* basePath, bool force) {
 
     // 2. Validate written tmp file before modifying permanent saves
     SavePayload verifyPayload;
-    if (!ReadSaveFile(tmpPath, &verifyPayload)) {
+    if (!ReadSaveFile(tmpPath, &verifyPayload, NULL, NULL)) {
         remove(tmpPath);
         return false;
     }

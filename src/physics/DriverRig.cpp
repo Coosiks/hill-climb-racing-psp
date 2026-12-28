@@ -34,7 +34,7 @@ static void Solve2BoneIK(const b2Vec2& root, const b2Vec2& target, float l1, flo
 
 DriverRig::DriverRig()
     : mWorld(NULL), mChassis(NULL), mConfig(NULL),
-      mSeatType(SEAT_CAR), mIsHippie(false), mIsAmbulance(false), mIsElectric(false), mIsTouristBus(false), mIsTractor(false), mIsJeep(false), mIsMonsterTruck(false), mIsRaceCar(false), mIsScrewFinger(false), mUseBikeRagdoll(false), mIsOneWheeler(false), mIsDead(false),
+      mSeatType(SEAT_CAR), mIsHippie(false), mIsAmbulance(false), mIsElectric(false), mIsTouristBus(false), mIsTractor(false), mIsJeep(false), mIsMonsterTruck(false), mIsRaceCar(false), mIsScrewFinger(false), mUseBikeRagdoll(false), mIsOneWheeler(false), mIsDead(false), mIsNight(false), mIsHaunted(false), mCapeTime(0.0f), mCapeInitialized(false),
       mTorso(NULL), mHead(NULL),
       mUpperArm(NULL), mLowerArm(NULL), mUpperLeg(NULL), mLowerLeg(NULL), mShoe(NULL),
       mHipJoint(NULL), mNeckJoint(NULL), mTorsoDistJoint(NULL), mHeadDistJoint(NULL),
@@ -48,6 +48,14 @@ DriverRig::DriverRig()
       mHippieTorsoJoint(NULL), mHippieTorsoDistJoint(NULL),
       mHippieArmJoint(NULL), mHippieHandJoint(NULL), mHippieLegJoint(NULL),
       mPassengerCount(0) {
+    for (int i = 0; i < CAPE_NODES; ++i) {
+        mCapeTop[i].SetZero();
+        mCapePrevTop[i].SetZero();
+        mCapeBot[i].SetZero();
+        mCapePrevBot[i].SetZero();
+        mCapeRenderPrevTop[i].SetZero();
+        mCapeRenderPrevBot[i].SetZero();
+    }
     for (int i = 0; i < MAX_PASSENGERS; ++i) {
         mPassengers[i].active = false;
         mPassengers[i].neckBroken = false;
@@ -85,7 +93,15 @@ void DriverRig::Destroy() {
         if (mHippieArmJoint)       { mWorld->DestroyJoint(mHippieArmJoint);       mHippieArmJoint = NULL; }
         if (mHippieTorsoDistJoint) { mWorld->DestroyJoint(mHippieTorsoDistJoint); mHippieTorsoDistJoint = NULL; }
         if (mHippieTorsoJoint)     { mWorld->DestroyJoint(mHippieTorsoJoint);     mHippieTorsoJoint = NULL; }
-        for (int i = 0; i < MAX_PASSENGERS; ++i) {
+        for (int i = 0; i < CAPE_NODES; ++i) {
+        mCapeTop[i].SetZero();
+        mCapePrevTop[i].SetZero();
+        mCapeBot[i].SetZero();
+        mCapePrevBot[i].SetZero();
+        mCapeRenderPrevTop[i].SetZero();
+        mCapeRenderPrevBot[i].SetZero();
+    }
+    for (int i = 0; i < MAX_PASSENGERS; ++i) {
             if (mPassengers[i].torsoDistJoint) {
                 mWorld->DestroyJoint(mPassengers[i].torsoDistJoint);
                 mPassengers[i].torsoDistJoint = NULL;
@@ -163,20 +179,266 @@ void DriverRig::LoadTextures() {
     }
 
     if (mSeatType == SEAT_BIKE || mSeatType == SEAT_OPEN_STAND) {
-        mTexBody.LoadPNG("assets/bike-driver-body.png");
-        mTexArmUpper.LoadPNG("assets/bike-driver-hand-part1.png");
-        mTexArmLower.LoadPNG("assets/bike-driver-hand-part2.png");
-        mTexLegUpper.LoadPNG("assets/bike-driver-leg-part1.png");
-        mTexLegLower.LoadPNG("assets/bike-driver-leg-part2.png");
-        if (mTexLegUpper.GetWidth() == 0 || mTexLegLower.GetWidth() == 0) {
-            mTexLegs.LoadPNG("assets/bike-driver-leg-full.png");
+        if (mIsHaunted) {
+            if (!mTexBody.LoadPNG("assets/bike-driver-body-vampire.png"))        mTexBody.LoadPNG("assets/bike-driver-body.png");
+            if (!mTexArmUpper.LoadPNG("assets/bike-driver-hand-part1-vampire.png")) mTexArmUpper.LoadPNG("assets/bike-driver-hand-part1.png");
+            if (!mTexArmLower.LoadPNG("assets/bike-driver-hand-part2-vampire.png")) mTexArmLower.LoadPNG("assets/bike-driver-hand-part2.png");
+            if (!mTexLegUpper.LoadPNG("assets/bike-driver-leg-part1-vampire.png"))  mTexLegUpper.LoadPNG("assets/bike-driver-leg-part1.png");
+            if (!mTexLegLower.LoadPNG("assets/bike-driver-leg-part2-vampire.png"))  mTexLegLower.LoadPNG("assets/bike-driver-leg-part2.png");
+            if (mTexLegUpper.GetWidth() == 0 || mTexLegLower.GetWidth() == 0) {
+                if (!mTexLegs.LoadPNG("assets/bike-driver-leg-full-vampire.png"))   mTexLegs.LoadPNG("assets/bike-driver-leg-full.png");
+            }
+            if (!mTexShoe.LoadPNG("assets/bike-driver-leg-shoe-vampire.png"))   mTexShoe.LoadPNG("assets/bike-driver-leg-shoe.png");
+            if (!mTexHead.LoadPNG("assets/driver-head-vampire.png"))            mTexHead.LoadPNG("assets/driver-head.png");
+        } else {
+            mTexBody.LoadPNG("assets/bike-driver-body.png");
+            mTexArmUpper.LoadPNG("assets/bike-driver-hand-part1.png");
+            mTexArmLower.LoadPNG("assets/bike-driver-hand-part2.png");
+            mTexLegUpper.LoadPNG("assets/bike-driver-leg-part1.png");
+            mTexLegLower.LoadPNG("assets/bike-driver-leg-part2.png");
+            if (mTexLegUpper.GetWidth() == 0 || mTexLegLower.GetWidth() == 0) {
+                mTexLegs.LoadPNG("assets/bike-driver-leg-full.png");
+            }
+            mTexShoe.LoadPNG("assets/bike-driver-leg-shoe.png");
+            mTexHead.LoadPNG("assets/driver-head.png");
         }
-        mTexShoe.LoadPNG("assets/bike-driver-leg-shoe.png");
-        mTexHead.LoadPNG("assets/driver-head.png");
     } else {
-        mTexBody.LoadPNG("assets/driver-body.png");
-        mTexHead.LoadPNG("assets/driver-head.png");
+        if (mIsHaunted) {
+            if (!mTexBody.LoadPNG("assets/driver-body-vampire.png")) mTexBody.LoadPNG("assets/driver-body.png");
+            if (!mTexHead.LoadPNG("assets/driver-head-vampire.png")) mTexHead.LoadPNG("assets/driver-head.png");
+        } else {
+            mTexBody.LoadPNG("assets/driver-body.png");
+            mTexHead.LoadPNG("assets/driver-head.png");
+        }
     }
+}
+
+void DriverRig::SetNightMode(bool isNight) {
+    mIsNight = isNight;
+    if (mIsNight) {
+        if (mTexHeadLamp.GetWidth() == 0) {
+            mTexHeadLamp.LoadPNG("assets/driver-head-lamp.png");
+        }
+        if (mTexHeadLampLight.GetWidth() == 0) {
+            mTexHeadLampLight.LoadPNG("assets/driver-head-lamp-light.png");
+        }
+    }
+}
+
+void DriverRig::SetHauntedMode(bool isHaunted) {
+    bool changed = (mIsHaunted != isHaunted);
+    mIsHaunted = isHaunted;
+    mCapeInitialized = false;
+    if (mIsHaunted) {
+        if (mTexHauntedCape.GetWidth() == 0) {
+            mTexHauntedCape.LoadPNG("assets/haunted-cape.png");
+        }
+        if (changed) {
+            LoadTextures();
+        }
+    } else if (changed) {
+        LoadTextures();
+    }
+}
+
+float DriverRig::GetTorsoUprightAngle() const {
+    if (!mTorso) return 0.0f;
+    const float kPi = 3.14159265f;
+    const bool invertedTorso = (mUseBikeRagdoll || mIsOneWheeler || mIsTouristBus || mIsHippie || mIsTractor || mIsJeep ||
+                                mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || mIsAmbulance ||
+                                (mConfig && (strcmp(mConfig->id, "policecar") == 0 || strcmp(mConfig->id, "dieseltruck") == 0 ||
+                                             strcmp(mConfig->id, "rallycar") == 0 || strcmp(mConfig->id, "dunebuggy") == 0 ||
+                                             strcmp(mConfig->id, "truck") == 0 || strcmp(mConfig->id, "bigfinger") == 0 ||
+                                             strcmp(mConfig->id, "dragster") == 0)));
+    return invertedTorso ? (mTorso->GetAngle() + kPi) : mTorso->GetAngle();
+}
+
+void DriverRig::UpdateHauntedCape(float dt, const Terrain* terrain) {
+    if (!mIsHaunted || !mTorso || !mChassis || dt <= 0.0f) return;
+    const float uprightAngle = GetTorsoUprightAngle();
+    const b2Rot rot(uprightAngle);
+    const b2Vec2 torsoPos = mTorso->GetPosition();
+
+    // 1:1 libgame_x86.so Cape::Cape + updateMesh (0xc439b, 0x66490, 0x65f13..0x65f32):
+    // A[0] welded at (-0.15 - 0.08, +0.30) = (-0.23, +0.30), B[0] welded at (-0.23, +0.10)
+    const b2Vec2 anchorA0 = torsoPos + b2Mul(rot, b2Vec2(-0.23f, 0.30f));
+    const b2Vec2 anchorB0 = torsoPos + b2Mul(rot, b2Vec2(-0.23f, 0.10f));
+
+    // Exact node rest layout (0x66558..0x666bd + 0x65f13..0x65f32):
+    // A[i]: x_local = {-0.23, -0.99, -1.75, -2.55}, y_local = +0.30
+    // B[i] offsets from A[i]: (0,-0.20), (0,-0.50), (0,-0.50), (+0.60,-0.20)
+    static const float kRestAX[CAPE_NODES] = { -0.23f, -0.99f, -1.75f, -2.55f };
+    static const float kSpineLen[CAPE_NODES] = { 0.0f, 0.76f, 0.76f, 0.80f };
+    static const float kTorsoRadiusMax[CAPE_NODES] = { 0.378f, 1.034f, 1.776f, 2.568f };
+    static const float kHemFwdOff[CAPE_NODES] = { 0.0f, 0.0f, 0.0f, 0.60f };
+    static const float kHemDownOff[CAPE_NODES] = { 0.20f, 0.50f, 0.50f, 0.20f };
+    static const float kHemLen[CAPE_NODES] = { 0.20f, 0.50f, 0.50f, 0.6324555f };
+
+    if (!mCapeInitialized) {
+        for (int i = 0; i < CAPE_NODES; ++i) {
+            mCapeTop[i] = torsoPos + b2Mul(rot, b2Vec2(kRestAX[i], 0.30f));
+            mCapeBot[i] = mCapeTop[i] + b2Mul(rot, b2Vec2(kHemFwdOff[i], -kHemDownOff[i]));
+            mCapePrevTop[i] = mCapeTop[i];
+            mCapePrevBot[i] = mCapeBot[i];
+            mCapeRenderPrevTop[i] = mCapeTop[i];
+            mCapeRenderPrevBot[i] = mCapeBot[i];
+        }
+        mCapeInitialized = true;
+        return;
+    }
+
+    const b2Vec2 carVel = mChassis->GetLinearVelocity();
+    const b2Vec2 grav = mWorld ? mWorld->GetGravity() : b2Vec2(0.0f, -10.0f);
+    // Box2D linearDamping = 1.0f (0x6653f) + wind/drag (0x65d1b..0x65d49)
+    const float damp = 1.0f / (1.0f + 1.0f * dt);
+    const float dt2 = dt * dt;
+    // Aerodynamic stream behind vehicle + gentle leftward breeze (-0.004 per 60Hz frame)
+    const b2Vec2 windAccel(-carVel.x * 2.1f - 1.1f, -carVel.y * 1.1f - 0.06f);
+    const b2Vec2 totalAccel = 0.72f * grav + windAccel;
+
+    mCapeTop[0] = anchorA0;
+    mCapePrevTop[0] = anchorA0;
+    mCapeBot[0] = anchorB0;
+    mCapePrevBot[0] = anchorB0;
+
+    for (int i = 1; i < CAPE_NODES; ++i) {
+        b2Vec2 curA = mCapeTop[i];
+        b2Vec2 velA = damp * (curA - mCapePrevTop[i]);
+        mCapePrevTop[i] = curA;
+        mCapeTop[i] = curA + velA + dt2 * totalAccel;
+
+        b2Vec2 curB = mCapeBot[i];
+        b2Vec2 velB = damp * (curB - mCapePrevBot[i]);
+        mCapePrevBot[i] = curB;
+        mCapeBot[i] = curB + velB + dt2 * totalAccel;
+    }
+
+    const b2Vec2 carDown = b2Mul(rot, b2Vec2(0.0f, -1.0f));
+    for (int iter = 0; iter < 4; ++iter) {
+        mCapeTop[0] = anchorA0;
+        mCapeBot[0] = anchorB0;
+
+        // 1. Spine segment lengths (A[i-1] <-> A[i]) + radial DistanceJoint cap to torso
+        for (int i = 1; i < CAPE_NODES; ++i) {
+            b2Vec2 d = mCapeTop[i] - mCapeTop[i - 1];
+            float len = d.Length();
+            if (len > 1e-4f) {
+                float diff = (len - kSpineLen[i]) / len;
+                if (i == 1) {
+                    mCapeTop[i] -= diff * d;
+                } else {
+                    mCapeTop[i - 1] += (0.25f * diff) * d;
+                    mCapeTop[i]     -= (0.75f * diff) * d;
+                }
+            }
+            b2Vec2 rt = mCapeTop[i] - torsoPos;
+            float rLen = rt.Length();
+            if (rLen > kTorsoRadiusMax[i]) {
+                mCapeTop[i] = torsoPos + (kTorsoRadiusMax[i] / rLen) * rt;
+            }
+        }
+
+        // 2. Hem nodes B[1..3]: maintain height + swallowtail taper without twisting
+        for (int i = 1; i < CAPE_NODES; ++i) {
+            b2Vec2 seg = mCapeTop[i] - mCapeTop[i - 1];
+            float sl = seg.Length();
+            b2Vec2 backDir = (sl > 1e-4f) ? ((1.0f / sl) * seg) : b2Mul(rot, b2Vec2(-1.0f, 0.0f));
+            b2Vec2 fwdDir(-backDir.x, -backDir.y);
+            // Normal pointing toward hem side aligned consistently with vehicle down (-Y in upright torso frame)
+            b2Vec2 hemDir(-backDir.y, backDir.x);
+            if (b2Dot(hemDir, carDown) < 0.0f) {
+                hemDir.Set(backDir.y, -backDir.x);
+            }
+            b2Vec2 targetB = mCapeTop[i] + kHemFwdOff[i] * fwdDir + kHemDownOff[i] * hemDir;
+            mCapeBot[i] += 0.35f * (targetB - mCapeBot[i]);
+
+            b2Vec2 db = mCapeBot[i] - mCapeTop[i];
+            float blen = db.Length();
+            if (blen > 1e-4f) {
+                mCapeBot[i] = mCapeTop[i] + (kHemLen[i] / blen) * db;
+            }
+        }
+    }
+
+    if (terrain) {
+        for (int i = 1; i < CAPE_NODES; ++i) {
+            float floorTop = terrain->GetHeightAtX(mCapeTop[i].x) + 0.06f;
+            if (mCapeTop[i].y < floorTop) mCapeTop[i].y = floorTop;
+            float floorBot = terrain->GetHeightAtX(mCapeBot[i].x) + 0.06f;
+            if (mCapeBot[i].y < floorBot) mCapeBot[i].y = floorBot;
+        }
+    }
+}
+
+void DriverRig::RenderHauntedCape(const b2Vec2& torsoPos, float torsoAngle, float alpha) {
+    if (!mIsHaunted || mTexHauntedCape.GetWidth() == 0 || !mChassis) return;
+    const b2Rot rot(torsoAngle);
+    const b2Vec2 anchorA0 = torsoPos + b2Mul(rot, b2Vec2(-0.23f, 0.30f));
+    const b2Vec2 anchorB0 = torsoPos + b2Mul(rot, b2Vec2(-0.23f, 0.10f));
+
+    static const float kRestAX[CAPE_NODES] = { -0.23f, -0.99f, -1.75f, -2.55f };
+    static const float kHemFwdOff[CAPE_NODES] = { 0.0f, 0.0f, 0.0f, 0.60f };
+    static const float kHemDownOff[CAPE_NODES] = { 0.20f, 0.50f, 0.50f, 0.20f };
+
+    float topXs[CAPE_NODES], topYs[CAPE_NODES];
+    float botXs[CAPE_NODES], botYs[CAPE_NODES];
+
+    if (mCapeInitialized) {
+        b2Vec2 simTop0 = (1.0f - alpha) * mCapeRenderPrevTop[0] + alpha * mCapeTop[0];
+        b2Vec2 delta = anchorA0 - simTop0;
+        topXs[0] = anchorA0.x; topYs[0] = anchorA0.y;
+        botXs[0] = anchorB0.x; botYs[0] = anchorB0.y;
+        for (int i = 1; i < CAPE_NODES; ++i) {
+            b2Vec2 t = (1.0f - alpha) * mCapeRenderPrevTop[i] + alpha * mCapeTop[i] + delta;
+            b2Vec2 b = (1.0f - alpha) * mCapeRenderPrevBot[i] + alpha * mCapeBot[i] + delta;
+            topXs[i] = t.x; topYs[i] = t.y;
+            botXs[i] = b.x; botYs[i] = b.y;
+        }
+    } else {
+        for (int i = 0; i < CAPE_NODES; ++i) {
+            b2Vec2 t = torsoPos + b2Mul(rot, b2Vec2(kRestAX[i], 0.30f));
+            b2Vec2 b = t + b2Mul(rot, b2Vec2(kHemFwdOff[i], -kHemDownOff[i]));
+            topXs[i] = t.x; topYs[i] = t.y;
+            botXs[i] = b.x; botYs[i] = b.y;
+        }
+    }
+
+    // Single seamless TRIANGLE_STRIP (0x65d58..0x6607d): v=0 at top spine A[i], v=1 at bottom hem B[i], u toggles 0/1
+    Renderer2D::DrawTexturedStrip(&mTexHauntedCape, topXs, topYs, botXs, botYs, CAPE_NODES, 0xFFFFFFFFu);
+}
+
+bool DriverRig::GetHeadLampOrigin(float alpha, b2Vec2* outPos, float* outAngle) const {
+    if (!mHead || !outPos || !outAngle) return false;
+    const float kPi = 3.14159265f;
+    b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
+    float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
+    float headDrawAng = hAng + kPi;
+    float headW = mIsAmbulance ? 0.7798f : ((mConfig && strcmp(mConfig->id, "policecar") == 0) ? 0.8664f : (mIsHippie ? 0.8208f : 0.96f));
+    b2Vec2 localLamp((81.0f - 64.0f) / 128.0f * headW, (106.0f - 64.0f) / 128.0f * headW);
+    *outPos = hPos + b2Mul(b2Rot(headDrawAng), localLamp);
+    *outAngle = headDrawAng;
+    return true;
+}
+
+void DriverRig::RenderHeadLamp(const b2Vec2& headPos, float headDrawAng, float headW) {
+    if (!mIsNight) return;
+    // Keep headlamp & light glow un-tinted so they shine brightly over the 0xFF646464 night car/driver
+    const unsigned int prevTint = Renderer2D::GetSpriteTint();
+    Renderer2D::SetSpriteTint(0xFFFFFFFFu);
+    b2Rot rot(headDrawAng);
+    // Exact libgame_x86.so @ 0xc8898..0xc8a23 (driver-head.png 128x128 -> center (64,64))
+    if (mTexHeadLampLight.GetWidth() > 0) {
+        b2Vec2 localLight((178.0f - 64.0f) / 128.0f * headW, (83.0f - 64.0f) / 128.0f * headW);
+        b2Vec2 lightPos = headPos + b2Mul(rot, localLight);
+        float lightSize = 1.25f * headW; // scale 2.5 * (64/128) * headW
+        Renderer2D::DrawSprite(&mTexHeadLampLight, lightPos.x, lightPos.y, lightSize, lightSize, headDrawAng - 0.34906585f, 0xB4FFFFFF);
+    }
+    if (mTexHeadLamp.GetWidth() > 0) {
+        b2Vec2 localLamp((81.0f - 64.0f) / 128.0f * headW, (106.0f - 64.0f) / 128.0f * headW);
+        b2Vec2 lampPos = headPos + b2Mul(rot, localLamp);
+        Renderer2D::DrawSprite(&mTexHeadLamp, lampPos.x, lampPos.y, headW, headW * 0.25f, headDrawAng + 0.26179939f);
+    }
+    Renderer2D::SetSpriteTint(prevTint);
 }
 
 void DriverRig::InitPassengers(const b2Vec2& startPos) {
@@ -1370,6 +1632,12 @@ void DriverRig::CapturePreviousTransforms() {
     if (mHippieArm)   { mPrevHippieArm.position   = mHippieArm->GetPosition();   mPrevHippieArm.angle   = mHippieArm->GetAngle(); }
     if (mHippieHand)  { mPrevHippieHand.position  = mHippieHand->GetPosition();  mPrevHippieHand.angle  = mHippieHand->GetAngle(); }
     if (mHippieLeg)   { mPrevHippieLeg.position   = mHippieLeg->GetPosition();   mPrevHippieLeg.angle   = mHippieLeg->GetAngle(); }
+    if (mIsHaunted && mCapeInitialized) {
+        for (int i = 0; i < CAPE_NODES; ++i) {
+            mCapeRenderPrevTop[i] = mCapeTop[i];
+            mCapeRenderPrevBot[i] = mCapeBot[i];
+        }
+    }
 }
 
 void DriverRig::UpdatePassengers(float dt, const b2Vec2& chassisAccel, const Terrain* terrain) {
@@ -1452,6 +1720,10 @@ void DriverRig::UpdatePassengers(float dt, const b2Vec2& chassisAccel, const Ter
 
 void DriverRig::Update(float dt, bool throttleActive, bool brakeActive, const Terrain* terrain) {
     if (!mChassis || dt <= 0.0f) return;
+    if (mIsHaunted) {
+        mCapeTime += dt;
+        UpdateHauntedCape(dt, terrain);
+    }
 
     b2Vec2 curVel = mChassis->GetLinearVelocity();
     b2Vec2 chassisAccel = (1.0f / dt) * (curVel - mPrevChassisVel);
@@ -1717,9 +1989,26 @@ void DriverRig::RenderBikeRagdoll(float alpha) {
         Renderer2D::DrawSprite(&tex, drawPos.x, drawPos.y, w, h, drawAng);
     };
 
-    // Exact 1:1 libgame.so sprite order (0x0d54a6..0x0d5790)
-    drawPart(mTexHead,     mHead,     mPrevHead,     0.96f,     0.96f,     kPi,  0.0f,   0.0f);
-    drawPart(mTexBody,     mTorso,    mPrevTorso,    0.513f,    0.96387f,  kPi,  1.0f, -13.0f);
+    // Global Renderer2D::SetSpriteTint(0xFF646464) in PlayerCar::Render already applies single 1:1 night tint (0xc8854)
+    const uint32_t driverTint = 0xFFFFFFFFu;
+    if (mHead && mTexHead.GetWidth() > 0) {
+        b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
+        float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
+        float headDrawAng = hAng + kPi;
+        Renderer2D::DrawSprite(&mTexHead, hPos.x, hPos.y, 0.96f, 0.96f, headDrawAng, driverTint);
+        RenderHeadLamp(hPos, headDrawAng, 0.96f);
+    }
+    if (mTorso && mTexBody.GetWidth() > 0) {
+        b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
+        float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
+        float drawAng = tAng + kPi;
+        RenderHauntedCape(tPos, tAng + kPi, alpha);
+        float texW = (float)mTexBody.GetWidth();
+        float texH = (float)mTexBody.GetHeight();
+        b2Vec2 localOff(1.0f * (0.513f / texW), -13.0f * (0.96387f / texH));
+        b2Vec2 drawPos = tPos + b2Mul(b2Rot(drawAng), localOff);
+        Renderer2D::DrawSprite(&mTexBody, drawPos.x, drawPos.y, 0.513f, 0.96387f, drawAng, driverTint);
+    }
     drawPart(mTexLegUpper, mUpperLeg, mPrevUpperLeg, 0.315f,    0.858f,    0.0f, 0.0f,  mBikeLegPart1YOff);
     drawPart(mTexShoe,     mShoe,     mPrevShoe,     0.60f,     0.48f,     0.0f, 0.0f, -10.0f);
     drawPart(mTexLegLower, mLowerLeg, mPrevLowerLeg, 0.315f,    0.78f,     0.0f, 0.0f,   0.0f);
@@ -1748,7 +2037,8 @@ void DriverRig::RenderOneWheelerRagdoll(float alpha, bool foregroundOnly) {
         return;
     }
 
-    // Head pivot-anchored to live neck joint for zero detachment
+    // Global Renderer2D::SetSpriteTint(0xFF646464) in PlayerCar::Render already applies single 1:1 night tint (0xc8854)
+    const uint32_t driverTint = 0xFFFFFFFFu;
     if (mHead && mTorso && mTexHead.GetWidth() > 0) {
         b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
         float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
@@ -1756,10 +2046,16 @@ void DriverRig::RenderOneWheelerRagdoll(float alpha, bool foregroundOnly) {
         float headDrawAng = hAng + kPi;
         b2Vec2 neckAnchor = tPos + b2Mul(b2Rot(tAng), b2Vec2(0.0f, -0.30f));
         b2Vec2 headCenter = neckAnchor + b2Mul(b2Rot(hAng), b2Vec2(0.0f, -0.30f));
-        Renderer2D::DrawSprite(&mTexHead, headCenter.x, headCenter.y, 0.96f, 0.96f, headDrawAng);
+        Renderer2D::DrawSprite(&mTexHead, headCenter.x, headCenter.y, 0.96f, 0.96f, headDrawAng, driverTint);
+        RenderHeadLamp(headCenter, headDrawAng, 0.96f);
     }
 
     // Exact 1:1 libgame.so sprite order & offsets (behind chassis & wheel)
+    if (mTorso) {
+        b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
+        float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
+        RenderHauntedCape(tPos, tAng + kPi, alpha);
+    }
     drawPart(mTexBody,     mTorso,    mPrevTorso,    0.5016f,   1.083f,    kPi,  1.0f, -15.0f);
     drawPart(mTexLegUpper, mUpperLeg, mPrevUpperLeg, 0.3675f,   0.78f,     0.0f, 0.0f, -15.0f);
     drawPart(mTexLegLower, mLowerLeg, mPrevLowerLeg, 0.3675f,   0.78f,     0.0f, 0.0f, -15.0f);
@@ -2011,27 +2307,31 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
     const bool isNewCar = (mConfig && (strcmp(mConfig->id, "dunebuggy") == 0 || strcmp(mConfig->id, "truck") == 0 || strcmp(mConfig->id, "bigfinger") == 0 || strcmp(mConfig->id, "dragster") == 0));
     if (mIsTouristBus || mIsHippie || mIsTractor || mIsJeep || mIsMonsterTruck || mIsRaceCar || mIsScrewFinger || mIsElectric || isPoliceCar || mIsAmbulance || isDieselTruck || isRallyCar || isNewCar) {
         const float kPi = 3.14159265f;
+        // Global Renderer2D::SetSpriteTint(0xFF646464) in PlayerCar::Render already applies single 1:1 night tint (0xc8854)
+        const uint32_t driverTint = 0xFFFFFFFFu;
         if (mHead && mTexHead.GetWidth() > 0) {
             b2Vec2 hPos = (1.0f - alpha) * mPrevHead.position + alpha * mHead->GetPosition();
             float hAng = LerpAngleRig(mPrevHead.angle, mHead->GetAngle(), alpha);
             float headDrawAng = hAng + kPi;
             float hw = mIsAmbulance ? 0.7798f : (isPoliceCar ? 0.8664f : (mIsHippie ? 0.8208f : 0.96f));
-            Renderer2D::DrawSprite(&mTexHead, hPos.x, hPos.y, hw, hw, headDrawAng);
+            Renderer2D::DrawSprite(&mTexHead, hPos.x, hPos.y, hw, hw, headDrawAng, driverTint);
+            RenderHeadLamp(hPos, headDrawAng, hw);
         }
         if (mTorso && mTexBody.GetWidth() > 0) {
             b2Vec2 tPos = (1.0f - alpha) * mPrevTorso.position + alpha * mTorso->GetPosition();
             float tAng = LerpAngleRig(mPrevTorso.angle, mTorso->GetAngle(), alpha);
             float drawAng = tAng + kPi;
+            RenderHauntedCape(tPos, drawAng, alpha);
             float bodySize = mIsAmbulance ? 0.6667f : (isPoliceCar ? 0.8231f : (mIsHippie ? 0.7871f : 0.969f));
             float tw = bodySize;
             float th = bodySize;
             float texW = (float)mTexBody.GetWidth();
             float texH = (float)mTexBody.GetHeight();
-            float xOff = mIsHippie ? 29.0f : 37.0f;
-            float yOff = mIsAmbulance ? 10.0f : -9.0f;
+            float xOff = mIsHaunted ? 14.0f : (mIsHippie ? 29.0f : 37.0f);
+            float yOff = mIsHaunted ? 12.0f : (mIsAmbulance ? 10.0f : -9.0f);
             b2Vec2 localOff(xOff * (tw / texW), yOff * (th / texH));
             b2Vec2 drawBodyPos = tPos + b2Mul(b2Rot(drawAng), localOff);
-            Renderer2D::DrawSprite(&mTexBody, drawBodyPos.x, drawBodyPos.y, tw, th, drawAng);
+            Renderer2D::DrawSprite(&mTexBody, drawBodyPos.x, drawBodyPos.y, tw, th, drawAng, driverTint);
         }
         return;
     }
@@ -2072,8 +2372,10 @@ void DriverRig::Render(float alpha, const b2Vec2& chassisPos, float chassisAngle
     }
 
     if (mSeatType == SEAT_BIKE) {
+        RenderHauntedCape(torsoPos, torsoAngle, alpha);
         RenderBikeIK(chassisPos, chassisAngle, torsoPos, torsoAngle, headSize);
     } else {
+        RenderHauntedCape(torsoPos, torsoAngle, alpha);
         float tSize = torsoSize;
         // Collar in driver-body.png sits at (-0.21*tSize, +0.39*tSize) from sprite center
         b2Vec2 drawTorsoPos = neckFromTorso + b2Mul(tRot, b2Vec2(0.21f * tSize, -0.39f * tSize));

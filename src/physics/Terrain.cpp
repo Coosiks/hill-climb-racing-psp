@@ -2,6 +2,7 @@
 #include "PhysicsWorld.h"
 #include "audio/AudioEngine.h"
 #include "core/Config.h"
+#include "graphics/ParticleSystem.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -20,11 +21,127 @@ static inline float clampf(float v, float lo, float hi) {
     return v;
 }
 
-static inline double ApplyBridgeChasmDip(float x, double h, double depth, double yStart, double yEnd) {
-    float modX = fmodf(x, 120.0f);
-    if (modX < 0.0f) modX += 120.0f;
-    if (x >= 30.0f && modX >= 39.0f && modX <= 51.0f) {
-        double u = (double)(modX - 39.0f) / 12.0;
+// 1:1 libgame_x86.so Stage surface visual params:
+// vt[0x38] = u_textureScale (s), vt[0x3c] = u_textureWidthScale (w), vt[0xc0] = u_heightOffset (off)
+struct StageSurfaceVisualDef {
+    float texScale;
+    float texWidthScale;
+    float heightOffset;
+};
+
+static const StageSurfaceVisualDef kStageSurfaceVisual[STAGE_COUNT] = {
+    /* STAGE_COUNTRYSIDE   */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_DESERT        */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_ARCTIC        */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_MOON          */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_HIGHWAY       */ { 1.0f, 0.5f,  0.285f },
+    /* STAGE_CAVE          */ { 0.5f, 0.5f, -0.115f },
+    /* STAGE_MARS          */ { 0.5f, 0.5f, -0.115f },
+    /* STAGE_FOREST        */ { 1.0f, 0.5f,  0.1f   },
+    /* STAGE_MOUNTAIN      */ { 0.5f, 0.5f, -0.115f },
+    /* STAGE_MUDPOOL       */ { 1.0f, 0.5f, -0.125f },
+    /* STAGE_XMAS          */ { 2.0f, 1.0f,  0.0f   },
+    /* STAGE_ALIENPLANET   */ { 0.5f, 0.5f, -0.125f },
+    /* STAGE_ARCTICCAVE    */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_VOLCANO       */ { 0.5f, 0.5f, -0.115f },
+    /* STAGE_BEACH         */ { 1.0f, 0.5f,  0.0f   },
+    /* STAGE_ROLLERCOASTER */ { 3.0f, 3.0f,  0.56f  },
+    /* STAGE_NIGHT         */ { 0.5f, 0.5f, -0.05f  },
+    /* STAGE_ROOFTOPS      */ { 1.0f, 1.0f, -0.25f  },
+    /* STAGE_HAUNTED       */ { 1.0f, 1.0f,  0.05f  },
+    /* STAGE_NORTHPOLE     */ { 1.0f, 1.0f,  0.05f  }
+};
+
+static inline float GetLiquidPitStep(StageType st, float curX) {
+    if (st == STAGE_BEACH) {
+        return (sinf(curX / 10.0f) * 0.5f + 1.5f) * 70.0f; // vt[0x14] @ 0x1423fe (70..140m)
+    }
+    return (sinf(curX / 12.7621f) + 2.0f) * 70.0f; // vt[0x14] @ 0x142460 / 0x1424b2 (70..210m)
+}
+
+static inline float GetBridgeStep(float curX) {
+    return (sinf(curX / 12.7621f) + 2.0f) * 70.0f; // vt[0x10] @ 0x142838 (70..210m)
+}
+
+bool Terrain::FindLiquidPitSpanAt(StageType st, float x, float* outStart, float* outEnd) {
+    if (x < 110.0f) return false;
+    float cur = 110.0f; // Exact libgame_x86.so GameComponentProvider @ 0x6daa0 (0x42dc0000)
+    for (int i = 0; i < 256; ++i) {
+        float width = 20.0f + 5.0f * sinf((float)i * 2.172f); // 15..25m @ 0x6dbfd..0x6dc2d
+        if (x >= cur && x <= cur + width) {
+            if (outStart) *outStart = cur;
+            if (outEnd)   *outEnd   = cur + width;
+            return true;
+        }
+        if (cur > x) return false;
+        float step = GetLiquidPitStep(st, cur);
+        if (step < 70.0f) step = 70.0f;
+        cur += step;
+    }
+    return false;
+}
+
+bool Terrain::FindLiquidPitSpanInRange(StageType st, float startX, float endX, float* outStart, float* outEnd) {
+    if (endX < 110.0f) return false;
+    float cur = 110.0f; // Exact libgame_x86.so GameComponentProvider @ 0x6daa0
+    for (int i = 0; i < 256; ++i) {
+        float width = 20.0f + 5.0f * sinf((float)i * 2.172f); // 15..25m @ 0x6dbfd..0x6dc2d
+        float s0 = cur;
+        float s1 = cur + width;
+        if (s0 > endX) return false;
+        if (s1 >= startX && s0 <= endX) {
+            if (outStart) *outStart = s0;
+            if (outEnd)   *outEnd   = s1;
+            return true;
+        }
+        float step = GetLiquidPitStep(st, cur);
+        if (step < 70.0f) step = 70.0f;
+        cur += step;
+    }
+    return false;
+}
+
+bool Terrain::FindBridgeSpanAt(float x, float* outStart, float* outEnd) {
+    if (x < 120.0f) return false;
+    float cur = 120.0f; // Exact libgame_x86.so GameComponentProvider @ 0x6da8f (0x42f00000)
+    for (int i = 0; i < 256; ++i) {
+        float width = 13.0f + 5.0f * sinf((float)i * 2.172f); // 8..18m @ 0x6dbc2..0x6dbf2
+        if (x >= cur && x <= cur + width) {
+            if (outStart) *outStart = cur;
+            if (outEnd)   *outEnd   = cur + width;
+            return true;
+        }
+        if (cur > x) return false;
+        float step = GetBridgeStep(cur);
+        if (step < 70.0f) step = 70.0f;
+        cur += step;
+    }
+    return false;
+}
+
+bool Terrain::FindBridgeSpanInRange(float startX, float endX, float* outStart, float* outEnd) {
+    if (endX < 120.0f) return false;
+    float cur = 120.0f; // Exact libgame_x86.so GameComponentProvider @ 0x6da8f
+    for (int i = 0; i < 256; ++i) {
+        float width = 13.0f + 5.0f * sinf((float)i * 2.172f); // 8..18m @ 0x6dbc2..0x6dbf2
+        float s0 = cur;
+        float s1 = cur + width;
+        if (s0 > endX) return false;
+        if (s1 >= startX && s0 <= endX) {
+            if (outStart) *outStart = s0;
+            if (outEnd)   *outEnd   = s1;
+            return true;
+        }
+        float step = GetBridgeStep(cur);
+        if (step < 70.0f) step = 70.0f;
+        cur += step;
+    }
+    return false;
+}
+
+static inline double ApplySpanChasmDip(float x, float s0, float s1, double h, double yStart, double yEnd) {
+    if (x >= s0 && x <= s1 && s1 > s0) {
+        double u = (double)(x - s0) / (double)(s1 - s0);
         double bridgeLine = yStart + (yEnd - yStart) * u;
         if (h > bridgeLine) h = bridgeLine;
         double s = sin(u * 3.14159265358979323846);
@@ -39,12 +156,16 @@ static inline double clampd(double v, double lo, double hi) {
     return v;
 }
 
-static inline double ApplyMudBasinDip(float x, double h, float startOff, float endOff, double depth) {
-    float modX = fmodf(x, 60.0f);
-    if (modX < 0.0f) modX += 60.0f;
-    if (x >= 15.0f && modX >= startOff && modX <= endOff) {
-        double u = (double)(modX - startOff) / (double)(endOff - startOff);
-        h -= sin(u * 3.14159265358979323846) * depth;
+static inline double ApplySpanLiquidBasinDip(float x, float s0, float s1, double h, double depth) {
+    if (x >= s0 && x <= s1 && s1 > s0) {
+        double u = (double)(x - s0) / (double)(s1 - s0);
+        if (u <= 0.0 || u >= 1.0) return h;
+        double s = sin(u * 3.1415);
+        if (s <= 0.0) return h;
+        double edge = pow(s, 2.75) * 9.0;
+        if (edge > 1.0) edge = 1.0;
+        double dip = depth * pow(s, 1.25) * edge;
+        h -= dip;
     }
     return h;
 }
@@ -57,9 +178,9 @@ static float GetStageCoinSpawnMult(int stageType) { // vt[0xa8]
         case STAGE_ARCTIC:        return 1.95f;
         case STAGE_MOON:          return 1.95f;
         case STAGE_HIGHWAY:       return 1.15f;
-        case STAGE_CAVE:          return 0.40f;
-        case STAGE_MARS:          return 1.70f;
-        case STAGE_FOREST:        return 1.70f;
+        case STAGE_CAVE:          return 1.70f;
+        case STAGE_MARS:
+        case STAGE_FOREST:
         case STAGE_MOUNTAIN:      return 1.70f;
         case STAGE_MUDPOOL:       return 1.25f;
         case STAGE_XMAS:          return 1.25f;
@@ -69,7 +190,7 @@ static float GetStageCoinSpawnMult(int stageType) { // vt[0xa8]
         case STAGE_BEACH:         return 1.15f;
         case STAGE_ROLLERCOASTER: return 1.25f;
         case STAGE_NIGHT:         return 1.25f;
-        case STAGE_ROOFTOPS:      return 1.40f;
+        case STAGE_ROOFTOPS:      return 1.25f;
         case STAGE_HAUNTED:       return 1.50f;
         case STAGE_NORTHPOLE:     return 0.10f;
         default:                  return 1.25f;
@@ -82,12 +203,12 @@ static float GetStageCoinSampleOffset(int stageType) { // vt[0xac]
 
 static float GetStageCoinYOffset(int stageType) { // vt[0x120]
     switch (stageType) {
-        case STAGE_CAVE:       return 1.70f;
+        case STAGE_CAVE:
         case STAGE_MARS:
-        case STAGE_MOUNTAIN:
         case STAGE_ARCTICCAVE:
         case STAGE_VOLCANO:    return -0.50f;
-        default:               return 0.0f;
+        case STAGE_ROOFTOPS:   return  2.00f;
+        default:               return  0.0f;
     }
 }
 
@@ -95,7 +216,7 @@ static int GetStageFuelIntervalSegs(int stageType, int n) { // vt[0xc4](n) in 30
     int segs = 3;
     switch (stageType) {
         case STAGE_CAVE:
-            segs = (n <= 9) ? 4 : (int)((float)n * 0.2f + 4.0f);
+            segs = 5 - (n % 3); // 1:1 0x13f4e0
             break;
         case STAGE_ARCTIC:
         case STAGE_ARCTICCAVE:
@@ -108,7 +229,7 @@ static int GetStageFuelIntervalSegs(int stageType, int n) { // vt[0xc4](n) in 30
             segs = (n * 5) / 4 + 5;
             break;
         case STAGE_MOUNTAIN:
-            segs = 5 - (n / 3);
+            segs = 3; // 1:1 0x13ee18
             break;
         case STAGE_MARS:
             segs = (n / 3) + 5;
@@ -123,7 +244,7 @@ static int GetStageFuelIntervalSegs(int stageType, int n) { // vt[0xc4](n) in 30
             segs = (n * 5) / 4 + 6;
             break;
         case STAGE_ROOFTOPS:
-            segs = (int)((float)n / 3.0f + 3.0f);
+            segs = (int)((float)(2 * n) / 3.0f + 3.0f); // 1:1 0x13ffbe
             break;
         case STAGE_HAUNTED:
         case STAGE_NORTHPOLE:
@@ -142,9 +263,12 @@ Terrain::Terrain(b2World* world, StageType stageType)
       mFuelSpawnCount(0), mFuelSegCounter(0), mFuelIntervalSegments(3),
       mQueueHead(0), mQueueTail(0), mQueueCount(0),
       mStgParallaxCount(0), mStgZoneCount(0), mStgPropDefCount(0), mStgObstacleCount(0),
-      mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f),
-      mObstTexCount(0), mTreeAnchorBody(NULL), mNextTreeSpawnX(22.0f), mTreeCrashCooldown(0.0f), mTreeSpawnCounter(0),
-      mIceAnchorBody(NULL), mNextIceClusterX(32.0f), mIceCrackCooldown(0.0f) {
+      mPropTexCount(0), mBestDistanceMeters(0.0f), mAnimTime(0.0f), mLavaSteamAccum(0.0f), mChimneySmokeAccum(0.0f),
+      mObstTexCount(0), mTreeAnchorBody(NULL),
+      mNextTreeSpawnX((stageType == STAGE_XMAS) ? 125.0f : 30.0f), // Exact libgame_x86.so vt[0xf4] (0x71c87)
+      mTreeCrashCooldown(0.0f), mTreeSpawnCounter(0), mTreeClusterCount(0), mTreeClusterIndex(0),
+      mIceAnchorBody(NULL), mNextIceClusterX(30.0f), mIceCrackCooldown(0.0f),
+      mIceClusterCount(0), mIceClusterIndex(0), mIceSpawnOrdinal(0), mIceRngState(0x1337BEEFu) {
     for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
         mPresents[i].active = false;
         mPresents[i].size = 0.80f;
@@ -157,8 +281,13 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mIceShards[i].ghosted = false;
         mIceShards[i].x = 0.0f;
         mIceShards[i].y = 0.0f;
-        mIceShards[i].width = 0.55f;
-        mIceShards[i].height = 1.45f;
+        mIceShards[i].baseScale = 1.75f;
+        mIceShards[i].segCount = 0;
+        mIceShards[i].physSegCount = 0;
+        for (int k = 0; k < 4; ++k) {
+            mIceShards[i].segW[k] = 0.0f;
+            mIceShards[i].segH[k] = 0.0f;
+        }
         mIceShards[i].fallenTimer = 0.0f;
         mIceShards[i].body = NULL;
         mIceShards[i].joint = NULL;
@@ -168,7 +297,31 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mMudCache[i].count = 0;
         mMudCache[i].minFloorY = 0.0f;
     }
+    mPitCount = 0;
+    mNextPitX = 110.0f;
+    mLoopCount = 0;
+    mNextLoopX = 260.0f + ((sinf(260.0f / 7.76214f) + 2.0f) * 70.0f);
+    mActiveLoopIdx = -1;
+    mLoopExitState = false;
+    mLoopTopReached = false;
+    mPendingLoopBonusCoins = 0;
+    mLoopBodyShared = NULL;
+    mLoopBodyEntry = NULL;
+    mLoopBodyExit = NULL;
+    mBuildingCount = 0;
+    mNextBuildingX = -20.0f;
+    for (int i = 0; i < MAX_ACTIVE_BUILDINGS; ++i) {
+        mActiveBuildings[i].buildingIdx = -1;
+        mActiveBuildings[i].body = NULL;
+        mActiveBuildings[i].rampBody = NULL;
+    }
+    for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+        mActivePlanks[p].buildingIdx = -1;
+        mActivePlanks[p].body = NULL;
+        mActivePlanks[p].x0 = mActivePlanks[p].y0 = mActivePlanks[p].x1 = mActivePlanks[p].y1 = 0.0f;
+    }
 
+    for (int i = 0; i < 8; ++i) mBrokenTreeBits[i] = 0ULL;
     for (int i = 0; i < MAX_FOREST_TREES; ++i) {
         mForestTrees[i].active = false;
         mForestTrees[i].isBackground = false;
@@ -182,6 +335,8 @@ Terrain::Terrain(b2World* world, StageType stageType)
             mForestTrees[i].parts[p].revJoint = NULL;
             mForestTrees[i].parts[p].distJoint = NULL;
             mForestTrees[i].parts[p].broken = false;
+            mForestTrees[i].parts[p].fading = false;
+            mForestTrees[i].parts[p].life = 0.0f;
         }
     }
     for (int s = 0; s < MAX_PHYS_TREES; ++s) {
@@ -225,7 +380,7 @@ Terrain::Terrain(b2World* world, StageType stageType)
         mStageConfig = &Config::Stages[STAGE_COUNTRYSIDE];
     }
 
-    mLastItemSpawnX = 30.0f; // Exact libgame_x86.so init @ 0x71cd6 (carStartX + vt[0xb4])
+    mLastItemSpawnX = (mStageType == STAGE_ROOFTOPS) ? 61.0f : 30.0f; // Exact libgame_x86.so vt[0xb4] (0x71cd6)
     mFuelSpawnCount = 0;
     mFuelSegCounter = 0;
     mFuelIntervalSegments = GetStageFuelIntervalSegs(mStageType, 0);
@@ -254,8 +409,8 @@ Terrain::Terrain(b2World* world, StageType stageType)
         }
     }
 
-    // Collectibles & scenic record flag (Xmas uses chocolate coins extracted 1:1 from APK atlas/coins.png)
-    if (mStageType == STAGE_XMAS) {
+    // Collectibles & scenic record flag (Xmas & Northpole use chocolate coins @ 0x696d1)
+    if (mStageType == STAGE_XMAS || mStageType == STAGE_NORTHPOLE) {
         if (!mTexCoin5.LoadPNG("assets/Coin5-xmas.png"))     mTexCoin5.LoadPNG("assets/Coin5.png");
         if (!mTexCoin25.LoadPNG("assets/Coin25-xmas.png"))   mTexCoin25.LoadPNG("assets/Coin25.png");
         if (!mTexCoin100.LoadPNG("assets/Coin100-xmas.png")) mTexCoin100.LoadPNG("assets/Coin100.png");
@@ -283,12 +438,49 @@ Terrain::Terrain(b2World* world, StageType stageType)
     } else if (mStageType == STAGE_ARCTICCAVE) {
         mTexIceShard.LoadPNG("assets/iceshard.png");
     } else if (mStageType == STAGE_HAUNTED) {
-        mTexStageDecor.LoadPNG("assets/bat0.png");
+        mTexHauntedAtlas.LoadPNG("assets/atlas/haunted.png");
+        mTexSkeletonAtlas.LoadPNG("assets/atlas/skeleton.png");
+        mTexHauntedLightning.LoadPNG("assets/haunted-lightning.png");
+        mTexHauntedLightningTarget.LoadPNG("assets/haunted-lightning-target.png");
+        mTexHauntedLightningTarget2.LoadPNG("assets/haunted-lightning-target2.png");
+#ifndef HCR_HEADLESS_SNAPSHOT
+        ParticleSystem::LoadPumpkinTexture();
+#endif
     } else if (mStageType == STAGE_ROOFTOPS) {
-        mTexRooftopWall.LoadPNG("assets/building-01-body.png");
-        mTexStageDecor.LoadPNG("assets/building-01-roof.png");
+        mTexBldgBody[0].LoadPNG("assets/building-01-body.png");
+        mTexBldgEdge[0].LoadPNG("assets/building-01-edge.png");
+        mTexBldgRoof[0].LoadPNG("assets/building-01-roof.png");
+        mTexBldgRoofEdge[0].LoadPNG("assets/building-01-roof-edge.png");
+        mTexBldgBody[1].LoadPNG("assets/building-02-body.png");
+        mTexBldgEdge[1].LoadPNG("assets/building-02-edge.png");
+        mTexBldgRoof[1].LoadPNG("assets/building-02-roof.png");
+        mTexBldgRoofEdge[1].LoadPNG("assets/building-02-roof-edge.png");
+        mTexBldgRamp.LoadPNG("assets/building-ramp.png");
+        mTexBldgChimney.LoadPNG("assets/building-chimney.png");
+        if (mTexBridge.GetWidth() <= 0) {
+            mTexBridge.LoadPNG("assets/BridgeWoodBlock.png");
+        }
     } else if (mStageType == STAGE_ROLLERCOASTER) {
-        mTexStageDecor.LoadPNG("assets/terrain-rollercoaster.png");
+        mTexLoopBlock.LoadPNG("assets/LoopBlock.png");
+    } else if (mStageType == STAGE_NORTHPOLE) {
+        mTexWorkshopIn.LoadPNG("assets/workshop-in.png");
+        mTexWorkshopOut.LoadPNG("assets/workshop-out.png");
+        mTexSignNorthpole.LoadPNG("assets/sign-northpole.png");
+        mTexPackageRed.LoadPNG("assets/package.png");
+        mTexPackageGreen.LoadPNG("assets/package_green.png");
+        mTexBldgBody[0].LoadPNG("assets/building-01-body.png");
+        mTexBldgEdge[0].LoadPNG("assets/building-01-edge.png");
+        mTexBldgRoof[0].LoadPNG("assets/building-01-roof.png");
+        mTexBldgRoofEdge[0].LoadPNG("assets/building-01-roof-edge.png");
+        mTexBldgBody[1].LoadPNG("assets/building-02-body.png");
+        mTexBldgEdge[1].LoadPNG("assets/building-02-edge.png");
+        mTexBldgRoof[1].LoadPNG("assets/building-02-roof.png");
+        mTexBldgRoofEdge[1].LoadPNG("assets/building-02-roof-edge.png");
+        mTexBldgRamp.LoadPNG("assets/building-ramp.png");
+        mTexBldgChimney.LoadPNG("assets/building-chimney.png");
+        if (mTexBridge.GetWidth() <= 0) {
+            mTexBridge.LoadPNG("assets/BridgeWoodBlock.png");
+        }
     }
     LoadStageBinary();
 #if defined(__PSP__)
@@ -301,6 +493,9 @@ Terrain::Terrain(b2World* world, StageType stageType)
     InitForestTreePool();
     InitPresentPool();
     InitIceShardPool();
+    InitRooftopsPool();
+    InitHauntedPool();
+    InitNorthpolePool();
     UpdateChunkWindow(0);
     // Synchronously generate initial loading window: chunks -1, 0, 1, 2
     for (int i = 0; i < NUM_CHUNK_SLOTS; ++i) {
@@ -382,10 +577,9 @@ void Terrain::SpawnObstaclesForChunk(int chunkIndex) {
             const StgObstacleDef& def = mStgObstacles[o];
             float wx = (float)k * period + def.x;
             if (wx < chunkStart || wx >= chunkEnd || wx < 20.0f) continue;
-            if (mStageConfig && mStageConfig->has_bridges == 1 && wx >= 30.0f) {
-                float bm = fmodf(wx, 120.0f);
-                if (bm < 0.0f) bm += 120.0f;
-                if (bm >= 37.5f && bm <= 52.5f) continue;
+            if (mStageConfig && mStageConfig->has_bridges == 1) {
+                float bs0 = 0.0f, bs1 = 0.0f;
+                if (FindBridgeSpanInRange(wx - 1.5f, wx + 1.5f, &bs0, &bs1)) continue;
             }
 
             // Find an inactive obstacle slot (cap to preallocated 8-body pool to respect 55-body PSP budget)
@@ -664,12 +858,14 @@ void Terrain::InitForestTreePool() {
     dbd.position.Set(0.0f, -100.0f);
     dbd.active = false;
     dbd.awake = false;
-    // Exact libgame_x86.so Tree::create @ 0x159307: angularDamping = 0.0f
-    dbd.angularDamping = (mStageType == STAGE_XMAS) ? 0.0f : 0.25f;
+    // Exact libgame_x86.so Tree::create @ 0x159307: angularDamping = 0.0f for both Forest & Xmas
+    dbd.angularDamping = 0.0f;
+    const int maxPhysTrees = (mStageType == STAGE_XMAS) ? 4 : MAX_PHYS_TREES;
+    const int maxPhysParts = (mStageType == STAGE_XMAS) ? 3 : 2; // Option A: Forest 2 phys bodies (11x2=22 <= 55), Xmas 3 (4x3=12)
     for (int s = 0; s < MAX_PHYS_TREES; ++s) {
         mTreePhysSlotUsed[s] = false;
         for (int p = 0; p < MAX_TREE_PARTS; ++p) {
-            b2Body* b = mWorld->CreateBody(&dbd);
+            b2Body* b = (s < maxPhysTrees && p < maxPhysParts) ? mWorld->CreateBody(&dbd) : NULL;
             if (b) {
                 fd.shape = (p == 0) ? &trunkBox : &branchBox;
                 // Rooted trunk (p==0) attaches to separate mTreeAnchorBody instead of the chunk body,
@@ -724,6 +920,8 @@ void Terrain::ReleaseForestTree(int idx) {
             pt.body = NULL;
         }
         pt.broken = false;
+        pt.fading = false;
+        pt.life = 0.0f;
     }
     if (tr.physSlot >= 0 && tr.physSlot < MAX_PHYS_TREES) {
         mTreePhysSlotUsed[tr.physSlot] = false;
@@ -738,8 +936,9 @@ void Terrain::ActivateForestTreePhysics(int idx) {
     ForestTree& tr = mForestTrees[idx];
     if (!tr.active || tr.isBackground || tr.physSlot >= 0 || !mWorld || !mTreeAnchorBody) return;
 
+    const int maxPhysTrees = (mStageType == STAGE_XMAS) ? 4 : MAX_PHYS_TREES;
     int ps = -1;
-    for (int s = 0; s < MAX_PHYS_TREES; ++s) {
+    for (int s = 0; s < maxPhysTrees; ++s) {
         if (!mTreePhysSlotUsed[s]) { ps = s; break; }
     }
     if (ps < 0) return;
@@ -755,6 +954,8 @@ void Terrain::ActivateForestTreePhysics(int idx) {
         pt.revJoint = NULL;
         pt.distJoint = NULL;
         pt.broken = false;
+        pt.fading = false;
+        pt.life = 0.0f;
         if (!b) continue;
 
         b->SetTransform(pt.worldPos, 0.0f);
@@ -810,35 +1011,31 @@ void Terrain::ClearForestTreesForChunk(int chunkIndex) {
 }
 
 void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
+    // STAGE_FOREST uses the live camera-bounds cursor in UpdateForestTrees() (100% original step, zero pop-in)
+    if (mStageType != STAGE_XMAS) return;
     ClearForestTreesForChunk(chunkIndex);
-    if ((mStageType != STAGE_FOREST && mStageType != STAGE_XMAS) || chunkIndex < 0) return;
+    if (chunkIndex < 0) return;
     if (mTexTreeTrunk.GetWidth() <= 0 || mTexTreeBranch.GetWidth() <= 0) return;
 
     float chunkStart = (float)chunkIndex * CHUNK_WIDTH_METERS;
     float chunkEnd = chunkStart + CHUNK_WIDTH_METERS;
-    if (chunkEnd <= 22.0f) return;
+    const float minStart = 125.0f; // Exact vt[0xf4]
+    if (chunkEnd <= minStart) return;
 
     float wx = mNextTreeSpawnX;
-    if (wx < 22.0f) wx = 22.0f;
-    // If jumping to a new distant chunk (e.g. snapshot tools), start from chunkStart + 2m;
-    // if next tree simply lies in a subsequent chunk (normal Xmas 36-52m spacing), leave mNextTreeSpawnX intact.
+    if (wx < minStart) wx = minStart;
     if (wx > chunkEnd) {
-        if (mStageType == STAGE_XMAS && wx <= chunkEnd + 65.0f) return;
-        wx = fmaxf(22.0f, chunkStart + 2.0f);
+        if (wx <= chunkEnd + 65.0f) return;
+        wx = fmaxf(minStart, chunkStart + 2.0f);
     }
 
     while (wx < chunkEnd) {
-        // Exact StageChristmas @ 0x75a60..0x75ad4 (vt[0xf8]=0 -> +35.0f) + vt[0xfc] @ 0x1422f8: (cosf(x/20 + 1) + 1.1) * 8
-        float step = (mStageType == STAGE_XMAS)
-            ? (35.0f + (cosf(wx / 20.0f + 1.0f) + 1.1f) * 8.0f)
-            : fmaxf(8.5f, 11.5f + 3.5f * cosf(wx * 0.17f) + 2.5f * sinf(wx * 0.41f));
-        if (mStageType != STAGE_XMAS) {
-            float bm = fmodf(wx, 120.0f);
-            if (bm < 0.0f) bm += 120.0f;
-            if (bm >= 34.0f && bm <= 56.0f) {
-                wx += step;
-                continue;
-            }
+        // Exact StageChristmas @ 0x75a60..0x75ad4 (vt[0xf8]=0 -> +35.0f) + vt[0xfc] @ 0x1422f8
+        float step = 35.0f + (cosf(wx / 20.0f + 1.0f) + 1.1f) * 8.0f;
+        int brokenKey = ((int)floorf(wx * 0.1f)) & 511;
+        if (mBrokenTreeBits[brokenKey >> 6] & (1ULL << (brokenKey & 63))) {
+            wx += step;
+            continue;
         }
 
         int slot = -1;
@@ -847,10 +1044,8 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
         }
         if (slot < 0) break;
 
-        unsigned int h = (unsigned int)(wx * 13.7f) * 2654435761u;
-        // Original Xmas has no background pine silhouettes (verified in StageChristmas & gameplay screenshots)
-        bool isBg = (mStageType == STAGE_XMAS) ? false : ((h % 100u) < 40u);
-        float scale = 0.85f + (float)((h >> 8) & 0xFFu) / 255.0f * 0.45f;
+        bool isBg = false;
+        float scale = 0.60f;
         // Exact libgame_x86.so @ 0x758ba: rootY = min3 - 0.15f
         float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f))) - 0.15f;
 
@@ -873,31 +1068,21 @@ void Terrain::SpawnForestTreesForChunk(int chunkIndex) {
             p.revJoint = NULL;
             p.distJoint = NULL;
             p.broken = false;
+            p.fading = false;
+            p.life = 0.0f;
             p.boxHalfW = 0.225f;
-            if (mStageType == STAGE_XMAS) {
-                // Exact libgame_x86.so Tree::create @ 0x159100..0x159928 (treeType=1, 5 tiers: 3 phys + 2 visual)
-                if (i == 0) {
-                    p.boxHalfH = 0.85f;
-                    p.w = 1.305f;     // (1.0 * 0.725 - 0.0) * 1.8
-                    p.h = 2.890f;     // (2.0 * 1.70) * (1.0 * 0.85 - 0.0)
-                    p.localStepY = 1.70f;
-                } else {
-                    float p1c8 = 1.5f - 0.1f * (float)i;
-                    p.boxHalfH = 0.425f;
-                    p.w = (p1c8 * 1.45f - 0.20f * (float)i) * 1.8f; // i=1: 3.294, i=2: 2.673
-                    p.h = 1.70f * (p1c8 * 0.85f - 0.05f * (float)i); // i=1: 1.938, i=2: 1.709
-                    p.localStepY = 0.85f;
-                }
-            } else if (i == 0) {
-                p.boxHalfH = 0.425f * scale;
-                p.w = 1.45f * scale * 1.4f;
-                p.h = 1.35f * scale;
-                p.localStepY = 0.80f * scale;
+            // Exact libgame_x86.so Tree::create @ 0x159100..0x159928 (treeType=1, 5 tiers: 3 phys + 2 visual)
+            if (i == 0) {
+                p.boxHalfH = 0.85f;
+                p.w = 1.305f;
+                p.h = 2.890f;
+                p.localStepY = 1.70f;
             } else {
-                p.boxHalfH = 0.425f * scale;
-                p.w = fmaxf(0.85f, (1.45f * scale - 0.20f * (float)i) * 1.80f);
-                p.h = (0.95f * scale - 0.05f * (float)i) * 1.35f;
-                p.localStepY = (0.82f - 0.05f * (float)i) * scale;
+                float p1c8 = 1.5f - 0.1f * (float)i;
+                p.boxHalfH = 0.425f;
+                p.w = (p1c8 * 1.45f - 0.20f * (float)i) * 1.8f;
+                p.h = 1.70f * (p1c8 * 0.85f - 0.05f * (float)i);
+                p.localStepY = 0.85f;
             }
             p.worldPos.Set(wx, curY + p.boxHalfH);
             p.prevPos = p.worldPos;
@@ -925,6 +1110,54 @@ void Terrain::CapturePreviousTransforms() {
             }
         }
     }
+    for (int i = 0; i < MAX_HAUNTED_PUMPKINS; ++i) {
+        HauntedPumpkinSlot& pk = mHauntedPumpkins[i];
+        if (pk.active && pk.body) {
+            pk.prevPos = pk.body->GetPosition();
+            pk.prevAngle = pk.body->GetAngle();
+        }
+    }
+    if (mActiveHauntedBridgeIdx >= 0) {
+        for (int i = 0; i < mHauntedBridgePlankCount; ++i) {
+            if (mHauntedBridgePlanks[i]) {
+                mHauntedBridgePrevPos[i] = mHauntedBridgePlanks[i]->GetPosition();
+                mHauntedBridgePrevAng[i] = mHauntedBridgePlanks[i]->GetAngle();
+            }
+        }
+    }
+    for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+        HauntedTreeSlot& tr = mHauntedTrees[t];
+        if (!tr.active) continue;
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            HauntedTreePart& pt = tr.parts[p];
+            if (pt.body) {
+                pt.prevPos = pt.body->GetPosition();
+                pt.prevAngle = pt.body->GetAngle();
+            } else {
+                pt.prevPos = pt.worldPos;
+                pt.prevAngle = pt.angle;
+            }
+        }
+    }
+    for (int z = 0; z < MAX_ZOMBIES; ++z) {
+        HauntedZombieSlot& zm = mZombies[z];
+        if (!zm.active) continue;
+        for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+            if (zm.parts[p]) {
+                zm.prevPos[p] = zm.parts[p]->GetPosition();
+                zm.prevAngle[p] = zm.parts[p]->GetAngle();
+            }
+        }
+    }
+    if (mStageType == STAGE_NORTHPOLE) {
+        for (int i = 0; i < MAX_NORTHPOLE_PRESENTS; ++i) {
+            NorthpolePresentSlot& pr = mNpPresents[i];
+            if (pr.active && pr.body) {
+                pr.prevPos = pr.body->GetPosition();
+                pr.prevAngle = pr.body->GetAngle();
+            }
+        }
+    }
 }
 
 void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& carVel, b2Body* carChassis) {
@@ -935,32 +1168,71 @@ void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& ca
         mTreeCrashCooldown = fmaxf(0.0f, mTreeCrashCooldown - dt);
     }
 
+    float zoom = Renderer2D::GetCameraZoom();
+    float camX = Renderer2D::GetCameraX();
+    if (zoom <= 0.05f) {
+        zoom = 0.708333f;
+        camX = carPos.x + 3.5f;
+    }
+    float halfVisW = (PSP_SCREEN_WIDTH * 0.5f) / (PTM_RATIO * zoom);
+    float viewLeft = camX - halfVisW;
+    float viewRight = camX + halfVisW;
+
+    // 1. FIRST release trees strictly behind left screen edge & update active/fading debris (0x83088..0x832b7)
     for (int t = 0; t < MAX_FOREST_TREES; ++t) {
         ForestTree& tr = mForestTrees[t];
         if (!tr.active) continue;
 
-        if (tr.rootX < carPos.x - 18.0f) {
+        float despawnX = (mStageType == STAGE_FOREST) ? (viewLeft - 3.0f) : fminf(viewLeft - 3.0f, carPos.x - 16.0f);
+        if (tr.rootX < despawnX) {
             ReleaseForestTree(t);
             continue;
         }
 
-        if (!tr.isBackground && tr.physSlot < 0 &&
-            tr.rootX >= carPos.x - 16.0f && tr.rootX <= carPos.x + 28.0f) {
+        if (mStageType == STAGE_XMAS && !tr.isBackground && tr.physSlot < 0 &&
+            tr.rootX >= despawnX && tr.rootX <= fmaxf(viewRight + 3.0f, carPos.x + 26.0f)) {
             ActivateForestTreePhysics(t);
         }
 
         if (tr.physSlot < 0) continue;
 
+        int remainingBodies = 0;
         for (int i = 0; i < tr.partCount; ++i) {
             ForestTreePart& pt = tr.parts[i];
             if (!pt.body) continue;
             pt.worldPos = pt.body->GetPosition();
             pt.angle = pt.body->GetAngle();
+
+            // Exact libgame_x86.so @ 0x830ae..0x83150: fade timer 4.0s -> ghost (maskBits=0) below 2.0s -> remove <= 0.0s
+            if (pt.fading) {
+                pt.life -= dt;
+                if (pt.life <= 0.0f) {
+                    if (mWorld) {
+                        if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
+                        if (pt.revJoint)  { mWorld->DestroyJoint(pt.revJoint);  pt.revJoint  = NULL; }
+                    }
+                    pt.body->SetActive(false);
+                    pt.body->SetAwake(false);
+                    pt.body = NULL;
+                    pt.fading = false;
+                    continue;
+                } else if (pt.life < 2.0f) {
+                    if (b2Fixture* f = pt.body->GetFixtureList()) {
+                        b2Filter flt = f->GetFilterData();
+                        if (flt.categoryBits != 0 || flt.maskBits != 0 || flt.groupIndex != 0) {
+                            flt.categoryBits = 0;
+                            flt.maskBits = 0;
+                            flt.groupIndex = 0;
+                            f->SetFilterData(flt);
+                        }
+                    }
+                }
+            }
+
+            remainingBodies++;
             if (pt.broken || !pt.revJoint) continue;
 
-            // Exact libgame_x86.so Tree update @ 0x8316d..0x83252:
-            // Break ONLY when |revJoint->GetJointAngle()| > 0.05 rad (no overForce threshold),
-            // and destroy ONLY joint i so upper tiers stay attached as an intact piece.
+            // Exact libgame_x86.so Tree update @ 0x8316d..0x832b6: break at |jointAngle| > 0.05 rad, start 4.0s fade
             if (fabsf(pt.revJoint->GetJointAngle()) > 0.05f) {
                 if (mWorld) {
                     if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
@@ -974,11 +1246,132 @@ void Terrain::UpdateForestTrees(float dt, const b2Vec2& carPos, const b2Vec2& ca
                     }
                 }
                 pt.broken = true;
+                pt.fading = true;
+                pt.life = 4.0f;
+                {
+                    int brokenKey = ((int)floorf(tr.rootX * 0.1f)) & 511;
+                    mBrokenTreeBits[brokenKey >> 6] |= (1ULL << (brokenKey & 63));
+                }
+                // Mark attached upper tiers fading together so detached tops vanish cleanly (0x83269..0x832b2)
+                for (int k = i + 1; k < tr.partCount; ++k) {
+                    if (tr.parts[k].body && !tr.parts[k].fading) {
+                        tr.parts[k].fading = true;
+                        tr.parts[k].life = 4.0f;
+                    }
+                }
                 if (mTreeCrashCooldown <= 0.0f) {
                     AudioEngine::PlaySFX(SFX_WOOD_CRACK);
                     mTreeCrashCooldown = 0.18f;
                 }
             }
+        }
+        if (remainingBodies == 0) {
+            ReleaseForestTree(t);
+        }
+    }
+
+    // 2. For STAGE_FOREST: 100% original cluster step (0x14a1aa, 0x13f3bc, 0x75a60), strictly off-screen ahead
+    if (mStageType == STAGE_FOREST && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
+        if (mNextTreeSpawnX < 30.0f) mNextTreeSpawnX = 30.0f; // Exact vt[0xf4]
+        if (mNextTreeSpawnX < carPos.x) {
+            mNextTreeSpawnX = fmaxf(viewRight + 3.0f, carPos.x + 1.0f);
+        }
+        while (mNextTreeSpawnX <= viewRight + 3.0f) {
+            float wx = mNextTreeSpawnX;
+            float t = clampf((float)mTreeClusterIndex / 15.0f, 0.0f, 1.0f);
+            float step = fmaxf(1.0f, (1.0f - t) + 1.75f
+                               + 0.6f * cosf(wx * 1.7521f)
+                               + 0.6f * sinf(wx * 2.157f)
+                               + 0.75f * cosf(wx * 0.56f));
+            float nextGap = step;
+            int nextClusterCount = mTreeClusterCount + 1;
+            int nextClusterIndex = mTreeClusterIndex;
+            if (nextClusterCount > 5 * nextClusterIndex + 10) {
+                nextClusterCount = 0;
+                nextClusterIndex++;
+                nextGap += 35.0f; // Exact 0x75a60
+            }
+
+            // Skip bridge span [wx - 2.0f, wx + 1.0f] (0x7571e..0x75776)
+            float bs0 = 0.0f, bs1 = 0.0f;
+            if (FindBridgeSpanInRange(wx - 2.0f, wx + 1.0f, &bs0, &bs1)) {
+                mNextTreeSpawnX = wx + nextGap;
+                mTreeClusterCount = nextClusterCount;
+                mTreeClusterIndex = nextClusterIndex;
+                continue;
+            }
+
+            int slot = -1;
+            for (int s = 0; s < MAX_FOREST_TREES; ++s) {
+                if (!mForestTrees[s].active) { slot = s; break; }
+            }
+            bool hasFreePhys = false;
+            for (int ps = 0; ps < MAX_PHYS_TREES; ++ps) {
+                if (!mTreePhysSlotUsed[ps]) { hasFreePhys = true; break; }
+            }
+            if (slot < 0 || !hasFreePhys) {
+                // Avoid pop-in if pool is temporarily full while cursor enters visible screen
+                if (wx <= viewRight + 0.5f) {
+                    mNextTreeSpawnX = wx + nextGap;
+                    mTreeClusterCount = nextClusterCount;
+                    mTreeClusterIndex = nextClusterIndex;
+                    continue;
+                }
+                break;
+            }
+
+            float rootY = fminf(GetHeightAtX(wx), fminf(GetHeightAtX(wx - 0.35f), GetHeightAtX(wx + 0.35f))) - 0.15f;
+            ForestTree& tr = mForestTrees[slot];
+            tr.active = true;
+            tr.isBackground = false;
+            tr.physSlot = -1;
+            tr.chunkIndex = (int)floorf(wx / CHUNK_WIDTH_METERS);
+            tr.rootX = wx;
+            tr.rootY = rootY;
+            tr.scale = 1.0f;
+            tr.partCount = 2; // Option A: 2 physical bodies + 3 visual crown tiers
+            tr.spawnOrdinal = mTreeSpawnCounter++;
+            tr.packagesSpawned = false;
+
+            float curY = rootY;
+            for (int i = 0; i < 2; ++i) {
+                ForestTreePart& p = tr.parts[i];
+                p.body = NULL;
+                p.revJoint = NULL;
+                p.distJoint = NULL;
+                p.broken = false;
+                p.fading = false;
+                p.life = 0.0f;
+                p.boxHalfW = 0.225f;
+                p.boxHalfH = 0.425f;
+                if (i == 0) {
+                    p.w = 1.45f * 1.4f;
+                    p.h = 1.35f;
+                    p.localStepY = 0.80f;
+                } else {
+                    p.w = fmaxf(0.85f, (1.45f - 0.20f) * 1.80f);
+                    p.h = (0.95f - 0.05f) * 1.35f;
+                    p.localStepY = 0.77f;
+                }
+                p.worldPos.Set(wx, curY + p.boxHalfH);
+                p.prevPos = p.worldPos;
+                p.angle = 0.0f;
+                p.prevAngle = 0.0f;
+                curY += p.localStepY;
+            }
+            for (int i = 2; i < MAX_TREE_PARTS; ++i) {
+                tr.parts[i].body = NULL;
+                tr.parts[i].revJoint = NULL;
+                tr.parts[i].distJoint = NULL;
+                tr.parts[i].broken = false;
+                tr.parts[i].fading = false;
+                tr.parts[i].life = 0.0f;
+            }
+            ActivateForestTreePhysics(slot);
+
+            mNextTreeSpawnX = wx + nextGap;
+            mTreeClusterCount = nextClusterCount;
+            mTreeClusterIndex = nextClusterIndex;
         }
     }
 }
@@ -999,10 +1392,9 @@ void Terrain::SpawnPropsForChunk(int chunkIndex) {
             const StgPropDef& def = mStgPropDefs[p];
             float wx = (float)k * period + def.x;
             if (wx < chunkStart || wx >= chunkEnd || wx < 8.0f) continue;
-            if (mStageConfig && mStageConfig->has_bridges == 1 && wx >= 30.0f) {
-                float bm = fmodf(wx, 120.0f);
-                if (bm < 0.0f) bm += 120.0f;
-                if (bm >= 37.5f && bm <= 52.5f) continue;
+            if (mStageConfig && mStageConfig->has_bridges == 1) {
+                float bs0 = 0.0f, bs1 = 0.0f;
+                if (FindBridgeSpanInRange(wx - 1.5f, wx + 1.5f, &bs0, &bs1)) continue;
             }
 
             int texSlot = RegisterPropTexture(def.texture, false);
@@ -1034,6 +1426,15 @@ Terrain::~Terrain() {
     DestroyForestTreePool();
     DestroyPresentPool();
     DestroyIceShardPool();
+    DestroyLoopPool();
+    DestroyRooftopsPool();
+    DestroyHauntedPool();
+    DestroyNorthpolePool();
+#ifndef HCR_HEADLESS_SNAPSHOT
+    if (mStageType == STAGE_HAUNTED) {
+        ParticleSystem::FreePumpkinTexture();
+    }
+#endif
 
     // 1. Destroy chunk pool bodies
     for (int i = 0; i < NUM_CHUNK_SLOTS; ++i) {
@@ -1288,6 +1689,32 @@ float Terrain::GetBridgeOrTerrainHeightAtX(float x) const {
             if (by > bestY) bestY = by;
         }
     }
+    if (mStageType == STAGE_HAUNTED && x >= 45.0f) {
+        EnsureHauntedCompsUpTo(x + 60.0f);
+        for (int i = 0; i < mHauntedCompCount; ++i) {
+            const CachedHauntedComp& hc = mHauntedComps[i];
+            if (hc.subtype != 2) continue;
+            if (x < hc.x0) break;
+            if (x <= hc.x1 && hc.width > 0.01f) {
+                float u = (x - hc.x0) / hc.width;
+                float by = (1.0f - u) * (hc.y0 - 0.15f) + u * (hc.y1 - 0.15f);
+                if (mActiveHauntedBridgeIdx == hc.index) {
+                    float bestDist = 1e9f;
+                    for (int p = 0; p < mHauntedBridgePlankCount; ++p) {
+                        if (mHauntedBridgePlanks[p]) {
+                            float d = fabsf(mHauntedBridgePlanks[p]->GetPosition().x - x);
+                            if (d < bestDist) {
+                                bestDist = d;
+                                by = mHauntedBridgePlanks[p]->GetPosition().y + 0.25f;
+                            }
+                        }
+                    }
+                }
+                if (by > bestY) bestY = by;
+                break;
+            }
+        }
+    }
     return bestY;
 }
 
@@ -1302,18 +1729,40 @@ float Terrain::GetCoinMultiplier() const {
     return Config::Stages[STAGE_COUNTRYSIDE].coin_multiplier;
 }
 
+void Terrain::EnsurePitsUpTo(float maxX) const {
+    if (!mStageConfig || mStageConfig->has_mud_pools == 0) return;
+    while (mPitCount < MAX_CACHED_PITS && mNextPitX <= maxX) {
+        int i = mPitCount;
+        float p0 = mNextPitX;
+        float width = 20.0f + 5.0f * sinf((float)i * 2.172f); // 15..25m @ 0x6dbfd..0x6dc2d
+        float p1 = p0 + width;
+        float cumShift = (i == 0) ? 0.0f : (mPits[i - 1].cumShift + mPits[i - 1].width);
+        // Exact 0x6e60a -> 0x706be: evaluate y0 with cumulative horizontal shift of all previous pits
+        float y0 = GetRawHeightAtX(p0 - cumShift);
+        mPits[i].p0 = p0;
+        mPits[i].p1 = p1;
+        mPits[i].width = width;
+        mPits[i].y0 = y0;
+        mPits[i].cumShift = cumShift;
+        mPitCount++;
+        float step = GetLiquidPitStep(mStageType, p0);
+        if (step < 70.0f) step = 70.0f;
+        mNextPitX = p0 + step;
+    }
+}
+
 float Terrain::GetPoolSurfaceY(float x) const {
-    float cyc = floorf(x / 60.0f);
-    float off0 = 18.0f, off1 = 32.0f;
-    GetMudBasinRange(mStageType, &off0, &off1);
-    float p0 = cyc * 60.0f + off0;
-    float p1 = cyc * 60.0f + off1;
-    float u = (p1 > p0) ? ((x - p0) / (p1 - p0)) : 0.0f;
-    if (u < 0.0f) u = 0.0f;
-    if (u > 1.0f) u = 1.0f;
-    float y0 = GetHeightAtX(p0);
-    float y1 = GetHeightAtX(p1);
-    return y0 + (y1 - y0) * u - 0.12f;
+    if (!mStageConfig || mStageConfig->has_mud_pools == 0 || x < 110.0f) {
+        return GetHeightAtX(x);
+    }
+    EnsurePitsUpTo(x);
+    for (int i = 0; i < mPitCount; ++i) {
+        if (x < mPits[i].p0) break;
+        if (x <= mPits[i].p1) {
+            return mPits[i].y0 - 0.12f; // Strictly horizontal water/lava/mud surface (y0 == y1)
+        }
+    }
+    return GetHeightAtX(x);
 }
 
 // 1:1 mathematical reconstruction of Stage*::getHeightAtX(float) from libgame.so
@@ -1664,19 +2113,128 @@ float Terrain::GetRawHeightAtX(float x) const {
 }
 
 float Terrain::GetHeightAtX(float x) const {
-    double h = (double)GetRawHeightAtX(x);
-    if (mStageType == STAGE_MUDPOOL) {
-        h = ApplyMudBasinDip(x, h, 18.0f, 32.0f, 1.8);
+    double h = 0.0;
+    if (mStageConfig && mStageConfig->has_mud_pools != 0) {
+        // 1:1 libgame_x86.so horizontal Pit basins (0x6e66c..0x6e687, 0x6e099..0x6e0d4, 0x6ed03..0x6ed10, 0x706be..0x707b9)
+        if (x >= 110.0f) {
+            EnsurePitsUpTo(x);
+        }
+        float xShift = 0.0f;
+        bool inPit = false;
+        for (int i = 0; i < mPitCount; ++i) {
+            const CachedPitDef& pd = mPits[i];
+            if (x < pd.p0) break;
+            if (x <= pd.p1) {
+                double depth = (mStageType == STAGE_MUDPOOL) ? 2.0 : ((mStageType == STAGE_VOLCANO) ? 1.5 : 1.0);
+                h = ApplySpanLiquidBasinDip(x, pd.p0, pd.p1, (double)pd.y0, depth);
+                inPit = true;
+                break;
+            }
+            xShift += pd.width;
+        }
+        if (!inPit) {
+            h = (double)GetRawHeightAtX(x - xShift);
+        }
+    } else if (mStageType == STAGE_ROLLERCOASTER) {
+        // 1:1 libgame_x86.so LoopBlock flat pads + cumulative -L xShift (0x6e2a1..0x6e2af, 0x6ed03..0x6ed10)
+        if (x >= 260.0f) {
+            EnsureLoopsUpTo(x);
+        }
+        float xShift = 0.0f;
+        bool inLoop = false;
+        for (int i = 0; i < mLoopCount; ++i) {
+            const CachedLoopDef& ld = mLoops[i];
+            if (x < ld.x0) break;
+            if (x <= ld.x1) {
+                h = (double)ld.y0;
+                inLoop = true;
+                break;
+            }
+            xShift += ld.length;
+        }
+        if (!inLoop) {
+            h = (double)GetRawHeightAtX(x - xShift);
+        }
+    } else if (mStageType == STAGE_ROOFTOPS) {
+        EnsureBuildingsUpTo(x + 60.0f);
+        if (mBuildingCount <= 0) return 0.0f;
+        for (int i = 0; i < mBuildingCount; ++i) {
+            const CachedBuildingDef& b = mBuildings[i];
+            if (x < b.x0) {
+                if (i == 0) return (double)b.roofY;
+                const CachedBuildingDef& prev = mBuildings[i - 1];
+                float span = b.x0 - prev.x1;
+                if (span > 0.01f) {
+                    float t = (x - prev.x1) / span;
+                    return (double)(prev.roofY + (b.roofY - prev.roofY) * t);
+                }
+                return (double)prev.roofY;
+            }
+            if (x <= b.x1) {
+                return (double)b.roofY;
+            }
+        }
+        return (double)mBuildings[mBuildingCount - 1].roofY;
+    } else if (mStageType == STAGE_HAUNTED) {
+        // 1:1 GameComponentProvider::getHeightAtX @ 0x6e2b9..0x6e327 + cumShift @ 0x6ed03..0x6ed10:
+        // Subtypes 0 & 1 are strictly flat horizontal plateaus at frozen y0; subtype 2 dips -30*sin(PI*u) (k=1.0f).
+        if (x < 45.0f) {
+            return GetRawHeightAtX(x);
+        }
+        EnsureHauntedCompsUpTo(x + 60.0f);
+        float shiftedX = x;
+        for (int i = 0; i < mHauntedCompCount; ++i) {
+            const CachedHauntedComp& hc = mHauntedComps[i];
+            if (x < hc.x0) {
+                break;
+            }
+            if (x <= hc.x1 && hc.width > 0.01f) {
+                if (hc.subtype == 2) {
+                    float u = (x - hc.x0) / hc.width;
+                    return hc.y0 - 30.0f * sinf(3.14159265f * u);
+                }
+                return hc.y0;
+            }
+            shiftedX = x - (hc.cumShiftBefore + hc.width);
+        }
+        return GetRawHeightAtX(shiftedX);
+    } else if (mStageType == STAGE_NORTHPOLE) {
+        // 1:1 cumShift + permanent cumYShift (-10.0m after subtype 2 Village @ 0x707fd, 0x70874..0x708b0, 0xbad20)
+        if (x < 45.0f) {
+            return GetRawHeightAtX(x);
+        }
+        EnsureNorthpoleCompsUpTo(x + 60.0f);
+        float shiftedX = x;
+        float yShift = 0.0f;
+        for (int i = 0; i < mNpCompCount; ++i) {
+            const CachedNorthpoleComp& nc = mNpComps[i];
+            if (x < nc.x0) break;
+            if (x <= nc.x1) {
+                if (nc.subtype == 0) return nc.y0;
+                if (nc.subtype == 2) {
+                    // Snow cliff extends flush to first building left wall (+0.15m overlap -> ZERO sky gap!),
+                    // then drops permanently -10.0m underneath all houses and through exit x1 (no pit wall!)
+                    float firstBldgX = nc.x0 + 5.5f;
+                    if (x < firstBldgX + 0.15f) {
+                        return nc.y0;
+                    }
+                    return nc.y0 - 10.0f;
+                }
+                return GetRawHeightAtX(x - nc.cumShiftBefore) + nc.cumYShiftBefore;
+            }
+            shiftedX = x - (nc.cumShiftBefore + ((nc.subtype == 0 || nc.subtype == 2) ? nc.width : 0.0f));
+            yShift = nc.cumYShiftBefore + ((nc.subtype == 2) ? -10.0f : 0.0f);
+        }
+        return GetRawHeightAtX(shiftedX) + yShift;
+    } else {
+        h = (double)GetRawHeightAtX(x);
     }
-    if (mStageConfig && mStageConfig->has_bridges == 1 && x >= 30.0f) {
-        float modX = fmodf(x, 120.0f);
-        if (modX < 0.0f) modX += 120.0f;
-        if (modX >= 39.0f && modX <= 51.0f) {
-            float x0 = x - (modX - 39.0f);
-            float x1 = x0 + 12.0f;
-            double y0 = (double)GetRawHeightAtX(x0);
-            double y1 = (double)GetRawHeightAtX(x1);
-            h = ApplyBridgeChasmDip(x, h, 16.0, y0, y1);
+    if (mStageConfig && mStageConfig->has_bridges == 1 && x >= 120.0f) {
+        float s0 = 0.0f, s1 = 0.0f;
+        if (FindBridgeSpanAt(x, &s0, &s1)) {
+            double y0 = (double)GetRawHeightAtX(s0);
+            double y1 = (double)GetRawHeightAtX(s1);
+            h = ApplySpanChasmDip(x, s0, s1, h, y0, y1);
         }
     }
     return (float)h;
@@ -1823,11 +2381,10 @@ bool Terrain::CreateBridge(int chunkIndex, float startX, float endX, float start
         b.planks[i]->CreateFixture(&pfd);
     }
 
+    // 1:1 libgame_x86.so Bridge::create @ 0x5e831: collideConnected=false, NO angle limits
     b2RevoluteJointDef jd;
     jd.collideConnected = false;
-    jd.enableLimit = true;
-    jd.lowerAngle = -0.25f;
-    jd.upperAngle = 0.25f;
+    jd.enableLimit = false;
 
     // Left anchor (top edge 1:1 with 0x05e81c)
     jd.Initialize(anchorBody, b.planks[0], b2Vec2(startX, startY));
@@ -1856,10 +2413,17 @@ void Terrain::MaybeSpawnBridge(int slotIdx) {
         return;
     }
     TerrainChunk& chunk = mChunks[slotIdx];
-    if (chunk.chunkIndex > 0 && (chunk.chunkIndex % 4 == 1)) {
-        float chunkStart = (float)chunk.chunkIndex * CHUNK_WIDTH_METERS;
-        float x0 = chunkStart + 9.0f;
-        float x1 = chunkStart + 21.0f;
+    if (chunk.chunkIndex <= 0) return;
+
+    float chunkStart = (float)chunk.chunkIndex * CHUNK_WIDTH_METERS;
+    float chunkEnd = chunkStart + CHUNK_WIDTH_METERS;
+    float x0 = 0.0f, x1 = 0.0f;
+    if (FindBridgeSpanInRange(chunkStart, chunkEnd, &x0, &x1)) {
+        for (int i = 0; i < MAX_ACTIVE_BRIDGES; ++i) {
+            if (mBridges[i].active && fabsf(mBridges[i].startX - x0) < 0.5f) {
+                return;
+            }
+        }
         float y0 = GetRawHeightAtX(x0);
         float y1 = GetRawHeightAtX(x1);
         CreateBridge(chunk.chunkIndex, x0, x1, y0, y1, chunk.body);
@@ -2033,35 +2597,37 @@ bool Terrain::AdvanceGeneration(int slotIdx, int budget) {
         float nextX = startX + (float)(VERTS_PER_CHUNK - 1) * CHUNK_STEP_METERS + CHUNK_STEP_METERS;
         slot.nextVertex.Set(nextX, GetHeightAtX(nextX));
 
-        // Atomic b2ChainShape creation + fixture
-        b2ChainShape chain;
-        chain.CreateChain(slot.vertices, VERTS_PER_CHUNK);
-        chain.SetPrevVertex(slot.prevVertex);
-        chain.SetNextVertex(slot.nextVertex);
+        // Atomic b2ChainShape creation + fixture (skip continuous floor on STAGE_ROOFTOPS so gaps are true chasms)
+        if (mStageType != STAGE_ROOFTOPS) {
+            b2ChainShape chain;
+            chain.CreateChain(slot.vertices, VERTS_PER_CHUNK);
+            chain.SetPrevVertex(slot.prevVertex);
+            chain.SetNextVertex(slot.nextVertex);
 
-        float chunkFriction = GetFrictionAtX(startX + CHUNK_WIDTH_METERS * 0.5f);
-        b2FixtureDef fd;
-        fd.shape = &chain;
-        fd.friction = chunkFriction;
-        fd.restitution = 0.0f;
-        fd.filter.categoryBits = CAT_TERRAIN;
-        fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
-        slot.fixture = slot.body->CreateFixture(&fd);
+            float chunkFriction = GetFrictionAtX(startX + CHUNK_WIDTH_METERS * 0.5f);
+            b2FixtureDef fd;
+            fd.shape = &chain;
+            fd.friction = chunkFriction;
+            fd.restitution = 0.0f;
+            fd.filter.categoryBits = CAT_TERRAIN;
+            fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+            slot.fixture = slot.body->CreateFixture(&fd);
 
-        if (HasCeiling()) {
-            slot.nextCeilingVertex.Set(nextX, GetCeilingHeightAtX(nextX));
-            b2ChainShape ceilChain;
-            ceilChain.CreateChain(slot.ceilingVertices, VERTS_PER_CHUNK);
-            ceilChain.SetPrevVertex(slot.prevCeilingVertex);
-            ceilChain.SetNextVertex(slot.nextCeilingVertex);
+            if (HasCeiling()) {
+                slot.nextCeilingVertex.Set(nextX, GetCeilingHeightAtX(nextX));
+                b2ChainShape ceilChain;
+                ceilChain.CreateChain(slot.ceilingVertices, VERTS_PER_CHUNK);
+                ceilChain.SetPrevVertex(slot.prevCeilingVertex);
+                ceilChain.SetNextVertex(slot.nextCeilingVertex);
 
-            b2FixtureDef cfd;
-            cfd.shape = &ceilChain;
-            cfd.friction = chunkFriction;
-            cfd.restitution = 0.0f;
-            cfd.filter.categoryBits = CAT_TERRAIN;
-            cfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
-            slot.ceilingFixture = slot.body->CreateFixture(&cfd);
+                b2FixtureDef cfd;
+                cfd.shape = &ceilChain;
+                cfd.friction = chunkFriction;
+                cfd.restitution = 0.0f;
+                cfd.filter.categoryBits = CAT_TERRAIN;
+                cfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                slot.ceilingFixture = slot.body->CreateFixture(&cfd);
+            }
         }
 
         slot.ready = true;
@@ -2214,19 +2780,25 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
     const float sampleOff = GetStageCoinSampleOffset(mStageType);
     const float coinYOff  = GetStageCoinYOffset(mStageType);
     const bool  bridges   = (mStageConfig && mStageConfig->has_bridges == 1);
+    const bool  haunted   = (mStageType == STAGE_HAUNTED);
+    const bool  mudPools  = (mStageConfig && mStageConfig->has_mud_pools != 0);
     const bool  ceilStage = HasCeiling();
 
     auto sampleItemSurfaceH = [&](float x) -> float {
-        float h = bridges ? GetBridgeOrTerrainHeightAtX(x) : GetHeightAtX(x);
-        if (bridges && x >= 30.0f) {
-            float modX = fmodf(x, 120.0f);
-            if (modX < 0.0f) modX += 120.0f;
-            if (modX >= 39.0f && modX <= 51.0f) {
-                float x0 = x - (modX - 39.0f);
-                float x1 = x0 + 12.0f;
-                float u = (modX - 39.0f) / 12.0f;
-                float lineY = (1.0f - u) * GetRawHeightAtX(x0) + u * GetRawHeightAtX(x1);
+        float h = (bridges || haunted) ? GetBridgeOrTerrainHeightAtX(x) : GetHeightAtX(x);
+        if (bridges && x >= 120.0f) {
+            float s0 = 0.0f, s1 = 0.0f;
+            if (FindBridgeSpanAt(x, &s0, &s1) && s1 > s0) {
+                float u = (x - s0) / (s1 - s0);
+                float lineY = (1.0f - u) * GetRawHeightAtX(s0) + u * GetRawHeightAtX(s1);
                 if (lineY > h) h = lineY;
+            }
+        }
+        if (mudPools && x >= 110.0f) {
+            float p0 = 0.0f, p1 = 0.0f;
+            if (FindLiquidPitSpanAt(mStageType, x, &p0, &p1)) {
+                float surfY = GetPoolSurfaceY(x);
+                if (surfY > h) h = surfY;
             }
         }
         return h;
@@ -2256,8 +2828,31 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
                     col = 0;
                 }
 
-                // Exact libgame_x86.so coinX @ 0x7456a: spawnX + 4.5f + col * 1.5f (fuel sits 3.0m before first coin!)
+                // Exact libgame_x86.so coinX @ 0x7456a: spawnX + 4.5f + col * 1.5f (fuel sits before first coin)
                 float cx = spawnX + 4.5f + (float)col * 1.5f;
+                if (mStageType == STAGE_ROOFTOPS) {
+                    float rTop = 0.0f;
+                    if (!GetRooftopTopSurfaceY(cx, 0.55f, rTop)) { budget -= val; col++; continue; }
+                    // 0x74584..0x745e1: NO +2.0f offset on Rooftops -> row 1 = +1.5m, row 2 = +3.0m
+                    SpawnItem(cx, rTop + (float)row * 1.5f, val, false);
+                    budget -= val;
+                    col++;
+                    continue;
+                }
+                if (mStageType == STAGE_NORTHPOLE) {
+                    float h0 = sampleItemSurfaceH(cx);
+                    float hL = sampleItemSurfaceH(cx - sampleOff);
+                    float hR = sampleItemSurfaceH(cx + sampleOff);
+                    float baseH = fmaxf(h0, fmaxf(hL, hR));
+                    float npTop = 0.0f;
+                    if (GetNorthpoleTopSurfaceY(cx, 0.55f, npTop) && npTop > baseH) baseH = npTop;
+                    if (GetNorthpoleTopSurfaceY(cx - sampleOff, 0.55f, npTop) && npTop > baseH) baseH = npTop;
+                    if (GetNorthpoleTopSurfaceY(cx + sampleOff, 0.55f, npTop) && npTop > baseH) baseH = npTop;
+                    SpawnItem(cx, baseH + (float)row * 1.5f, val, false);
+                    budget -= val;
+                    col++;
+                    continue;
+                }
                 float h0 = sampleItemSurfaceH(cx);
                 float hL = sampleItemSurfaceH(cx - sampleOff);
                 float hR = sampleItemSurfaceH(cx + sampleOff);
@@ -2278,11 +2873,42 @@ void Terrain::SpawnItemsAhead(float startX, float endX) {
             if (mFuelIntervalSegments < 1) mFuelIntervalSegments = 1;
             mFuelSegCounter = (mFuelSegCounter + 1) % mFuelIntervalSegments;
             if (mFuelSegCounter == 0 && mItemCount < MAX_COLLECTIBLES) {
-                float fuelX = spawnX + 4.5f + (ceilStage ? -1.5f : -2.0f) * 1.5f;
-                float h0 = sampleItemSurfaceH(fuelX);
-                float hL = sampleItemSurfaceH(fuelX - sampleOff);
-                float hR = sampleItemSurfaceH(fuelX + sampleOff);
-                float fuelY = fmaxf(h0, fmaxf(hL, hR)) + 1.5f;
+                float fuelX = spawnX + 4.5f + ((ceilStage || mStageType == STAGE_ROOFTOPS) ? -1.5f : -2.0f) * 1.5f; // 0x7492c..0x74936
+                float fuelY = 0.0f;
+                if (mStageType == STAGE_ROOFTOPS) {
+                    float rTop = 0.0f;
+                    bool onRoof = GetRooftopTopSurfaceY(fuelX, 0.65f, rTop);
+                    if (!onRoof) {
+                        EnsureBuildingsUpTo(fuelX + 40.0f);
+                        int prevIdx = -1;
+                        for (int bi = 0; bi < mBuildingCount; ++bi) {
+                            if (mBuildings[bi].x1 < fuelX) prevIdx = bi;
+                        }
+                        if (prevIdx >= 0) {
+                            // 0x74a4b..0x74a69: fallback onto previous roof edge when RayCast misses gap,
+                            // re-queried through GetRooftopTopSurfaceY so fuel clears any launch ramp/chimney
+                            fuelX = mBuildings[prevIdx].x1 - 1.5f;
+                            onRoof = GetRooftopTopSurfaceY(fuelX, 0.65f, rTop);
+                        }
+                    }
+                    fuelY = onRoof ? (rTop + 1.5f) : (GetHeightAtX(fuelX) + 1.5f);
+                } else if (mStageType == STAGE_NORTHPOLE) {
+                    float h0 = sampleItemSurfaceH(fuelX);
+                    float hL = sampleItemSurfaceH(fuelX - sampleOff);
+                    float hR = sampleItemSurfaceH(fuelX + sampleOff);
+                    float baseH = fmaxf(h0, fmaxf(hL, hR));
+                    float npTop = 0.0f;
+                    bool onNpRoof = false;
+                    if (GetNorthpoleTopSurfaceY(fuelX, 0.65f, npTop) && npTop > baseH) { baseH = npTop; onNpRoof = true; }
+                    if (GetNorthpoleTopSurfaceY(fuelX - sampleOff, 0.65f, npTop) && npTop > baseH) { baseH = npTop; onNpRoof = true; }
+                    if (GetNorthpoleTopSurfaceY(fuelX + sampleOff, 0.65f, npTop) && npTop > baseH) { baseH = npTop; onNpRoof = true; }
+                    fuelY = baseH + (onNpRoof ? 1.5f : ((coinYOff + 1.0f) * 1.5f));
+                } else {
+                    float h0 = sampleItemSurfaceH(fuelX);
+                    float hL = sampleItemSurfaceH(fuelX - sampleOff);
+                    float hR = sampleItemSurfaceH(fuelX + sampleOff);
+                    fuelY = fmaxf(h0, fmaxf(hL, hR)) + (coinYOff + 1.0f) * 1.5f; // 1:1 libgame_x86.so @ 0x74963..0x749a4
+                }
                 if (ceilStage) {
                     float ceilMax = GetCeilingHeightAtX(fuelX) - 1.1f;
                     if (fuelY > ceilMax) fuelY = ceilMax;
@@ -2302,6 +2928,49 @@ void Terrain::Update(float playerX, float dt) {
     int currentChunk = (int)floorf(playerX / CHUNK_WIDTH_METERS);
     UpdateChunkWindow(currentChunk);
     UpdateObstacles(playerX, dt);
+
+#ifndef HCR_HEADLESS_SNAPSHOT
+    // Lightweight lava steam particles over nearby volcano pits (0 heap allocs, ~6/s max)
+    if (mStageType == STAGE_VOLCANO) {
+        mLavaSteamAccum += dt;
+        if (mLavaSteamAccum >= 0.16f) {
+            mLavaSteamAccum = 0.0f;
+            float p0 = 0.0f, p1 = 0.0f;
+            if (FindLiquidPitSpanInRange(mStageType, playerX - 18.0f, playerX + 24.0f, &p0, &p1)) {
+                float u = 0.15f + 0.70f * fmodf(mAnimTime * 1.37f, 1.0f);
+                float px = p0 + (p1 - p0) * u;
+                float py = GetPoolSurfaceY(px) + 0.05f;
+                float vx = (fmodf(mAnimTime * 3.1f, 1.0f) - 0.5f) * 0.6f;
+                ParticleSystem::SpawnParticle(px, py, vx, 1.4f, 0.9f, 0.35f, 1.15f, 0x55D8E0F0, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+            }
+        }
+    }
+    // Rooftops continuous chimney smoke from dieselsmoke.plist @ 0x5f671..0x5f710, 0x5ef80..0x5f0cd (0 heap allocs)
+    if (mStageType == STAGE_ROOFTOPS) {
+        mChimneySmokeAccum += dt;
+        if (mChimneySmokeAccum > 0.134f) mChimneySmokeAccum = 0.067f; // avoid burst after frame hitch
+        if (mChimneySmokeAccum >= 0.067f) {
+            mChimneySmokeAccum -= 0.067f; // ~15/s exact @ 0x5f072
+            for (int s = 0; s < MAX_ACTIVE_BUILDINGS; ++s) {
+                int bi = mActiveBuildings[s].buildingIdx;
+                if (bi < 0 || bi >= mBuildingCount) continue;
+                const CachedBuildingDef& b = mBuildings[bi];
+                if (!b.hasChimney) continue;
+                float r0 = fmodf(mAnimTime * 5.3f + (float)s * 0.43f, 1.0f);
+                float r1 = fmodf(mAnimTime * 3.3f + (float)s * 0.71f, 1.0f);
+                float r2 = fmodf(mAnimTime * 2.1f + (float)s * 0.37f, 1.0f);
+                float sx = b.chimneyX + (r0 - 0.5f) * 0.40f;
+                float sy = b.chimneyY + 0.50f; // exact 0x5f9be, hidden behind chimney cap (layer = 1 behind terrain)
+                float vx = -0.35f + (r1 - 0.5f) * 0.9f;
+                float vy = 2.0f + r2 * 0.7f;
+                // gravityScale = -0.357f -> +3.5 m/s^2 upward buoyancy @ 0x5efc4 (worldGravityY = -9.8f)
+                // Dark sooty chimney smoke (AUDIT_24): alternating 0xD8383838 / 0xD0585858, size 0.95 -> 4.8m, life = 1.25s
+                uint32_t smokeCol = ((((int)(mAnimTime * 15.0f) + s) & 1) == 0) ? 0xD8383838u : 0xD0585858u;
+                ParticleSystem::SpawnParticle(sx, sy, vx, vy, 1.25f, 0.95f, 4.8f, smokeCol, PARTICLE_EXHAUST, PTEX_SMOKE, -0.357f, 1);
+            }
+        }
+    }
+#endif
 
     // Amortized generation: advance highest-priority chunk (active, !ready, lowest chunkIndex)
     int candidateSlot = -1;
@@ -2348,16 +3017,15 @@ const Terrain::MudBasinCache* Terrain::GetOrBuildMudBasinCache(float p0, float p
     if (nPts > 32) nPts = 32;
 
     float y0 = GetHeightAtX(p0);
-    float y1 = GetHeightAtX(p1);
     float minFloorY = y0;
     for (int i = 0; i < nPts; ++i) {
         float u = (float)i / (float)(nPts - 1);
         float x = p0 + span * u;
-        float fy = (i == 0) ? y0 : ((i == nPts - 1) ? y1 : GetHeightAtX(x));
+        float fy = (i == 0 || i == nPts - 1) ? y0 : GetHeightAtX(x);
         if (fy < minFloorY) minFloorY = fy;
         c.xs[i] = x;
         c.floorY[i] = fy;
-        c.baseSurfY[i] = y0 + (y1 - y0) * u - 0.12f;
+        c.baseSurfY[i] = y0 - 0.12f; // Strictly horizontal liquid surface (y0 == y1)
     }
     c.startX = p0;
     c.count = nPts;
@@ -2377,8 +3045,10 @@ void Terrain::EvalCachedMudSurface(const MudBasinCache* bc, float animTime, floa
 }
 
 void Terrain::Render(float cameraX, float cameraY, float alpha) {
-    float minVisX = cameraX - 15.0f;
-    float maxVisX = cameraX + 22.0f;
+    float safeZoom = (Renderer2D::GetCameraZoom() > 0.05f) ? Renderer2D::GetCameraZoom() : 0.708333f;
+    float visHalfW = (PSP_SCREEN_WIDTH * 0.5f) / (PTM_RATIO * safeZoom) + 4.0f;
+    float minVisX = cameraX - visHalfW;
+    float maxVisX = cameraX + visHalfW;
 
     int startChunk = (int)floorf(minVisX / CHUNK_WIDTH_METERS);
     int endChunk = (int)floorf(maxVisX / CHUNK_WIDTH_METERS);
@@ -2407,21 +3077,17 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
     }
 
     if (renderCount >= 2) {
-        // Visual mud / lava / nuclear-slime / beach water pools fitted along sloped basins
+        // Visual mud / lava / beach water pools fitted along sloped basins (unified vt[0x14] helper)
         if (mTexLiquid.GetWidth() > 0 && mStageConfig && mStageConfig->has_mud_pools != 0) {
-            float off0 = 18.0f, off1 = 32.0f;
-            GetMudBasinRange(mStageType, &off0, &off1);
-            int cycStart = (int)floorf(minVisX / 60.0f);
-            int cycEnd = (int)floorf(maxVisX / 60.0f);
             float poolSurfY[32];
-            for (int c = cycStart; c <= cycEnd; ++c) {
-                float p0 = (float)c * 60.0f + off0;
-                float p1 = (float)c * 60.0f + off1;
-                if (p0 < 15.0f || p1 < minVisX || p0 > maxVisX) continue;
-
+            float p0 = 0.0f, p1 = 0.0f;
+            float searchX = minVisX;
+            for (int pi = 0; pi < 4; ++pi) {
+                if (!FindLiquidPitSpanInRange(mStageType, searchX, maxVisX, &p0, &p1)) break;
                 const MudBasinCache* bc = GetOrBuildMudBasinCache(p0, p1);
                 EvalCachedMudSurface(bc, mAnimTime, poolSurfY);
-                Renderer2D::DrawTerrainFill(&mTexLiquid, bc->xs, poolSurfY, bc->count, bc->minFloorY - 0.5f, 0xFFFFFFFF);
+                Renderer2D::DrawTerrainFill(&mTexLiquid, bc->xs, poolSurfY, bc->count, bc->minFloorY - 0.5f, 0xFFFFFFFF, 0.0f, 0.0f, 0.10f);
+                searchX = p1 + 1.0f;
             }
         }
 
@@ -2488,9 +3154,147 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         }
         Renderer2D::FlushBatch();
 
+        // Rollercoaster LoopBlock arcs (zOrder = 1, above background/props and behind foreground car @ 0xa597c)
+        if (mStageType == STAGE_ROLLERCOASTER && mTexLoopBlock.GetWidth() > 0) {
+            EnsureLoopsUpTo(maxVisX + 40.0f);
+            const float kPi = 3.1415901f;
+            const float segH = 0.3f * 1.95f; // 0.585f @ 0xa5933
+            for (int i = 0; i < mLoopCount; ++i) {
+                const CachedLoopDef& ld = mLoops[i];
+                if (ld.x1 + 2.0f < minVisX || ld.x0 - 2.0f > maxVisX) continue;
+                int N = (int)ld.length;
+                if (N < 12) N = 12;
+                float cx = 0.5f * (ld.x0 + ld.x1);
+                float ringCy = ld.y0 + ld.radius - 0.15f; // 0xa56f3
+                float segW = (2.0f * kPi * ld.radius / (float)(N - 1)) * 1.05f;
+                for (int s = 0; s < N; ++s) {
+                    float theta = (2.0f * kPi * (float)s) / (float)N;
+                    float sx = cx + cosf(theta) * ld.radius;
+                    float sy = ringCy + sinf(theta) * ld.radius;
+                    Renderer2D::DrawSprite(&mTexLoopBlock, sx, sy, segW, segH, theta - 1.570795f);
+                }
+            }
+            Renderer2D::FlushBatch();
+        }
+
         float bottomY = cameraY - 18.0f;
         for (int i = 0; i < renderCount; ++i) {
             if (mRenderY[i] - 2.0f < bottomY) bottomY = mRenderY[i] - 2.0f;
+        }
+        // Rooftops buildings 1:1 with libgame_x86.so 0x5fde4..0x60d00
+        if (mStageType == STAGE_ROOFTOPS) {
+            EnsureBuildingsUpTo(maxVisX + 40.0f);
+            // Pass 1: static building-chimney (zOrder = -1 @ 0x5f954 -> behind roof front lip! 128x128 * 0.02 = 2.56m)
+            if (mTexBldgChimney.GetWidth() > 0) {
+                for (int i = 0; i < mBuildingCount; ++i) {
+                    const CachedBuildingDef& b = mBuildings[i];
+                    if (!b.hasChimney) continue;
+                    if (b.x1 + 3.0f < minVisX || b.x0 - 3.0f > maxVisX) continue;
+                    Renderer2D::DrawSprite(&mTexBldgChimney, b.chimneyX, b.chimneyY, 2.56f, 2.56f, 0.0f);
+                }
+            }
+            // Pass 2: building bodies, edges, roofs, corners, gap launch ramps
+            const float halfVisH = (PSP_SCREEN_HEIGHT * 0.5f) / (PTM_RATIO * safeZoom);
+            const float visMinY = cameraY - halfVisH - 2.0f;
+            const float visMaxY = cameraY + halfVisH + 2.0f;
+            for (int i = 0; i < mBuildingCount; ++i) {
+                const CachedBuildingDef& b = mBuildings[i];
+                if (b.x1 + 3.0f < minVisX || b.x0 - 3.0f > maxVisX) continue;
+                int st = (b.style == 0) ? 0 : 1;
+                float wallTop = b.roofBaseY;
+                float minDrawY = fminf(b.roofBaseY - 30.0f, cameraY - halfVisH - 4.0f);
+                // Building body at native texture aspect (01: 256x512 = 15x30m, 02: 512x512 = 15x15m) with Y-culling
+                if (mTexBldgBody[st].GetWidth() > 0) {
+                    const float bayW = 15.0f;
+                    const float tileH = (st == 0) ? 30.0f : 15.0f;
+                    const float maxU = mTexBldgBody[st].GetMaxU();
+                    const float maxV = mTexBldgBody[st].GetMaxV();
+                    for (float yTop = wallTop; yTop > minDrawY + 0.01f; yTop -= tileH) {
+                        float yBot = yTop - tileH;
+                        if (yBot > visMaxY || yTop < visMinY) continue;
+                        for (float x = b.x0; x < b.x1; x += bayW) {
+                            float xEnd = (x + bayW > b.x1) ? b.x1 : (x + bayW);
+                            float segW = xEnd - x;
+                            float u1 = maxU * (segW / bayW);
+                            Renderer2D::DrawQuad(&mTexBldgBody[st], x, yTop, xEnd, yBot, 0.0f, 0.0f, u1, maxV, 0xFFFFFFFF);
+                        }
+                    }
+                }
+                // Side edges: 32x512 with opaque x=..30 (col 31 alpha=11 -> sample uMax*30/32)
+                // Flush-aligned at b.x0 / b.x1 with 0.01m anti-seam overlap -> zero sky gap next to body!
+                if (mTexBldgEdge[st].GetWidth() > 0) {
+                    const float maxU = mTexBldgEdge[st].GetMaxU() * (30.0f / 32.0f);
+                    const float maxV = mTexBldgEdge[st].GetMaxV();
+                    const float edgeW = 0.60f;
+                    const float edgeTileH = 30.0f;
+                    for (float yTop = wallTop; yTop > minDrawY + 0.01f; yTop -= edgeTileH) {
+                        float yBot = yTop - edgeTileH;
+                        if (yBot > visMaxY || yTop < visMinY) continue;
+                        Renderer2D::DrawQuad(&mTexBldgEdge[st], b.x0 - edgeW + 0.01f, yTop, b.x0 + 0.01f, yBot, 0.0f, 0.0f, maxU, maxV, 0xFFFFFFFF);
+                        Renderer2D::DrawQuad(&mTexBldgEdge[st], b.x1 - 0.01f, yTop, b.x1 + edgeW - 0.01f, yBot, maxU, 0.0f, 0.0f, maxV, 0xFFFFFFFF);
+                    }
+                }
+                // Roof band: 512x128 periodic native tile (10.24 x 2.56m) centered at roofBaseY + 1.05f
+                if (mTexBldgRoof[st].GetWidth() > 0) {
+                    const float roofTileW = 10.24f;
+                    const float maxU = mTexBldgRoof[st].GetMaxU();
+                    const float maxV = mTexBldgRoof[st].GetMaxV();
+                    const float rTop = b.roofBaseY + 1.05f + 1.28f;
+                    const float rBot = b.roofBaseY + 1.05f - 1.28f;
+                    for (float x = b.x0; x < b.x1; x += roofTileW) {
+                        float xEnd = (x + roofTileW > b.x1) ? b.x1 : (x + roofTileW);
+                        float u1 = maxU * ((xEnd - x) / roofTileW);
+                        Renderer2D::DrawQuad(&mTexBldgRoof[st], x, rTop, xEnd, rBot, 0.0f, 0.0f, u1, maxV, 0xFFFFFFFF);
+                    }
+                }
+                // Roof corners: 128x128 (2.56 x 2.56m) flush at b.x0 / b.x1 (0.01m anti-seam overlap, zero sky gap)
+                if (mTexBldgRoofEdge[st].GetWidth() > 0) {
+                    const float maxU = mTexBldgRoofEdge[st].GetMaxU();
+                    const float maxV = mTexBldgRoofEdge[st].GetMaxV();
+                    float reTop = b.roofBaseY + 1.05f + 1.28f;
+                    float reBot = b.roofBaseY + 1.05f - 1.28f;
+                    Renderer2D::DrawQuad(&mTexBldgRoofEdge[st], b.x0 - 2.55f, reTop, b.x0 + 0.01f, reBot, 0.0f, 0.0f, maxU, maxV, 0xFFFFFFFF);
+                    Renderer2D::DrawQuad(&mTexBldgRoofEdge[st], b.x1 - 0.01f, reTop, b.x1 + 2.55f, reBot, maxU, 0.0f, 0.0f, maxV, 0xFFFFFFFF);
+                }
+                // Branch A: launch ramp ONLY before gaps (0x5fb54: 5.0 x 2.42m at prev.x1-2.50, prev.roofBaseY+1.95)
+                if (b.hasRamp && mTexBldgRamp.GetWidth() > 0) {
+                    Renderer2D::DrawSprite(&mTexBldgRamp, b.x1 - 2.50f, b.roofBaseY + 1.95f + 1.31f, 5.0f, 2.42f, 0.0f);
+                }
+            }
+            // Branch B: diagonal BridgeWoodBlock step planks (0x5ec60..0x5eebf; exact 0.32m height @ 0x5eeff)
+            if (mTexBridge.GetWidth() > 0) {
+                for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+                    const ActiveRoofPlankSlot& pk = mActivePlanks[p];
+                    if (pk.buildingIdx < 0) continue;
+                    float dx = pk.x1 - pk.x0;
+                    float dy = pk.y1 - pk.y0;
+                    float len = sqrtf(dx * dx + dy * dy);
+                    float ang = atan2f(dy, dx);
+                    Renderer2D::DrawSprite(&mTexBridge, 0.5f * (pk.x0 + pk.x1), 0.5f * (pk.y0 + pk.y1), len, 0.32f, ang);
+                }
+                // Chimney leaned BridgeWoodBlock ramp (0x5f9dd..0x5fa50 -> 0x5ec60; len*64*0.016 = 3.004m, h = 0.32m)
+                const float chPlankAng = atan2f(1.45f, 2.55f);
+                for (int i = 0; i < mBuildingCount; ++i) {
+                    const CachedBuildingDef& b = mBuildings[i];
+                    if (!b.hasChimney) continue;
+                    if (b.x1 + 3.0f < minVisX || b.x0 - 3.0f > maxVisX) continue;
+                    float x0 = b.chimneyX - 3.50f;
+                    float y0 = b.chimneyY - 0.48f;
+                    float x1 = b.chimneyX - 0.95f;
+                    float y1 = b.chimneyY + 0.97f;
+                    Renderer2D::DrawSprite(&mTexBridge, 0.5f * (x0 + x1), 0.5f * (y0 + y1), 3.004f, 0.32f, chPlankAng);
+                }
+            }
+            Renderer2D::FlushBatch();
+        } else {
+        if (mStageType == STAGE_NORTHPOLE) {
+            RenderNorthpoleBack(minVisX, maxVisX, cameraY, alpha);
+        }
+    if (mStageType == STAGE_HAUNTED) {
+            // Chasm mist wall behind terrain slopes so left/right orange hills clip it cleanly (0x808d6..0x809f4)
+            RenderHauntedBridgeMist(minVisX, maxVisX, cameraY);
+            // Subtype 0 haunted houses sit slightly embedded behind terrain surface (0x84170: zOrder=5)
+            RenderHauntedHouses(minVisX, maxVisX);
         }
         // Pass 1: Terrain Fill (split cleanly at biome boundaries)
         int segStart = 0;
@@ -2507,7 +3311,7 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             if (mStageType == STAGE_ROOFTOPS && mTexRooftopWall.GetWidth() > 0) {
                 fillTex = &mTexRooftopWall;
             }
-            float fillUOff = 0.0f, fillVOff = 0.0f, fillScale = 0.25f;
+            float fillUOff = 0.0f, fillVOff = 0.0f, fillScale = 0.10f; // 1:1 libgame_x86.so @ 0x1508bb / 0x1512c3 (1/10.0f)
             if (mStageType == STAGE_ALIENPLANET) {
                 // Original HCR 1.30.0 signature animated bubbling alien slime terrain fill
                 fillUOff = fmodf(mAnimTime * 0.055f, 1.0f);
@@ -2530,37 +3334,34 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             Texture* fillTex = NULL;
             Texture* surfTex = NULL;
             getTexturesAtX(mRenderX[segStart] + 0.01f, &fillTex, &surfTex);
-            if (mStageType == STAGE_HIGHWAY) {
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.72f, 0xFFFFFFFF, false, 0.28f, 0.14f);
-            } else if (mStageType == STAGE_ROOFTOPS && mTexStageDecor.GetWidth() > 0) {
-                Renderer2D::DrawTerrainSurface(&mTexStageDecor, mRenderX + segStart, mRenderY + segStart, count, 0.75f, 0xFFFFFFFF);
-            } else if (mStageType == STAGE_ROLLERCOASTER) {
-                // Visual coaster trestle supports & vertical pillars beneath the exact 1:1 rail curve (zero Box2D bodies)
-                for (int ri = segStart; ri < segStart + count; ri += 4) {
-                    float px = mRenderX[ri];
-                    float py = mRenderY[ri];
-                    float colH = py - bottomY;
-                    if (colH > 0.5f) {
-                        Renderer2D::DrawFilledRect(px - 0.18f, bottomY, 0.36f, colH, 0xD0403028);
-                        if (ri + 4 < segStart + count) {
-                            float nx = mRenderX[ri + 4];
-                            float ny = mRenderY[ri + 4];
-                            float midY = 0.5f * (fminf(py, ny) + bottomY);
-                            Renderer2D::DrawFilledRect(px, midY - 0.10f, nx - px, 0.20f, 0xB8503828);
-                        }
-                    }
-                }
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.68f, 0xFFFFFFFF);
-            } else if (mStageType == STAGE_ALIENPLANET) {
-                // Exact libgame_x86.so StageAlienPlanet [48] surfaceOffsetY = -0.125f
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.58f, 0xFFFFFFFF, false, -0.125f);
-            } else if (mStageType == STAGE_XMAS) {
-                // Exact StageChristmas snow cap thickness (1.25f)
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 1.25f);
+            const int stIdx = (mStageType >= 0 && mStageType < STAGE_COUNT) ? (int)mStageType : 0;
+            const StageSurfaceVisualDef& sv = kStageSurfaceVisual[stIdx];
+            const float surfThick = 1.1f * sv.texScale;
+            const float surfUScale = 0.10f * (sv.texWidthScale / sv.texScale);
+            if (mStageType == STAGE_ROOFTOPS && mTexStageDecor.GetWidth() > 0) {
+                Renderer2D::DrawTerrainSurface(&mTexStageDecor, mRenderX + segStart, mRenderY + segStart, count, surfThick, 0xFFFFFFFF, false, sv.heightOffset, surfUScale);
             } else {
-                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, 0.6f);
+                Renderer2D::DrawTerrainSurface(surfTex, mRenderX + segStart, mRenderY + segStart, count, surfThick, 0xFFFFFFFF, false, sv.heightOffset, surfUScale);
             }
             segStart = (segEnd < renderCount) ? segEnd : renderCount;
+        }
+
+        // Draw Arctic Cave IceShards BEFORE ceiling fill/surface (1:1 libgame_x86.so: zOrder 2 < ceiling zOrder 5 @ 0x70dbe, 0x89776)
+        if (mStageType == STAGE_ARCTICCAVE && mTexIceShard.GetWidth() > 0) {
+            for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+                const IceShardItem& ic = mIceShards[i];
+                if (!ic.active || !ic.body) continue;
+                b2Vec2 bpos = ic.body->GetPosition();
+                if (bpos.x + 3.0f < minVisX || bpos.x - 3.0f > maxVisX) continue;
+                float bang = ic.body->GetAngle();
+                b2Rot r(bang);
+                float totalH = (float)ic.segCount * 0.75f;
+                for (int k = 0; k < ic.segCount; ++k) {
+                    float localY = (totalH * 0.5f) - 0.375f - (float)k * 0.75f;
+                    b2Vec2 sp = bpos + b2Mul(r, b2Vec2(0.0f, localY));
+                    Renderer2D::DrawSprite(&mTexIceShard, sp.x, sp.y, ic.segW[k], ic.segH[k], bang);
+                }
+            }
         }
 
         if (HasCeiling()) {
@@ -2585,24 +3386,48 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 }
                 int count = idx - segBegin + 1;
                 if (count >= 2) {
-                    Renderer2D::DrawTerrainFill(&mTexGround, mCeilRenderX + segBegin, mCeilRenderY + segBegin, count, topY);
-                    Renderer2D::DrawTerrainSurface(&mTexSurface, mCeilRenderX + segBegin, mCeilRenderY + segBegin, count, 0.6f, 0xFFFFFFFF, true);
+                    const int stIdx = (mStageType >= 0 && mStageType < STAGE_COUNT) ? (int)mStageType : 0;
+                    const StageSurfaceVisualDef& sv = kStageSurfaceVisual[stIdx];
+                    Renderer2D::DrawTerrainFill(&mTexGround, mCeilRenderX + segBegin, mCeilRenderY + segBegin, count, topY, 0xFFFFFFFF, 0.0f, 0.0f, 0.10f);
+                    Renderer2D::DrawTerrainSurface(&mTexSurface, mCeilRenderX + segBegin, mCeilRenderY + segBegin, count, 1.1f * sv.texScale, 0xFFFFFFFF, true, 0.0f, 0.10f * (sv.texWidthScale / sv.texScale));
                 }
             }
         }
+        } // end else (non-rooftops terrain)
     }
 
-    // Pass 3: Interactive physical Forest trees & animated Haunted bats (zero Box2D bodies for bats)
-    if (mStageType == STAGE_HAUNTED && mTexStageDecor.GetWidth() > 0) {
-        int bStart = (int)floorf((minVisX - 6.0f) / 28.0f);
-        int bEnd = (int)ceilf((maxVisX + 6.0f) / 28.0f);
-        for (int bi = bStart; bi <= bEnd; ++bi) {
-            if (bi < 1) continue;
-            float baseX = (float)bi * 28.0f + sinf(mAnimTime * 0.9f + (float)bi * 1.7f) * 3.5f;
-            float baseY = GetHeightAtX(baseX) + 3.6f + 1.1f * sinf(mAnimTime * 4.5f + (float)bi * 2.3f);
-            float flap = 0.72f + 0.28f * sinf(mAnimTime * 16.0f + (float)bi);
-            Renderer2D::DrawSprite(&mTexStageDecor, baseX, baseY, 1.35f, 0.85f * flap, 0.12f * sinf(mAnimTime * 3.0f + (float)bi), 0xE8FFFFFF);
+    // Pass 3: Interactive physical Forest trees, Xmas packages (zOrder 1 < trees 2..6 @ 0xbdf87, 0x159943) & Haunted bats
+    if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0) {
+        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
+            const XmasPackage& pr = mPresents[i];
+            if (!pr.active || !pr.body) continue;
+            b2Vec2 pos = pr.body->GetPosition();
+            if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
+            Renderer2D::DrawSprite(&mTexPresentRed, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
         }
+    }
+    if (mStageType == STAGE_NORTHPOLE) {
+        RenderNorthpoleBuildings(minVisX, maxVisX, cameraY);
+        for (int i = 0; i < MAX_NORTHPOLE_PRESENTS; ++i) {
+            const NorthpolePresentSlot& pr = mNpPresents[i];
+            if (!pr.active || !pr.body) continue;
+            b2Vec2 pos = (1.0f - alpha) * pr.prevPos + alpha * pr.body->GetPosition();
+            if (pos.x + 2.0f < minVisX || pos.x - 2.0f > maxVisX) continue;
+            float ang = pr.prevAngle + alpha * (pr.body->GetAngle() - pr.prevAngle);
+            Texture* tp = pr.green ? &mTexPackageGreen : &mTexPackageRed;
+            if (tp->GetWidth() > 0) {
+                Renderer2D::DrawSprite(tp, pos.x, pos.y, pr.size, pr.size, ang);
+            }
+        }
+        Renderer2D::FlushBatch();
+    }
+    if (mStageType == STAGE_HAUNTED) {
+        RenderHauntedBridge(minVisX, maxVisX, alpha);
+        RenderHauntedBridgeMist(minVisX, maxVisX, cameraY, true); // zOrder=10 black mist visible over orange chasm & lower bones
+        RenderHauntedTreesAndTombstones(minVisX, maxVisX, alpha);
+        RenderHauntedZombies(minVisX, maxVisX, alpha);
+        RenderHauntedPumpkins(minVisX, maxVisX, alpha);
+        RenderHauntedBatsAndLightning(minVisX, maxVisX);
     }
     if ((mStageType == STAGE_FOREST || mStageType == STAGE_XMAS) && mTexTreeTrunk.GetWidth() > 0 && mTexTreeBranch.GetWidth() > 0) {
         for (int t = 0; t < MAX_FOREST_TREES; ++t) {
@@ -2611,6 +3436,12 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
             if (tr.rootX + 4.0f < minVisX || tr.rootX - 4.0f > maxVisX) continue;
             for (int i = 0; i < tr.partCount; ++i) {
                 const ForestTreePart& p = tr.parts[i];
+                if (!p.body && tr.physSlot >= 0) continue; // faded out and destroyed
+                uint32_t tint = 0xFFFFFFFF;
+                if (p.fading && p.life < 2.0f) {
+                    unsigned int a = (unsigned int)clampf((p.life / 2.0f) * 255.0f, 0.0f, 255.0f);
+                    tint = (a << 24) | 0x00FFFFFF;
+                }
                 Texture* tex = (i == 0) ? &mTexTreeTrunk : &mTexTreeBranch;
                 b2Vec2 drawPos = p.body ? ((1.0f - alpha) * p.prevPos + alpha * p.body->GetPosition()) : p.worldPos;
                 float drawAng = p.body ? (p.prevAngle + alpha * (p.body->GetAngle() - p.prevAngle)) : p.angle;
@@ -2619,18 +3450,25 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                 if (mStageType == STAGE_XMAS && i == 0) {
                     sprPos += b2Mul(b2Rot(drawAng), b2Vec2(0.0f, 0.55f));
                 }
-                Renderer2D::DrawSprite(tex, sprPos.x, sprPos.y, p.w, p.h, drawAng);
+                Renderer2D::DrawSprite(tex, sprPos.x, sprPos.y, p.w, p.h, drawAng, tint);
                 if (i == tr.partCount - 1) {
                     b2Rot r(drawAng);
                     b2Vec2 tipPos = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY));
                     if (mStageType == STAGE_XMAS) {
                         // Exact libgame_x86.so Tree::create parts 3 & 4 (i=3: 2.052x1.479, i=4: 1.431x1.250, step=0.85)
-                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y, 2.052f, 1.479f, drawAng);
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y, 2.052f, 1.479f, drawAng, tint);
                         b2Vec2 tip2 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 2.0f));
-                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y, 1.431f, 1.250f, drawAng);
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y, 1.431f, 1.250f, drawAng, tint);
                     } else {
+                        // Option A: 3 visual crown tiers attached to top physical body i=1 (5-tier Forest silhouette)
                         Renderer2D::DrawSprite(&mTexTreeBranch, tipPos.x, tipPos.y,
-                                               fmaxf(0.75f, p.w * 0.72f), p.h * 0.85f, drawAng);
+                                               fmaxf(0.85f, p.w * 0.84f), p.h * 0.90f, drawAng, tint);
+                        b2Vec2 tip2 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 1.92f));
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tip2.x, tip2.y,
+                                               fmaxf(0.68f, p.w * 0.66f), p.h * 0.76f, drawAng, tint);
+                        b2Vec2 tip3 = drawPos + b2Mul(r, b2Vec2(0.0f, p.localStepY * 2.75f));
+                        Renderer2D::DrawSprite(&mTexTreeBranch, tip3.x, tip3.y,
+                                               fmaxf(0.48f, p.w * 0.44f), p.h * 0.56f, drawAng, tint);
                     }
                 }
             }
@@ -2642,17 +3480,6 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
         mBestDistanceMeters >= minVisX && mBestDistanceMeters <= maxVisX) {
         float flagY = GetBridgeOrTerrainHeightAtX(mBestDistanceMeters) + 1.05f;
         Renderer2D::DrawSprite(&mTexBestFlag, mBestDistanceMeters, flagY, 1.3f, 2.1f, 0.0f);
-    }
-
-    // Draw Xmas physical package.png boxes under nearest tree BEFORE collectibles (original draws coins in front of packages & trees)
-    if (mStageType == STAGE_XMAS && mTexPresentRed.GetWidth() > 0) {
-        for (int i = 0; i < MAX_XMAS_PACKAGES; ++i) {
-            const XmasPackage& pr = mPresents[i];
-            if (!pr.active || !pr.body) continue;
-            b2Vec2 pos = pr.body->GetPosition();
-            if (pos.x + pr.size < minVisX || pos.x - pr.size > maxVisX) continue;
-            Renderer2D::DrawSprite(&mTexPresentRed, pos.x, pos.y, pr.size, pr.size, pr.body->GetAngle());
-        }
     }
 
     // Draw Collectibles (only if within visible range)
@@ -2714,24 +3541,6 @@ void Terrain::Render(float cameraX, float cameraY, float alpha) {
                     Renderer2D::DrawSprite(&mTexBeltWheel, pL.x, pL.y, ob.height * 0.9f, ob.height * 0.9f, wAng);
                     Renderer2D::DrawSprite(&mTexBeltWheel, pR.x, pR.y, ob.height * 0.9f, ob.height * 0.9f, wAng);
                 }
-            }
-        }
-    }
-
-    // Draw Arctic Cave dense hanging IceShard clusters (physical breakable center shards + scenic flanking rows)
-    if (mStageType == STAGE_ARCTICCAVE && mTexIceShard.GetWidth() > 0) {
-        for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
-            const IceShardItem& ic = mIceShards[i];
-            if (!ic.active || !ic.body || ic.ghosted) continue;
-            b2Vec2 pos = ic.body->GetPosition();
-            if (pos.x + 2.0f < minVisX || pos.x - 2.0f > maxVisX) continue;
-            Renderer2D::DrawSprite(&mTexIceShard, pos.x, pos.y, ic.width, ic.height, ic.body->GetAngle());
-            if (!ic.detached) {
-                // Flanking visual icicles hang right alongside each physical shard to form dense rows on the ceiling
-                float flX = ic.x + 0.30f;
-                float flH = ic.height * 0.76f;
-                float flY = GetCeilingHeightAtX(flX) - flH * 0.45f;
-                Renderer2D::DrawSprite(&mTexIceShard, flX, flY, ic.width * 0.78f, flH, 3.14159265f);
             }
         }
     }
@@ -2850,23 +3659,24 @@ void Terrain::InitIceShardPool() {
     abd.position.Set(0.0f, 0.0f);
     mIceAnchorBody = mWorld->CreateBody(&abd);
 
+    // 1 full-height dynamic body per icicle (MAX_PHYS_ICICLES=14 => 14 bodies <= 55 budget, 100% tip-to-root collision)
+    // Exact libgame_x86.so halfW = 0.225f @ 0x89476, density = 0.80f @ 0x894f2, mask = 0x0078 (no CAT_TERRAIN)
     b2PolygonShape box;
-    box.SetAsBox(0.18f, 0.65f);
+    box.SetAsBox(0.225f, 0.75f); // default 2-segment height (1.50m); resized on spawn to segCount * 0.75m
     b2FixtureDef fd;
     fd.shape = &box;
-    fd.density = 0.65f;
+    fd.density = 0.80f;
     fd.friction = 0.20f;
     fd.restitution = 0.05f;
-    // NON-LETHAL: never tagged 0xDEAD0001u; does not kill Bill (exact libgame_x86.so IceShard)
     fd.filter.categoryBits = CAT_OBSTACLE;
-    fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_DEBRIS;
+    fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS;
 
     b2BodyDef dbd;
     dbd.type = b2_dynamicBody;
     dbd.position.Set(0.0f, 100.0f);
     dbd.active = false;
     dbd.awake = false;
-    dbd.angularDamping = 0.35f;
+    dbd.angularDamping = 0.15f;
 
     for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
         IceShardItem& ic = mIceShards[i];
@@ -2874,6 +3684,8 @@ void Terrain::InitIceShardPool() {
         ic.detached = false;
         ic.ghosted = false;
         ic.fallenTimer = 0.0f;
+        ic.segCount = 0;
+        ic.physSegCount = 2;
         ic.joint = NULL;
         ic.body = mWorld->CreateBody(&dbd);
         if (ic.body) {
@@ -2883,12 +3695,17 @@ void Terrain::InitIceShardPool() {
 }
 
 void Terrain::DestroyIceShardPool() {
+    // Pass 1: destroy all joints first (DestroyBody automatically frees attached joints in Box2D)
     for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
         IceShardItem& ic = mIceShards[i];
         if (ic.joint && mWorld) {
             mWorld->DestroyJoint(ic.joint);
             ic.joint = NULL;
         }
+    }
+    // Pass 2: destroy bodies once no dangling joint pointers remain
+    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+        IceShardItem& ic = mIceShards[i];
         if (ic.body && mWorld) {
             mWorld->DestroyBody(ic.body);
             ic.body = NULL;
@@ -2896,6 +3713,8 @@ void Terrain::DestroyIceShardPool() {
         ic.active = false;
         ic.detached = false;
         ic.ghosted = false;
+        ic.segCount = 0;
+        ic.physSegCount = 0;
     }
     if (mIceAnchorBody && mWorld) {
         mWorld->DestroyBody(mIceAnchorBody);
@@ -2909,115 +3728,772 @@ void Terrain::UpdateIceShards(float dt, const b2Vec2& carPos) {
         mIceCrackCooldown = fmaxf(0.0f, mIceCrackCooldown - dt);
     }
 
-    // Recycle clusters behind player
+    float zoom = Renderer2D::GetCameraZoom();
+    float camX = Renderer2D::GetCameraX();
+    if (zoom <= 0.05f) {
+        zoom = 0.708333f;
+        camX = carPos.x + 3.5f;
+    }
+    float halfVisW = (PSP_SCREEN_WIDTH * 0.5f) / (PTM_RATIO * zoom);
+    float viewLeft = camX - halfVisW;
+    float viewRight = camX + halfVisW;
+
+    auto releaseShard = [&](IceShardItem& ic) {
+        if (ic.joint) {
+            mWorld->DestroyJoint(ic.joint);
+            ic.joint = NULL;
+        }
+        if (ic.body) {
+            ic.body->SetActive(false);
+            ic.body->SetAwake(false);
+            ic.body->SetLinearVelocity(b2Vec2_zero);
+            ic.body->SetAngularVelocity(0.0f);
+        }
+        ic.active = false;
+        ic.detached = false;
+        ic.ghosted = false;
+        ic.fallenTimer = 0.0f;
+        ic.segCount = 0;
+    };
+
+    // 1. Recycle icicles behind left edge or expired (> 4.0s @ 0x89016) BEFORE spawning new ones
     for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
         IceShardItem& ic = mIceShards[i];
         if (!ic.active) continue;
-        if (ic.x < carPos.x - 16.0f) {
-            if (ic.joint) {
-                mWorld->DestroyJoint(ic.joint);
-                ic.joint = NULL;
-            }
-            if (ic.body) {
-                ic.body->SetActive(false);
-                ic.body->SetAwake(false);
-            }
-            ic.active = false;
-            ic.detached = false;
-            ic.ghosted = false;
-            ic.fallenTimer = 0.0f;
+        if (ic.x < viewLeft - 3.0f) {
+            releaseShard(ic);
+            continue;
         }
-    }
-
-    // Spawn dense hanging clusters ahead (2 clusters x 3 physical shards + flanking visual rows = 6..12 icicles visible)
-    if (mNextIceClusterX < carPos.x + 10.0f) {
-        mNextIceClusterX = carPos.x + 16.0f;
-    }
-    while (mNextIceClusterX <= carPos.x + 38.0f) {
-        int freeIdx[3] = { -1, -1, -1 };
-        int found = 0;
-        for (int i = 0; i < MAX_PHYS_ICICLES && found < 3; ++i) {
-            if (!mIceShards[i].active && mIceShards[i].body) {
-                freeIdx[found++] = i;
-            }
-        }
-        if (found < 3) break;
-
-        float baseX = mNextIceClusterX;
-        for (int k = 0; k < 3; ++k) {
-            IceShardItem& ic = mIceShards[freeIdx[k]];
-            float sx = baseX + ((float)k - 1.0f) * 0.62f;
-            float ceilY = GetCeilingHeightAtX(sx);
-            float h = 1.35f + 0.25f * sinf(sx * 1.9f + (float)k);
-            float w = 0.56f;
-            float cy = ceilY - h * 0.48f;
-
-            ic.active = true;
-            ic.detached = false;
-            ic.ghosted = false;
-            ic.x = sx;
-            ic.y = cy;
-            ic.width = w;
-            ic.height = h;
-            ic.fallenTimer = 0.0f;
-
-            // Upside down (pi rad) 1:1 with libgame_x86.so @ 0x89768
-            ic.body->SetTransform(b2Vec2(sx, cy), 3.14159265f);
-            ic.body->SetLinearVelocity(b2Vec2_zero);
-            ic.body->SetAngularVelocity(0.0f);
-            ic.body->SetActive(true);
-            ic.body->SetAwake(false);
-
-            if (b2Fixture* f = ic.body->GetFixtureList()) {
-                b2Filter flt;
-                flt.categoryBits = CAT_OBSTACLE;
-                flt.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_DEBRIS;
-                f->SetFilterData(flt);
-            }
-
-            // Exact libgame_x86.so IceShard revolute joint @ 0x896dd..0x89715: enableLimit=true, [-0.15, +0.15] rad
-            b2RevoluteJointDef rjd;
-            rjd.Initialize(mIceAnchorBody, ic.body, b2Vec2(sx, ceilY - 0.05f));
-            rjd.collideConnected = false;
-            rjd.enableLimit = true;
-            rjd.lowerAngle = -0.15f;
-            rjd.upperAngle =  0.15f;
-            ic.joint = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
-        }
-        mNextIceClusterX += 32.0f;
-    }
-
-    // Exact libgame_x86.so IceShard update @ 0x88ef3..0x89008:
-    // NO auto-fall before impact! Detach ONLY when bumped past |jointAngle| > 0.10 rad;
-    // then clear fixture mask after 1.0s fallenTimer so shards don't clutter physics.
-    for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
-        IceShardItem& ic = mIceShards[i];
-        if (!ic.active || !ic.body) continue;
-        if (!ic.detached && ic.joint) {
-            if (fabsf(ic.joint->GetJointAngle()) > 0.10f) {
+        if (!ic.detached) {
+            if (ic.joint && fabsf(ic.joint->GetJointAngle()) > 0.10f) {
+                // Exact 0x88f0d..0x88fb8: break joint on impact, play crack.ogg (0.25s cooldown, random pitch/vol)
                 mWorld->DestroyJoint(ic.joint);
                 ic.joint = NULL;
                 ic.detached = true;
                 ic.fallenTimer = 0.0f;
-                ic.body->SetAwake(true);
+                if (ic.body) ic.body->SetAwake(true);
                 if (mIceCrackCooldown <= 0.0f) {
-                    AudioEngine::PlaySFX(SFX_CRACK);
-                    mIceCrackCooldown = 0.16f;
+                    mIceRngState = mIceRngState * 1664525u + 1013904223u;
+                    float r1 = (float)((mIceRngState >> 16) & 0xFFFFu) / 65535.0f;
+                    mIceRngState = mIceRngState * 1664525u + 1013904223u;
+                    float r2 = (float)((mIceRngState >> 16) & 0xFFFFu) / 65535.0f;
+                    float vol = 0.75f + 0.30f * r1;   // 0x88f7c..0x88f88
+                    float pitch = 0.80f + 0.30f * r2; // 0x88f9a..0x88fa6
+                    AudioEngine::PlaySFXVolPitch(SFX_CRACK, vol, pitch);
+                    mIceCrackCooldown = 0.25f;        // 0x59747
                 }
             }
-        } else if (ic.detached && !ic.ghosted) {
+        } else {
             ic.fallenTimer += dt;
-            if (ic.fallenTimer > 1.0f) {
-                if (b2Fixture* f = ic.body->GetFixtureList()) {
-                    b2Filter zeroFlt;
-                    zeroFlt.categoryBits = 0;
-                    zeroFlt.maskBits = 0;
-                    zeroFlt.groupIndex = 0;
-                    f->SetFilterData(zeroFlt);
+            if (!ic.ghosted && ic.fallenTimer > 1.0f) {
+                // Exact 0x88fcc..0x89008: zero b2Filter after 1.0s
+                b2Filter zeroFlt;
+                zeroFlt.categoryBits = 0;
+                zeroFlt.maskBits = 0;
+                zeroFlt.groupIndex = 0;
+                if (ic.body) {
+                    if (b2Fixture* f = ic.body->GetFixtureList()) {
+                        f->SetFilterData(zeroFlt);
+                    }
                 }
                 ic.ghosted = true;
             }
+            if (ic.fallenTimer > 4.0f) {
+                releaseShard(ic);
+            }
         }
+    }
+
+    // 2. Original cluster spawn (0x75ad5..0x75dbe, 0x13f3bc, 0x14a1aa, 0x75a60), strictly off-screen ahead
+    if (mNextIceClusterX < 30.0f) mNextIceClusterX = 30.0f;
+    if (mNextIceClusterX < carPos.x) {
+        mNextIceClusterX = fmaxf(viewRight + 3.0f, carPos.x + 1.0f);
+    }
+    while (mNextIceClusterX <= viewRight + 3.0f) {
+        float wx = mNextIceClusterX;
+        float t = clampf((float)mIceClusterIndex / 15.0f, 0.0f, 1.0f);
+        float step = fmaxf(1.0f, (1.0f - t) + 1.75f
+                           + 0.6f * cosf(wx * 1.7521f)
+                           + 0.6f * sinf(wx * 2.157f)
+                           + 0.75f * cosf(wx * 0.56f));
+        float nextGap = step;
+        int nextClusterCount = mIceClusterCount + 1;
+        int nextClusterIndex = mIceClusterIndex;
+        if (nextClusterCount > 5 * nextClusterIndex + 10) {
+            nextClusterCount = 0;
+            nextClusterIndex++;
+            nextGap += 35.0f;
+        }
+
+        // Skip bridge spans [wx - 2.0f, wx + 1.0f]
+        float bs0 = 0.0f, bs1 = 0.0f;
+        if (FindBridgeSpanInRange(wx - 2.0f, wx + 1.0f, &bs0, &bs1)) {
+            mNextIceClusterX = wx + nextGap;
+            mIceClusterCount = nextClusterCount;
+            mIceClusterIndex = nextClusterIndex;
+            continue;
+        }
+
+        int slot = -1;
+        for (int i = 0; i < MAX_PHYS_ICICLES; ++i) {
+            if (!mIceShards[i].active && mIceShards[i].body) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            if (wx <= viewRight + 0.5f) {
+                mNextIceClusterX = wx + nextGap;
+                mIceClusterCount = nextClusterCount;
+                mIceClusterIndex = nextClusterIndex;
+                continue;
+            }
+            break;
+        }
+
+        IceShardItem& ic = mIceShards[slot];
+        int segCount = (int)(sinf((float)mIceSpawnOrdinal * 0.75f) + 3.5f); // 2..4 segments (0x75b87..0x75c35)
+        if (segCount < 2) segCount = 2;
+        if (segCount > 4) segCount = 4;
+        mIceSpawnOrdinal++;
+
+        // Exact 0x70a2c..0x70b86 + 0x75beb: max of 4 ceiling samples in +-2m, embedded +0.35m upward into ceiling
+        float ceilY = fmaxf(
+            fmaxf(GetCeilingHeightAtX(wx - 2.0f), GetCeilingHeightAtX(wx - 0.5f)),
+            fmaxf(GetCeilingHeightAtX(wx + 0.5f), GetCeilingHeightAtX(wx + 2.0f))
+        );
+        float anchorY = ceilY + 0.35f;
+        float totalH = (float)segCount * 0.75f;
+        float centerY = anchorY - totalH * 0.5f;
+
+        ic.active = true;
+        ic.detached = false;
+        ic.ghosted = false;
+        ic.x = wx;
+        ic.y = anchorY;
+        ic.baseScale = 1.75f;
+        ic.segCount = segCount;
+        ic.fallenTimer = 0.0f;
+
+        // Exact libgame_x86.so IceShard::create @ 0x8946b..0x897e7:
+        // sprite = (0.90 * sc) x 0.95625 m (0xbf74cccd @ 0x89747 => ~27% overlap over 0.75 m step)
+        float sc = 1.75f;
+        for (int k = 0; k < 4; ++k) {
+            ic.segW[k] = 0.90f * sc;
+            ic.segH[k] = 0.95625f;
+            sc *= 0.70f;
+        }
+
+        b2Filter activeFlt;
+        activeFlt.categoryBits = CAT_OBSTACLE;
+        activeFlt.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS;
+        activeFlt.groupIndex = 0;
+
+        b2Body* b = ic.body;
+        if (ic.physSegCount != segCount) {
+            while (b2Fixture* oldF = b->GetFixtureList()) {
+                b->DestroyFixture(oldF);
+            }
+            b2PolygonShape box;
+            box.SetAsBox(0.225f, totalH * 0.5f);
+            b2FixtureDef fd;
+            fd.shape = &box;
+            fd.density = 0.80f;
+            fd.friction = 0.20f;
+            fd.restitution = 0.05f;
+            fd.filter = activeFlt;
+            b->CreateFixture(&fd);
+            ic.physSegCount = segCount;
+        } else if (b2Fixture* f = b->GetFixtureList()) {
+            f->SetFilterData(activeFlt);
+        }
+
+        b->SetTransform(b2Vec2(wx, centerY), 0.0f);
+        b->SetLinearVelocity(b2Vec2_zero);
+        b->SetAngularVelocity(0.0f);
+        b->SetActive(true);
+        b->SetAwake(false);
+
+        b2RevoluteJointDef rjd;
+        rjd.Initialize(mIceAnchorBody, b, b2Vec2(wx, anchorY));
+        rjd.collideConnected = false;
+        rjd.enableLimit = true;
+        rjd.lowerAngle = -0.15f; // 0xbe19999a
+        rjd.upperAngle =  0.15f; // 0x3e19999a
+        ic.joint = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+
+        mNextIceClusterX = wx + nextGap;
+        mIceClusterCount = nextClusterCount;
+        mIceClusterIndex = nextClusterIndex;
+    }
+}
+
+static float GetLoopStep(float x) {
+    // Exact StageRollercoaster::vt[0x018] @ 0x1423ac: (sinf(x / 7.76214f) + 2.0f) * 70.0f (70..210 m)
+    return (sinf(x / 7.76214f) + 2.0f) * 70.0f;
+}
+
+void Terrain::EnsureLoopsUpTo(float maxX) const {
+    if (mStageType != STAGE_ROLLERCOASTER) return;
+    while (mLoopCount < MAX_CACHED_LOOPS && mNextLoopX <= maxX) {
+        int i = mLoopCount;
+        float x0 = mNextLoopX;
+        float L = (float)((int)(30.0f + 9.0f * sinf((float)i * 2.115f))); // 21..39 m @ 0x6dc33..0x6dc69
+        if (L < 21.0f) L = 21.0f;
+        float x1 = x0 + L;
+        float radius = 0.5f * L;
+        float cumShift = (i == 0) ? 0.0f : (mLoops[i - 1].cumShift + mLoops[i - 1].length);
+        float y0 = GetRawHeightAtX(x0 - cumShift);
+        mLoops[i].x0 = x0;
+        mLoops[i].x1 = x1;
+        mLoops[i].length = L;
+        mLoops[i].radius = radius;
+        mLoops[i].y0 = y0;
+        mLoops[i].cumShift = cumShift;
+        mLoops[i].awarded = false;
+        mLoopCount++;
+        mNextLoopX = x1 + GetLoopStep(x1);
+    }
+}
+
+void Terrain::DestroyLoopPool() {
+    if (mWorld) {
+        if (mLoopBodyShared) mWorld->DestroyBody(mLoopBodyShared);
+        if (mLoopBodyEntry)  mWorld->DestroyBody(mLoopBodyEntry);
+        if (mLoopBodyExit)   mWorld->DestroyBody(mLoopBodyExit);
+    }
+    mLoopBodyShared = NULL;
+    mLoopBodyEntry = NULL;
+    mLoopBodyExit = NULL;
+    mBuildingCount = 0;
+    mNextBuildingX = -20.0f;
+    for (int i = 0; i < MAX_ACTIVE_BUILDINGS; ++i) {
+        mActiveBuildings[i].buildingIdx = -1;
+        mActiveBuildings[i].body = NULL;
+        mActiveBuildings[i].rampBody = NULL;
+    }
+    for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+        mActivePlanks[p].buildingIdx = -1;
+        mActivePlanks[p].body = NULL;
+        mActivePlanks[p].x0 = mActivePlanks[p].y0 = mActivePlanks[p].x1 = mActivePlanks[p].y1 = 0.0f;
+    }
+    mActiveLoopIdx = -1;
+    mLoopExitState = false;
+    mLoopTopReached = false;
+}
+
+void Terrain::SetLoopState(bool exitState) {
+    if (mLoopExitState == exitState && mLoopBodyEntry && mLoopBodyExit) return;
+    mLoopExitState = exitState;
+    if (!exitState) {
+        // enterLeft @ 0xa519e: enable entry ramp (i==0 || i>0.75*N), open exit wall (0.40*N<i<0.75*N)
+        if (mLoopBodyEntry) mLoopBodyEntry->SetActive(true);
+        if (mLoopBodyExit)  mLoopBodyExit->SetActive(false);
+    } else {
+        // enterRight @ 0xa5108: enable exit ramp (0.40*N<i<0.75*N), open entry wall (i==0 || i>0.75*N)
+        if (mLoopBodyExit)  mLoopBodyExit->SetActive(true);
+        if (mLoopBodyEntry) mLoopBodyEntry->SetActive(false);
+    }
+}
+
+void Terrain::BuildLoopBodies(int loopIdx) {
+    DestroyLoopPool();
+    if (!mWorld || loopIdx < 0 || loopIdx >= mLoopCount) return;
+
+    const CachedLoopDef& ld = mLoops[loopIdx];
+    const float kPi = 3.1415901f;
+    const float kHalfPi = 1.570795f;
+    int N = (int)ld.length; // low-res original segment count (21..39 @ 0xa55ff..0xa5616)
+    if (N < 12) N = 12;
+    float cx = 0.5f * (ld.x0 + ld.x1);
+    float ringCy = ld.y0 + ld.radius - 0.15f; // 0xa56f3: cy - 0.5f * 0.3f
+
+    b2BodyDef bd;
+    bd.type = b2_staticBody;
+    bd.position.Set(cx, ringCy);
+    mLoopBodyShared = mWorld->CreateBody(&bd);
+    mLoopBodyEntry  = mWorld->CreateBody(&bd);
+    mLoopBodyExit   = mWorld->CreateBody(&bd);
+
+    float segHalfW = (2.0f * kPi * ld.radius / (float)(N - 1)) * 0.5f;
+    float segHalfH = 0.3f * 0.5f;
+    float nF = (float)N;
+
+    for (int i = 0; i < N; ++i) {
+        float theta = (2.0f * kPi * (float)i) / nF;
+        float sx = cosf(theta) * ld.radius;
+        float sy = sinf(theta) * ld.radius;
+        b2PolygonShape shape;
+        shape.SetAsBox(segHalfW, segHalfH, b2Vec2(sx, sy), theta - kHalfPi);
+
+        b2FixtureDef fd;
+        fd.shape = &shape;
+        fd.density = 1.0f;
+        fd.friction = 0.5f;    // Exact libgame_x86.so @ 0xa5690, 0xa5714 (NOT 0.0f!)
+        fd.restitution = 0.0f; // Exact 0xa571d
+        fd.filter.categoryBits = CAT_TERRAIN;
+        fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO;
+
+        float iF = (float)i;
+        bool isEntry = (i == 0) || (iF > 0.75f * nF);              // 0xa5046
+        bool isExit  = (iF > 0.40f * nF) && (iF < 0.75f * nF);     // 0xa50a6
+        b2Body* target = isEntry ? mLoopBodyEntry : (isExit ? mLoopBodyExit : mLoopBodyShared);
+        target->CreateFixture(&fd);
+    }
+
+    mActiveLoopIdx = loopIdx;
+    mLoopExitState = true; // force apply enterLeft
+    SetLoopState(false);
+}
+
+void Terrain::UpdateLoops(const b2Vec2& carPos, const b2Vec2& carVel) {
+    if (mStageType != STAGE_ROLLERCOASTER || !mWorld) return;
+    EnsureLoopsUpTo(carPos.x + 80.0f);
+
+    int bestIdx = -1;
+    for (int i = 0; i < mLoopCount; ++i) {
+        const CachedLoopDef& ld = mLoops[i];
+        if (carPos.x >= ld.x0 - 30.0f && carPos.x <= ld.x1 + 30.0f) {
+            bestIdx = i;
+            break;
+        }
+    }
+
+    if (bestIdx != mActiveLoopIdx) {
+        if (bestIdx >= 0) {
+            BuildLoopBodies(bestIdx);
+        } else {
+            DestroyLoopPool();
+        }
+    }
+    if (mActiveLoopIdx < 0) return;
+
+    const CachedLoopDef& ld = mLoops[mActiveLoopIdx];
+    if (carPos.x < ld.x0 - 0.5f) {
+        SetLoopState(false); // enterLeft @ 0xa5292..0xa52bb
+        mLoopTopReached = false;
+        return;
+    }
+    if (carPos.x > ld.x1 + 0.5f) {
+        if (mLoopTopReached && !mLoops[mActiveLoopIdx].awarded) {
+            mLoops[mActiveLoopIdx].awarded = true;
+            mPendingLoopBonusCoins += 1000; // Exact libgame_x86.so @ 0x79afe..0x79beb
+        }
+        mLoopTopReached = false;
+        SetLoopState(true);  // enterRight @ 0xa52c0..0xa52d7
+        return;
+    }
+
+    // Contact-zone angular trigger @ 0xa535a..0xa54cc
+    float cx = 0.5f * (ld.x0 + ld.x1);
+    float ringCy = ld.y0 + ld.radius - 0.15f;
+    float dx = carPos.x - cx;
+    float dy = carPos.y - ringCy;
+    float rLim = ld.radius + 0.5f;
+    if (dx * dx + dy * dy <= rLim * rLim) {
+        const float kTwoPi = 6.2831802f;
+        float ang = atan2f(dy, dx);
+        if (ang < 0.0f) ang += kTwoPi;
+        float frac = ang / kTwoPi;
+        if (frac >= 0.15f && frac <= 0.35f && carVel.x < 0.0f) {
+            mLoopTopReached = true;
+        }
+        if (frac >= 0.20f && frac <= 0.30f && carVel.x < 0.0f) {
+            SetLoopState(true);  // enterRight @ 0xa5453..0xa5467
+        } else if (frac >= 0.10f && frac < 0.20f && carVel.x > 0.0f) {
+            SetLoopState(false); // enterLeft @ 0xa548a..0xa549a
+        }
+    }
+}
+
+static float ComputeRooftopY(int i) {
+    // Exact StageRoofTops::vt[0x024] @ 0x142108..0x1422f6 (shifted -350.0f so building 0 starts near y=0)
+    double fi = (double)i;
+    double s = 1.8 * sin(3.1 * fi)
+             + 2.0 * sin(4.8 * fi)
+             + 2.0 * sin(2.1 * fi + 2.0)
+             + 1.2 * sin(1.3 * fi + 1.0)
+             + 1.6 * sin(1.1 * fi + 1.0);
+    s *= (fi / 100.0);
+    double off = (i > 109)
+        ? (350.0 + (double)(i - 100) * 0.6)
+        : (350.0 - 30.0 * fabs(sin(0.03 * fi)));
+    return (float)((int)(off + s - 350.0)); // Exact 0x1422f2 cvttss2si eax, xmm0 (eliminates all 0<dH<0.5m micro-steps!)
+}
+
+void Terrain::EnsureBuildingsUpTo(float maxX) const {
+    if (mStageType != STAGE_ROOFTOPS) return;
+    while (mBuildingCount < MAX_CACHED_BUILDINGS && mNextBuildingX <= maxX) {
+        int i = mBuildingCount;
+        float w = 40.0f; // vt[0x020] @ 0x1436a2
+        if (i > 0) {
+            int r = ((int)(sin((double)i) * 1000.0)) % 3;
+            if (r < 0) r = -r;
+            w = (float)(15 + r * 5); // 15, 20, or 25 m
+        }
+        int m = i % 12;
+        // Exact StageRoofTops::vt[0x01c] @ 0x13ff4a..0x13ffb2: gap is BEFORE building i!
+        float gapBefore = 0.0f;
+        if (i > 0 && (m == 0 || m == 4 || m == 6 || m == 9)) {
+            gapBefore = (float)((int)(5.0f + 5.0f * (float)i / 45.0f));
+        }
+        int style = (m == 1 || m == 4 || m == 5 || m == 7 || m == 10 || m == 11) ? 0 : 1; // vt[0x028] @ 0x13feb8
+        float baseY = ComputeRooftopY(i);
+
+        // Exact 0x5ffad..0x6008a height clamps relative to previous building
+        if (i >= 1) {
+            const CachedBuildingDef& prev = mBuildings[i - 1];
+            if (gapBefore > 2.0f) {
+                float cap = prev.roofBaseY + (float)(i / 20 - 3);
+                if (baseY > cap) baseY = cap;
+            } else if (fabsf(baseY - prev.roofBaseY) < 0.01f) {
+                baseY = prev.roofBaseY + 3.0f;
+            }
+            if (baseY - prev.roofBaseY > 10.0f) {
+                baseY = prev.roofBaseY + 10.0f;
+            }
+        }
+
+        CachedBuildingDef& b = mBuildings[i];
+        b.x0 = mNextBuildingX + gapBefore;
+        b.x1 = b.x0 + w;
+        b.width = w;
+        b.gapBefore = gapBefore;
+        b.roofBaseY = baseY;
+        b.roofY = baseY + 2.35f; // Physical top surface @ 0x6019e
+        b.style = style;
+        b.hasRamp = false;
+        b.hasPlank = false;
+        b.plankX0 = b.plankY0 = b.plankX1 = b.plankY1 = 0.0f;
+        b.hasChimney = false;
+        b.chimneyX = 0.0f;
+        b.chimneyY = 0.0f;
+
+        // Exact 3 mutually exclusive branches @ 0x6082e..0x60a66
+        if (i >= 1) {
+            CachedBuildingDef& prev = mBuildings[i - 1];
+            float dH = b.roofBaseY - prev.roofBaseY;
+            if (gapBefore > 2.0f) {
+                // Branch A (0x60843..0x608fe): launch ramp ONLY before gaps
+                if (gapBefore > 11.0f || dH > -2.0f) {
+                    prev.hasRamp = true;
+                }
+            } else if (dH > 0.0f) {
+                // Branch B (0x60903..0x609c7): diagonal BridgeWoodBlock step plank (0x5ec60)
+                float yLow  = prev.roofY;
+                float yHigh = b.roofY + 0.05f;
+                float dY = yHigh - yLow;
+                float xStart = b.x0 - 3.0f - (dY > 5.0f ? 1.5f : 0.0f) - (dY > 7.0f ? 1.0f : 0.0f);
+                prev.hasPlank = true;
+                prev.plankX0 = xStart;
+                prev.plankY0 = yLow;
+                prev.plankX1 = b.x0 - 0.5f;
+                prev.plankY1 = yHigh;
+            } else if (b.width > 10.0f && (i % 7 == 6)) {
+                // Branch C (0x609cc..0x60a66): static chimney + leaned plank on prev roof (edx = i % 6 @ 0x609fe/0x60a44)
+                float prevCx = 0.5f * (prev.x0 + prev.x1);
+                float chX = prevCx - 4.0f + 2.0f * (float)(i % 6);
+                if (chX < prev.x0 + 4.0f) chX = prev.x0 + 4.0f;
+                if (chX > prev.x1 - 1.5f) chX = prev.x1 - 1.5f;
+                prev.hasChimney = true;
+                prev.chimneyX = chX;
+                prev.chimneyY = prev.roofY + 0.51f; // Exact 0x60a36 (+2.86f -> bottom -0.24m, top +1.26m)
+            }
+        }
+        mBuildingCount++;
+        mNextBuildingX = b.x1;
+    }
+}
+
+bool Terrain::GetRooftopTopSurfaceY(float x, float itemHalfW, float& outTopY) const {
+    if (mStageType != STAGE_ROOFTOPS) return false;
+    EnsureBuildingsUpTo(x + itemHalfW + 40.0f);
+
+    const float qL = x - itemHalfW;
+    const float qR = x + itemHalfW;
+    bool centerOnSurface = false;
+    float topY = -1e9f;
+
+    for (int i = 0; i < mBuildingCount; ++i) {
+        const CachedBuildingDef& b = mBuildings[i];
+        if (b.x0 > qR + 6.0f) break;
+        if (b.x1 + 6.0f < qL) continue;
+
+        // 1. Building roof (and adjacent taller building wall protection within [qL, qR])
+        if (b.x1 >= qL && b.x0 <= qR) {
+            if (b.roofY > topY) topY = b.roofY;
+            if (x >= b.x0 && x <= b.x1) centerOnSurface = true;
+        }
+
+        // 2. Branch A: launch ramp trapezoid (x1-5.0 .. x1, baseY = roofBaseY + 1.95f)
+        if (b.hasRamp) {
+            const float rx0 = b.x1 - 5.0f;
+            const float rx1 = b.x1;
+            if (rx1 >= qL && rx0 <= qR) {
+                const float baseY = b.roofBaseY + 1.95f;
+                const float sx = fminf(qR, rx1);
+                const float rxTopStart = b.x1 - 1.60f;
+                float ry = baseY + 2.52f;
+                if (sx < rxTopStart) {
+                    float t = (sx - rx0) / 3.40f;
+                    if (t < 0.0f) t = 0.0f;
+                    ry = baseY + 0.10f + t * 2.42f;
+                }
+                if (ry > topY) topY = ry;
+                if (x >= rx0 && x <= rx1) centerOnSurface = true;
+            }
+        }
+
+        // 3. Branch B: diagonal BridgeWoodBlock step plank
+        if (b.hasPlank) {
+            const float px0 = b.plankX0;
+            const float px1 = b.plankX1;
+            if (px1 >= qL && px0 <= qR && px1 > px0 + 0.001f) {
+                const float dx = px1 - px0;
+                const float dy = b.plankY1 - b.plankY0;
+                const float invCos = sqrtf(dx * dx + dy * dy) / dx;
+                const float sx = fminf(qR, px1);
+                float t = (sx - px0) / dx;
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                float py = b.plankY0 + t * dy + 0.16f * invCos;
+                if (py > topY) topY = py;
+                if (x >= px0 && x <= px1) centerOnSurface = true;
+            }
+        }
+
+        // 4. Branch C: static chimney box & leaned BridgeWoodBlock ramp
+        if (b.hasChimney) {
+            const float chL = b.chimneyX - 1.0f;
+            const float chR = b.chimneyX + 1.0f;
+            if (chR >= qL && chL <= qR) {
+                float cy = b.chimneyY + 0.75f;
+                if (cy > topY) topY = cy;
+                if (x >= chL && x <= chR) centerOnSurface = true;
+            }
+            const float px0 = b.chimneyX - 3.50f;
+            const float py0 = b.chimneyY - 0.48f;
+            const float px1 = b.chimneyX - 0.95f;
+            const float py1 = b.chimneyY + 0.97f;
+            if (px1 >= qL && px0 <= qR) {
+                const float dx = px1 - px0;
+                const float dy = py1 - py0;
+                const float invCos = sqrtf(dx * dx + dy * dy) / dx;
+                const float sx = fminf(qR, px1);
+                float t = (sx - px0) / dx;
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                float py = py0 + t * dy + 0.16f * invCos;
+                if (py > topY) topY = py;
+                if (x >= px0 && x <= px1) centerOnSurface = true;
+            }
+        }
+    }
+
+    if (!centerOnSurface) return false;
+    outTopY = topY;
+    return true;
+}
+
+float Terrain::GetRooftopFallLimitY(float x) const {
+    if (mStageType != STAGE_ROOFTOPS) return -1e6f;
+    EnsureBuildingsUpTo(x + 20.0f);
+    float refY = 0.0f;
+    for (int i = 0; i < mBuildingCount; ++i) {
+        if (x < mBuildings[i].x0) {
+            refY = (i > 0 && mBuildings[i - 1].roofY < mBuildings[i].roofY) ? mBuildings[i - 1].roofY : mBuildings[i].roofY;
+            break;
+        }
+        refY = mBuildings[i].roofY;
+        if (x <= mBuildings[i].x1) break;
+    }
+    return refY - 19.0f;
+}
+
+void Terrain::InitRooftopsPool() {
+    if (mStageType != STAGE_ROOFTOPS) return;
+    EnsureBuildingsUpTo(120.0f);
+    UpdateRooftops(0.0f);
+}
+
+void Terrain::DestroyRooftopsPool() {
+    for (int i = 0; i < MAX_ACTIVE_BUILDINGS; ++i) {
+        if (mWorld) {
+            if (mActiveBuildings[i].rampBody) mWorld->DestroyBody(mActiveBuildings[i].rampBody);
+            if (mActiveBuildings[i].body)     mWorld->DestroyBody(mActiveBuildings[i].body);
+        }
+        mActiveBuildings[i].rampBody = NULL;
+        mActiveBuildings[i].body = NULL;
+        mActiveBuildings[i].buildingIdx = -1;
+    }
+    for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+        if (mWorld && mActivePlanks[p].body) {
+            mWorld->DestroyBody(mActivePlanks[p].body);
+        }
+        mActivePlanks[p].body = NULL;
+        mActivePlanks[p].buildingIdx = -1;
+    }
+}
+
+void Terrain::UpdateRooftops(float carX) {
+    if (mStageType != STAGE_ROOFTOPS || !mWorld) return;
+    EnsureBuildingsUpTo(carX + 80.0f);
+    const float winL = carX - 30.0f;
+    const float winR = carX + 55.0f;
+
+    // 1. Evict buildings & planks outside active window (chimneys/ramps on buildingBody destroy with it)
+    for (int s = 0; s < MAX_ACTIVE_BUILDINGS; ++s) {
+        int bi = mActiveBuildings[s].buildingIdx;
+        if (bi < 0) continue;
+        if (mBuildings[bi].x1 < winL || mBuildings[bi].x0 > winR) {
+            if (mActiveBuildings[s].rampBody) mWorld->DestroyBody(mActiveBuildings[s].rampBody);
+            if (mActiveBuildings[s].body)     mWorld->DestroyBody(mActiveBuildings[s].body);
+            mActiveBuildings[s].rampBody = NULL;
+            mActiveBuildings[s].body = NULL;
+            mActiveBuildings[s].buildingIdx = -1;
+        }
+    }
+    for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+        int bi = mActivePlanks[p].buildingIdx;
+        if (bi < 0) continue;
+        if (mBuildings[bi].x1 < winL || mBuildings[bi].x0 > winR) {
+            if (mActivePlanks[p].body) mWorld->DestroyBody(mActivePlanks[p].body);
+            mActivePlanks[p].body = NULL;
+            mActivePlanks[p].buildingIdx = -1;
+        }
+    }
+
+    // 2. Spawn missing buildings in window (<= 8 buildings + <= 4 ramps + <= 6 planks, 0 extra bodies for chimneys)
+    for (int i = 0; i < mBuildingCount; ++i) {
+        const CachedBuildingDef& b = mBuildings[i];
+        if (b.x1 < winL) continue;
+        if (b.x0 > winR) break;
+        bool already = false;
+        for (int s = 0; s < MAX_ACTIVE_BUILDINGS; ++s) {
+            if (mActiveBuildings[s].buildingIdx == i) { already = true; break; }
+        }
+        if (already) continue;
+        int freeSlot = -1;
+        for (int s = 0; s < MAX_ACTIVE_BUILDINGS; ++s) {
+            if (mActiveBuildings[s].buildingIdx < 0) { freeSlot = s; break; }
+        }
+        if (freeSlot < 0) break;
+
+        // Building static box: hx = 0.5*w + 0.10f, top = b.roofY (roofBaseY + 2.35f), hy = 35m (70m deep so falling cars cannot go underneath)
+        b2BodyDef bd;
+        bd.type = b2_staticBody;
+        bd.position.Set(0.5f * (b.x0 + b.x1), b.roofY - 35.0f);
+        b2Body* body = mWorld->CreateBody(&bd);
+        b2PolygonShape box;
+        box.SetAsBox(b.width * 0.5f + 0.10f, 35.0f);
+        b2FixtureDef fd;
+        fd.shape = &box;
+        fd.friction = 0.5f; // Hardcoded 0x6026c (0x3f000000)
+        fd.restitution = 0.0f;
+        fd.filter.categoryBits = CAT_TERRAIN;
+        fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+        body->CreateFixture(&fd);
+
+        // Branch A (0x5fb54): launch ramp ONLY before gaps (5.0 x 2.42m trapezoid)
+        b2Body* rampBody = NULL;
+        if (b.hasRamp) {
+            b2BodyDef rbd;
+            rbd.type = b2_staticBody;
+            rbd.position.Set(b.x1 - 2.50f, b.roofBaseY + 1.95f);
+            rampBody = mWorld->CreateBody(&rbd);
+            b2Vec2 verts[4];
+            verts[0].Set(-2.50f, 0.10f);
+            verts[1].Set( 2.50f, 0.10f);
+            verts[2].Set( 2.50f, 2.52f);
+            verts[3].Set( 0.90f, 2.52f);
+            b2PolygonShape trap;
+            trap.Set(verts, 4);
+            b2FixtureDef rfd;
+            rfd.shape = &trap;
+            rfd.friction = 0.5f; // Exact 0x5fcac
+            rfd.restitution = 0.0f;
+            rfd.density = 1.0f;
+            rfd.filter.categoryBits = CAT_TERRAIN;
+            rfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+            rampBody->CreateFixture(&rfd);
+        }
+
+        // Branch B (0x5ec60): diagonal BridgeWoodBlock plank on step-ups without gap
+        if (b.hasPlank) {
+            int freePk = -1;
+            for (int p = 0; p < MAX_ROOF_PLANKS; ++p) {
+                if (mActivePlanks[p].buildingIdx < 0) { freePk = p; break; }
+            }
+            if (freePk >= 0) {
+                float dx = b.plankX1 - b.plankX0;
+                float dy = b.plankY1 - b.plankY0;
+                float len = sqrtf(dx * dx + dy * dy);
+                float ang = atan2f(dy, dx);
+                b2BodyDef pbd;
+                pbd.type = b2_staticBody;
+                pbd.position.Set(0.5f * (b.plankX0 + b.plankX1), 0.5f * (b.plankY0 + b.plankY1));
+                pbd.angle = ang;
+                b2Body* pkBody = mWorld->CreateBody(&pbd);
+                b2PolygonShape pbox;
+                pbox.SetAsBox(len * 0.5f, 0.16f); // Exact 0.32m height @ 0x5eeff (BridgeWoodBlock 64x32 * 0.01f)
+                b2FixtureDef pfd;
+                pfd.shape = &pbox;
+                pfd.friction = 0.5f; // Exact 0x5edd2
+                pfd.restitution = 0.0f;
+                pfd.filter.categoryBits = CAT_TERRAIN;
+                pfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                pkBody->CreateFixture(&pfd);
+                mActivePlanks[freePk].buildingIdx = i;
+                mActivePlanks[freePk].body = pkBody;
+                mActivePlanks[freePk].x0 = b.plankX0;
+                mActivePlanks[freePk].y0 = b.plankY0;
+                mActivePlanks[freePk].x1 = b.plankX1;
+                mActivePlanks[freePk].y1 = b.plankY1;
+            }
+        }
+
+        // Branch C (0x5f63a..0x5fa50): static chimney fixture + leaned BridgeWoodBlock ramp on buildingBody (0 extra bodies!)
+        if (b.hasChimney) {
+            float bCenterX = 0.5f * (b.x0 + b.x1);
+            float bCenterY = b.roofY - 35.0f;
+
+            // Chimney static box fixture: 2.0 x 1.5m (hx=1.0, hy=0.75 @ 0x5f73e..0x5f884)
+            b2PolygonShape cbox;
+            cbox.SetAsBox(1.0f, 0.75f, b2Vec2(b.chimneyX - bCenterX, b.chimneyY - bCenterY), 0.0f);
+            b2FixtureDef cfd;
+            cfd.shape = &cbox;
+            cfd.density = 1.0f;
+            cfd.friction = 0.5f;
+            cfd.restitution = 0.0f;
+            cfd.filter.categoryBits = CAT_TERRAIN;
+            cfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+            body->CreateFixture(&cfd);
+
+            // Leaned BridgeWoodBlock ramp fixture (0x5f9dd..0x5fa50 -> 0x5ec60)
+            float rx0 = b.chimneyX - 3.50f;
+            float ry0 = b.chimneyY - 0.48f;
+            float rx1 = b.chimneyX - 0.95f;
+            float ry1 = b.chimneyY + 0.97f;
+            float rdx = rx1 - rx0;
+            float rdy = ry1 - ry0;
+            float rlen = sqrtf(rdx * rdx + rdy * rdy);
+            float rang = atan2f(rdy, rdx);
+            b2Vec2 rmid(0.5f * (rx0 + rx1) - bCenterX, 0.5f * (ry0 + ry1) - bCenterY);
+            b2PolygonShape rpbox;
+            rpbox.SetAsBox(rlen * 0.5f, 0.16f, rmid, rang);
+            b2FixtureDef rpfd;
+            rpfd.shape = &rpbox;
+            rpfd.density = 1.0f;
+            rpfd.friction = 0.5f;
+            rpfd.restitution = 0.0f;
+            rpfd.filter.categoryBits = CAT_TERRAIN;
+            rpfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+            body->CreateFixture(&rpfd);
+        }
+
+        mActiveBuildings[freeSlot].buildingIdx = i;
+        mActiveBuildings[freeSlot].body = body;
+        mActiveBuildings[freeSlot].rampBody = rampBody;
     }
 }
 
@@ -3026,6 +4502,15 @@ void Terrain::UpdateStageMechanics(float dt, const b2Vec2& carPos, b2Body* carCh
         UpdatePresents(carPos, carChassis);
     } else if (mStageType == STAGE_ARCTICCAVE) {
         UpdateIceShards(dt, carPos);
+    } else if (mStageType == STAGE_ROLLERCOASTER) {
+        b2Vec2 carVel = carChassis ? carChassis->GetLinearVelocity() : b2Vec2_zero;
+        UpdateLoops(carPos, carVel);
+    } else if (mStageType == STAGE_ROOFTOPS) {
+        UpdateRooftops(carPos.x);
+    } else if (mStageType == STAGE_HAUNTED) {
+        UpdateHaunted(dt, carPos, carChassis);
+    } else if (mStageType == STAGE_NORTHPOLE) {
+        UpdateNorthpole(dt, carPos, carChassis);
     }
 }
 
@@ -3038,20 +4523,2032 @@ void Terrain::RenderMudOverlay(float camX, float camY, float zoom) {
     float minVisX = camX - halfW - 2.0f;
     float maxVisX = camX + halfW + 2.0f;
 
-    float off0 = 18.0f, off1 = 32.0f;
-    GetMudBasinRange(mStageType, &off0, &off1);
-    int cycStart = (int)floorf(minVisX / 60.0f);
-    int cycEnd = (int)floorf(maxVisX / 60.0f);
-
     float poolSurfY[32];
-    for (int c = cycStart; c <= cycEnd; ++c) {
-        float p0 = (float)c * 60.0f + off0;
-        float p1 = (float)c * 60.0f + off1;
-        if (p0 < 15.0f || p1 < minVisX || p0 > maxVisX) continue;
-
+    float p0 = 0.0f, p1 = 0.0f;
+    float searchX = minVisX;
+    for (int pi = 0; pi < 4; ++pi) {
+        if (!FindLiquidPitSpanInRange(mStageType, searchX, maxVisX, &p0, &p1)) break;
         const MudBasinCache* bc = GetOrBuildMudBasinCache(p0, p1);
         EvalCachedMudSurface(bc, mAnimTime, poolSurfY);
         uint32_t liquidCol = (mStageType == STAGE_VOLCANO) ? 0xE8FFFFFF : ((mStageType == STAGE_BEACH) ? 0xA8FFFFFF : 0xB8FFFFFF);
-        Renderer2D::DrawTexturedRibbon(&mTexLiquid, bc->xs, poolSurfY, bc->floorY, bc->count, liquidCol, 0.25f);
+        Renderer2D::DrawTexturedRibbon(&mTexLiquid, bc->xs, poolSurfY, bc->floorY, bc->count, liquidCol, 0.10f);
+        searchX = p1 + 1.0f;
     }
+}
+
+// ============================================================================
+// StageHaunted (stage #19, type = 7) 1:1 implementation
+// References: libgame_x86.so @ 0x142f00, 0x14305c, 0x143110, 0x6db0e,
+//             0x80a32 (HauntedBridge), 0x8202a (HauntedGraveyard), 0x84a26 (Pumpkin)
+// ============================================================================
+
+struct HauntedAtlasFrame {
+    float x, y, w, h; // upright sprite w x h; if rotated==true, atlas rect is h x w
+    bool rotated;
+};
+
+enum HauntedFrameId {
+    HF_BAT0 = 0, HF_BAT1, HF_BAT2, HF_BAT3, HF_BAT4, HF_BAT5, HF_BAT6,
+    HF_BRIDGE,
+    HF_HOUSE,
+    HF_MIST,
+    HF_PUMPKIN1, HF_PUMPKIN2, HF_PUMPKIN3, HF_PUMPKIN4, HF_PUMPKIN5,
+    HF_PUMPKIN_WHOLE,
+    HF_TREE_BRANCH0, HF_TREE_BRANCH1, HF_TREE_BRANCH2, HF_TREE_BRANCH3,
+    HF_TREE_ROOT,
+    HF_TREE0, HF_TREE1, HF_TREE2,
+    HF_TOMB1, HF_TOMB2, HF_TOMB3,
+    HF_COUNT
+};
+
+// Exact rects from assets/atlas/haunted.plist (512x512)
+static const HauntedAtlasFrame kHauntedFrames[HF_COUNT] = {
+    /* HF_BAT0 */         { 260.0f,  26.0f,  40.0f,  12.0f, false },
+    /* HF_BAT1 */         { 260.0f,  40.0f,  34.0f,  15.0f, false },
+    /* HF_BAT2 */         { 129.0f, 427.0f,  29.0f,  25.0f, false },
+    /* HF_BAT3 */         {  83.0f, 434.0f,  44.0f,  16.0f, false },
+    /* HF_BAT4 */         { 260.0f,   2.0f,  40.0f,  22.0f, false },
+    /* HF_BAT5 */         {  38.0f, 434.0f,  43.0f,  19.0f, false },
+    /* HF_BAT6 */         { 358.0f, 270.0f,  32.0f,  21.0f, false },
+    /* HF_BRIDGE */       { 306.0f, 294.0f, 128.0f,  64.0f, true  },
+    /* HF_HOUSE */        {   2.0f,   2.0f, 256.0f, 290.0f, false },
+    /* HF_MIST */         {   2.0f, 294.0f, 160.0f,  34.0f, true  },
+    /* HF_PUMPKIN1 */     {   2.0f, 456.0f,  72.0f,  53.0f, false },
+    /* HF_PUMPKIN2 */     {  76.0f, 455.0f,  50.0f,  70.0f, true  },
+    /* HF_PUMPKIN3 */     { 388.0f, 426.0f,  48.0f,  66.0f, false },
+    /* HF_PUMPKIN4 */     { 431.0f, 336.0f,  88.0f,  69.0f, true  },
+    /* HF_PUMPKIN5 */     { 388.0f,   2.0f, 118.0f,  48.0f, false },
+    /* HF_PUMPKIN_WHOLE */{ 260.0f, 164.0f, 128.0f,  96.0f, true  },
+    /* HF_TREE_BRANCH0 */ { 160.0f, 427.0f, 113.0f,  80.0f, false },
+    /* HF_TREE_BRANCH1 */ { 388.0f,  52.0f, 112.0f, 117.0f, true  },
+    /* HF_TREE_BRANCH2 */ {  96.0f, 294.0f, 131.0f,  90.0f, true  },
+    /* HF_TREE_BRANCH3 */ { 388.0f, 166.0f, 102.0f, 116.0f, true  },
+    /* HF_TREE_ROOT */    {  38.0f, 294.0f, 138.0f,  56.0f, true  },
+    /* HF_TREE0 */        { 275.0f, 424.0f,  80.0f, 111.0f, true  },
+    /* HF_TREE1 */        { 372.0f, 336.0f,  70.0f,  57.0f, true  },
+    /* HF_TREE2 */        { 306.0f,   2.0f,  79.0f,  94.0f, false },
+    /* HF_TOMB1 */        { 188.0f, 294.0f, 116.0f, 128.0f, false },
+    /* HF_TOMB2 */        { 260.0f,  98.0f,  64.0f, 124.0f, true  },
+    /* HF_TOMB3 */        { 392.0f, 270.0f, 104.0f,  64.0f, false },
+};
+
+static inline void DrawHauntedFrame(Texture* atlas, int frameId, float cx, float cy,
+                                    float worldW, float worldH, float angle = 0.0f,
+                                    unsigned int color = 0xFFFFFFFFu) {
+    if (!atlas || atlas->GetWidth() <= 0 || frameId < 0 || frameId >= HF_COUNT) return;
+    const HauntedAtlasFrame& f = kHauntedFrames[frameId];
+    const float invAtlas = 1.0f / 512.0f;
+    const float aw = f.rotated ? f.h : f.w;
+    const float ah = f.rotated ? f.w : f.h;
+    float u0 = f.x * invAtlas;
+    float v0 = f.y * invAtlas;
+    float u1 = (f.x + aw) * invAtlas;
+    float v1 = (f.y + ah) * invAtlas;
+    Renderer2D::DrawSpriteUV(atlas, cx, cy, worldW, worldH, u0, v0, u1, v1, f.rotated, angle, color);
+}
+
+enum SkeletonFrameId {
+    SK_HEAD = 0, SK_BODY, SK_ARM, SK_HAND, SK_LEG1, SK_LEG2, SK_FOOT,
+    SK_COUNT
+};
+
+// Exact rects from assets/atlas/skeleton.plist (128x256)
+static const HauntedAtlasFrame kSkeletonFrames[SK_COUNT] = {
+    /* SK_HEAD */ {   2.0f,  30.0f, 71.0f,  86.0f, true  },
+    /* SK_BODY */ {   2.0f, 119.0f, 58.0f, 128.0f, false },
+    /* SK_ARM  */ {   2.0f, 103.0f, 14.0f,  68.0f, true  },
+    /* SK_HAND */ {   2.0f,   2.0f, 26.0f,  98.0f, true  },
+    /* SK_LEG1 */ {  90.0f,  86.0f, 26.0f,  79.0f, false },
+    /* SK_LEG2 */ { 102.0f,   2.0f, 22.0f,  82.0f, false },
+    /* SK_FOOT */ {  62.0f, 167.0f, 64.0f,  26.0f, false },
+};
+
+static inline void DrawSkeletonFrame(Texture* atlas, int frameId, float cx, float cy,
+                                     float worldW, float worldH, float angle = 0.0f,
+                                     unsigned int color = 0xFFFFFFFFu, bool flipX = true) {
+    if (!atlas || atlas->GetWidth() <= 0 || frameId < 0 || frameId >= SK_COUNT) return;
+    const HauntedAtlasFrame& f = kSkeletonFrames[frameId];
+    const float invW = 1.0f / 128.0f;
+    const float invH = 1.0f / 256.0f;
+    const float aw = f.rotated ? f.h : f.w;
+    const float ah = f.rotated ? f.w : f.h;
+    float u0 = f.x * invW;
+    float v0 = f.y * invH;
+    float u1 = (f.x + aw) * invW;
+    float v1 = (f.y + ah) * invH;
+    if (flipX) {
+        if (f.rotated) {
+            float tmp = v0; v0 = v1; v1 = tmp; // horizontal flip under CCW_90 mapping
+        } else {
+            float tmp = u0; u0 = u1; u1 = tmp; // horizontal flip under upright mapping
+        }
+    }
+    Renderer2D::DrawSpriteUV(atlas, cx, cy, worldW, worldH, u0, v0, u1, v1, f.rotated, angle, color);
+}
+
+static inline int HauntedSubtypeForIndex(int i) {
+    // Exact libgame_x86.so @ 0x142f00 (r = i % 14)
+    int r = i % 14;
+    if (r == 0 || r == 4 || r == 7 || r == 10) return 0; // Pumpkin
+    if (r == 2 || r == 5 || r == 9 || r == 13) return 1; // HauntedGraveyard
+    return 2;                                            // HauntedBridge
+}
+
+void Terrain::InitHauntedPool() {
+    mHauntedCompCount = 0;
+    mNextHauntedX = 45.0f;
+    mHauntedCumShift = 0.0f;
+    mActiveHauntedBridgeIdx = -1;
+    mHauntedBridgeStartX = mHauntedBridgeEndX = 0.0f;
+    mHauntedBridgeStartY = mHauntedBridgeEndY = 0.0f;
+    mHauntedBridgePlankW = 0.0f;
+    mHauntedBridgePlankCount = 0;
+    mHauntedBridgeAnchor = NULL;
+    for (int i = 0; i < MAX_HAUNTED_BRIDGE_PLANKS; ++i) {
+        mHauntedBridgePlanks[i] = NULL;
+        mHauntedBridgePrevPos[i].SetZero();
+        mHauntedBridgePrevAng[i] = 0.0f;
+    }
+    for (int i = 0; i <= MAX_HAUNTED_BRIDGE_PLANKS; ++i) {
+        mHauntedBridgeJoints[i] = NULL;
+    }
+    for (int i = 0; i < MAX_HAUNTED_PUMPKINS; ++i) {
+        mHauntedPumpkins[i].active = false;
+        mHauntedPumpkins[i].smashed = false;
+        mHauntedPumpkins[i].compIndex = -1;
+        mHauntedPumpkins[i].subIdx = 0;
+        mHauntedPumpkins[i].radius = 0.34f;
+        mHauntedPumpkins[i].x = mHauntedPumpkins[i].y = 0.0f;
+        mHauntedPumpkins[i].body = NULL;
+        mHauntedPumpkins[i].prevPos.SetZero();
+        mHauntedPumpkins[i].prevAngle = 0.0f;
+    }
+    for (int i = 0; i < MAX_PUMPKIN_SHARDS; ++i) {
+        mPumpkinShards[i].active = false;
+        mPumpkinShards[i].partIdx = 0;
+        mPumpkinShards[i].x = mPumpkinShards[i].y = 0.0f;
+        mPumpkinShards[i].vx = mPumpkinShards[i].vy = 0.0f;
+        mPumpkinShards[i].angle = mPumpkinShards[i].angVel = 0.0f;
+        mPumpkinShards[i].life = mPumpkinShards[i].maxLife = 0.0f;
+    }
+    for (int z = 0; z < MAX_ZOMBIES; ++z) {
+        mZombies[z].active = false;
+        mZombies[z].disturbed = false;
+        mZombies[z].compIndex = -1;
+        mZombies[z].minX = mZombies[z].maxX = 0.0f;
+        mZombies[z].walkPhase = 0.0f;
+        mZombies[z].dir = -1.0f;
+        mZombies[z].groundY = 0.0f;
+        mZombies[z].age = 0.0f;
+        mZombies[z].fadeTimer = 0.0f;
+        mZombies[z].spawnX = 0.0f;
+        for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+            mZombies[z].parts[p] = NULL;
+            mZombies[z].prevPos[p].SetZero();
+            mZombies[z].prevAngle[p] = 0.0f;
+        }
+        for (int j = 0; j < ZOMBIE_JOINTS; ++j) {
+            mZombies[z].joints[j] = NULL;
+            mZombies[z].jointBroken[j] = false;
+        }
+    }
+    mHauntedTreeAnchor = NULL;
+    for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+        mHauntedTrees[t].active = false;
+        mHauntedTrees[t].compIndex = -1;
+        mHauntedTrees[t].treeOrd = 0;
+        mHauntedTrees[t].rootX = mHauntedTrees[t].rootY = 0.0f;
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            mHauntedTrees[t].parts[p].body = NULL;
+            mHauntedTrees[t].parts[p].revJoint = NULL;
+            mHauntedTrees[t].parts[p].distJoint = NULL;
+            mHauntedTrees[t].parts[p].broken = false;
+            mHauntedTrees[t].parts[p].ghosted = false;
+            mHauntedTrees[t].parts[p].fadeTimer = 0.0f;
+            mHauntedTrees[t].parts[p].prevPos.SetZero();
+            mHauntedTrees[t].parts[p].prevAngle = 0.0f;
+            mHauntedTrees[t].parts[p].worldPos.SetZero();
+            mHauntedTrees[t].parts[p].angle = 0.0f;
+        }
+    }
+    for (int i = 0; i < MAX_HAUNTED_BATS; ++i) {
+        mHauntedBats[i].active = false;
+        mHauntedBats[i].scattered = false;
+        mHauntedBats[i].compIndex = -1;
+        mHauntedBats[i].x = mHauntedBats[i].y = 0.0f;
+        mHauntedBats[i].vx = mHauntedBats[i].vy = 0.0f;
+        mHauntedBats[i].animTime = 0.0f;
+        mHauntedBats[i].frameInterval = 0.055f;
+        mHauntedBats[i].scale = 1.0f;
+    }
+    mHauntedBatCompIdx = -1;
+    mHauntedLightningCompIdx = -1;
+    mHauntedLightningTimer = 0.0f;
+    mHauntedLightningDuration = 0.55f;
+    mHauntedLightningCooldown = 0.0f;
+    mHauntedLightningX = mHauntedLightningY = 0.0f;
+    mHauntedFlashAlpha = 0.0f;
+    mPumpkinSplatCooldown = 0.0f;
+    mBoneCrackCooldown = 0.0f;
+    if (mStageType == STAGE_HAUNTED) {
+        if (mWorld) {
+            b2BodyDef abd;
+            abd.type = b2_staticBody;
+            abd.position.Set(0.0f, 0.0f);
+            mHauntedTreeAnchor = mWorld->CreateBody(&abd);
+        }
+        EnsureHauntedCompsUpTo(300.0f);
+    }
+}
+
+void Terrain::DestroyHauntedBridge() {
+    if (!mWorld) return;
+    // Strict two-pass teardown: ALL joints first, THEN ALL bodies
+    for (int i = 0; i <= MAX_HAUNTED_BRIDGE_PLANKS; ++i) {
+        if (mHauntedBridgeJoints[i]) {
+            mWorld->DestroyJoint(mHauntedBridgeJoints[i]);
+            mHauntedBridgeJoints[i] = NULL;
+        }
+    }
+    for (int i = 0; i < MAX_HAUNTED_BRIDGE_PLANKS; ++i) {
+        if (mHauntedBridgePlanks[i]) {
+            mWorld->DestroyBody(mHauntedBridgePlanks[i]);
+            mHauntedBridgePlanks[i] = NULL;
+        }
+    }
+    if (mHauntedBridgeAnchor) {
+        mWorld->DestroyBody(mHauntedBridgeAnchor);
+        mHauntedBridgeAnchor = NULL;
+    }
+    mHauntedBridgePlankCount = 0;
+    mActiveHauntedBridgeIdx = -1;
+}
+
+void Terrain::ReleaseHauntedTree(int slotIdx) {
+    if (slotIdx < 0 || slotIdx >= MAX_HAUNTED_TREES) return;
+    HauntedTreeSlot& tr = mHauntedTrees[slotIdx];
+    // Strict two-pass teardown: ALL joints first, THEN ALL bodies
+    if (mWorld) {
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            if (tr.parts[p].distJoint) { mWorld->DestroyJoint(tr.parts[p].distJoint); tr.parts[p].distJoint = NULL; }
+            if (tr.parts[p].revJoint)  { mWorld->DestroyJoint(tr.parts[p].revJoint);  tr.parts[p].revJoint  = NULL; }
+        }
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            if (tr.parts[p].body) { mWorld->DestroyBody(tr.parts[p].body); tr.parts[p].body = NULL; }
+        }
+    }
+    tr.active = false;
+    tr.compIndex = -1;
+}
+
+void Terrain::SpawnHauntedTree(int compIdx, float rootX, int treeOrd) {
+    if (!mWorld || !mHauntedTreeAnchor) return;
+    int freeSlot = -1;
+    for (int s = 0; s < MAX_HAUNTED_TREES; ++s) {
+        if (!mHauntedTrees[s].active) { freeSlot = s; break; }
+    }
+    if (freeSlot < 0) return;
+
+    float rootY = fminf(GetHeightAtX(rootX), fminf(GetHeightAtX(rootX - 0.35f), GetHeightAtX(rootX + 0.35f))) - 0.15f;
+    HauntedTreeSlot& tr = mHauntedTrees[freeSlot];
+    tr.active = true;
+    tr.compIndex = compIdx;
+    tr.treeOrd = treeOrd;
+    tr.rootX = rootX;
+    tr.rootY = rootY;
+
+    const float halfH[MAX_HAUNTED_TREE_PARTS] = { 1.15f, 0.95f };
+    const float halfW[MAX_HAUNTED_TREE_PARTS] = { 0.26f, 0.24f };
+    const float dens[MAX_HAUNTED_TREE_PARTS]  = { 0.50f, 0.40f };
+    float curY = rootY;
+    b2Body* prevBody = mHauntedTreeAnchor;
+
+    for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+        HauntedTreePart& pt = tr.parts[p];
+        pt.body = NULL;
+        pt.revJoint = NULL;
+        pt.distJoint = NULL;
+        pt.broken = false;
+        pt.ghosted = false;
+        pt.fadeTimer = 0.0f;
+
+        b2BodyDef bd;
+        bd.type = b2_dynamicBody;
+        bd.position.Set(rootX, curY + halfH[p]);
+        bd.linearDamping = 0.05f;
+        bd.angularDamping = 0.05f;
+        b2Body* b = mWorld->CreateBody(&bd);
+        if (!b) break;
+
+        b2PolygonShape box;
+        box.SetAsBox(halfW[p], halfH[p]);
+        b2FixtureDef fd;
+        fd.shape = &box;
+        fd.density = dens[p];
+        fd.friction = 0.8f; // 0x819b1: 0.8f
+        fd.restitution = 0.05f;
+        fd.filter.categoryBits = CAT_OBSTACLE;
+        // Rooted lower trunk excludes CAT_TERRAIN while intact (added back on break so debris lands on ground)
+        fd.filter.maskBits = (p == 0)
+            ? (CAT_CHASSIS | CAT_WHEEL | CAT_OBSTACLE)
+            : (CAT_CHASSIS | CAT_WHEEL | CAT_TERRAIN | CAT_OBSTACLE);
+        b->CreateFixture(&fd);
+
+        pt.body = b;
+        pt.worldPos = b->GetPosition();
+        pt.prevPos = pt.worldPos;
+        pt.angle = 0.0f;
+        pt.prevAngle = 0.0f;
+
+        // 0x8148f: b2RevoluteJoint + 0x81563: b2DistanceJoint spring (limit > break threshold 0.06 rad!)
+        b2Vec2 anchorPt(rootX, curY);
+        b2RevoluteJointDef rjd;
+        rjd.Initialize(prevBody, b, anchorPt);
+        rjd.collideConnected = false;
+        rjd.enableLimit = true;
+        rjd.lowerAngle = -0.09f;
+        rjd.upperAngle =  0.09f;
+        pt.revJoint = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+
+        b2DistanceJointDef djd;
+        b2Vec2 aA = prevBody->GetWorldPoint(prevBody->GetLocalPoint(anchorPt) + b2Vec2(-0.14f, 0.0f));
+        b2Vec2 aB = b->GetWorldPoint(b2Vec2(-0.14f, -halfH[p]));
+        djd.Initialize(prevBody, b, aA, aB);
+        djd.length = 0.0f;
+        djd.collideConnected = false;
+        djd.frequencyHz = 5.5f;
+        djd.dampingRatio = 0.08f;
+        pt.distJoint = (b2DistanceJoint*)mWorld->CreateJoint(&djd);
+
+        prevBody = b;
+        curY += halfH[p] * 2.0f;
+    }
+}
+
+void Terrain::SpawnPumpkinShards(float x, float y, float baseVx, float baseVy) {
+    // Spawn all 5 shattered pumpkin pieces (haunted-pumpkin1..5) that bounce, roll on ground, and fade after 4.0s
+    static const float kShardVx[5] = {  0.2f, -2.4f,  2.6f, -1.2f,  1.4f };
+    static const float kShardVy[5] = {  4.0f,  3.1f,  3.3f,  2.0f,  1.6f };
+    static const float kShardAv[5] = {  4.2f, -5.8f,  6.1f, -3.5f,  3.2f };
+    for (int p = 0; p < 5; ++p) {
+        int slot = -1;
+        for (int i = 0; i < MAX_PUMPKIN_SHARDS; ++i) {
+            if (!mPumpkinShards[i].active) { slot = i; break; }
+        }
+        if (slot < 0) slot = p % MAX_PUMPKIN_SHARDS;
+        HauntedPumpkinShard& sh = mPumpkinShards[slot];
+        sh.active = true;
+        sh.partIdx = (uint8_t)p;
+        sh.x = x + kShardVx[p] * 0.07f;
+        sh.y = y + (p == 0 ? 0.24f : 0.04f);
+        sh.vx = baseVx * 0.35f + kShardVx[p];
+        sh.vy = baseVy * 0.22f + kShardVy[p];
+        sh.angle = (float)(p - 2) * 0.25f;
+        sh.angVel = kShardAv[p];
+        sh.maxLife = 4.0f;
+        sh.life = sh.maxLife;
+    }
+}
+
+void Terrain::ReleaseHauntedZombie(int slotIdx) {
+    if (slotIdx < 0 || slotIdx >= MAX_ZOMBIES) return;
+    HauntedZombieSlot& zm = mZombies[slotIdx];
+    if (mWorld) {
+        // Strict two-pass teardown: ALL joints first, THEN ALL bodies
+        for (int j = 0; j < ZOMBIE_JOINTS; ++j) {
+            if (zm.joints[j]) {
+                mWorld->DestroyJoint(zm.joints[j]);
+                zm.joints[j] = NULL;
+            }
+            zm.jointBroken[j] = false;
+        }
+        for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+            if (zm.parts[p]) {
+                mWorld->DestroyBody(zm.parts[p]);
+                zm.parts[p] = NULL;
+            }
+        }
+    }
+    zm.active = false;
+    zm.disturbed = false;
+    zm.compIndex = -1;
+}
+
+void Terrain::SpawnHauntedZombie(int compIdx, float x, float groundY, float minX, float maxX) {
+    if (!mWorld) return;
+    int freeZ = -1;
+    for (int s = 0; s < MAX_ZOMBIES; ++s) {
+        if (!mZombies[s].active) { freeZ = s; break; }
+    }
+    if (freeZ < 0) return;
+
+    HauntedZombieSlot& zm = mZombies[freeZ];
+    zm.active = true;
+    zm.disturbed = false;
+    zm.compIndex = compIdx;
+    zm.minX = minX;
+    zm.maxX = maxX;
+    zm.walkPhase = 0.0f;
+    zm.dir = -1.0f;
+    zm.groundY = groundY;
+    zm.age = 0.0f;
+    zm.fadeTimer = 4.5f;
+    zm.spawnX = x;
+    for (int p = 0; p < ZOMBIE_PARTS; ++p) zm.parts[p] = NULL;
+    for (int j = 0; j < ZOMBIE_JOINTS; ++j) { zm.joints[j] = NULL; zm.jointBroken[j] = false; }
+
+    // 6 dynamic bodies matching Zombie::create @ 0x163e52..0x165517 (~3.3m upright with clean neck seam)
+    // Parts: 0=body, 1=head, 2=leg1(front), 3=leg2(back), 4=arm1(front), 5=arm2(back)
+    const float bx[ZOMBIE_PARTS] = { x,               x - 0.06f,       x - 0.06f,       x + 0.12f,       x - 0.56f,       x - 0.44f };
+    const float by[ZOMBIE_PARTS] = { groundY + 1.82f, groundY + 2.78f, groundY + 0.76f, groundY + 0.76f, groundY + 2.02f, groundY + 1.92f };
+    const float hw[ZOMBIE_PARTS] = { 0.30f, 0.33f, 0.17f, 0.16f, 0.58f, 0.56f };
+    const float hh[ZOMBIE_PARTS] = { 0.50f, 0.33f, 0.64f, 0.64f, 0.12f, 0.11f };
+
+    for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+        b2BodyDef bd;
+        bd.type = b2_dynamicBody;
+        bd.position.Set(bx[p], by[p]);
+        bd.linearDamping = 0.45f;
+        bd.angularDamping = 1.6f;
+        b2Body* b = mWorld->CreateBody(&bd);
+        if (!b) break;
+        b2PolygonShape box;
+        b2CircleShape circle;
+        b2FixtureDef fd;
+        if (p == 1) {
+            circle.m_radius = 0.33f; // 0x163fbd: head circle r=0.33m
+            fd.shape = &circle;
+        } else {
+            box.SetAsBox(hw[p], hh[p]); // torso 0.30x0.50 @ 0x163f3f..0x163f47
+            fd.shape = &box;
+        }
+        fd.density = 0.10f;       // 0x164004: density=0.10f (AUDIT_22 correction)
+        fd.friction = 0.75f;      // 0x16400e: friction=0.75f
+        fd.restitution = 0.0f;    // 0x163fe3: restitution=0.0f
+        fd.filter.categoryBits = CAT_OBSTACLE; // collides with PlayerCar maskBits 0x0091 (no PlayerCar.cpp edit)
+        fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_OBSTACLE;
+        fd.filter.groupIndex = -17; // prevent internal limb self-collision
+        b->CreateFixture(&fd);
+        zm.parts[p] = b;
+        zm.prevPos[p] = b->GetPosition();
+        zm.prevAngle[p] = b->GetAngle();
+    }
+
+    // 5 revolute joints: 0=neck, 1=hip1, 2=hip2, 3=shoulder1, 4=shoulder2
+    if (zm.parts[0]) {
+        const int childIdx[ZOMBIE_JOINTS] = { 1, 2, 3, 4, 5 };
+        const float ax[ZOMBIE_JOINTS] = { x - 0.03f,       x - 0.04f,       x + 0.10f,       x - 0.12f,       x + 0.02f };
+        const float ay[ZOMBIE_JOINTS] = { groundY + 2.34f, groundY + 1.36f, groundY + 1.36f, groundY + 2.06f, groundY + 1.96f };
+        const float lo[ZOMBIE_JOINTS] = { -0.40f, -0.45f, -0.45f, -0.35f, -0.35f }; // neck [-0.40,+0.40] @ 0x16417f
+        const float hi[ZOMBIE_JOINTS] = {  0.40f,  0.45f,  0.45f,  0.35f,  0.35f };
+        for (int j = 0; j < ZOMBIE_JOINTS; ++j) {
+            b2Body* ch = zm.parts[childIdx[j]];
+            if (!ch) continue;
+            b2RevoluteJointDef rjd;
+            rjd.Initialize(zm.parts[0], ch, b2Vec2(ax[j], ay[j]));
+            rjd.collideConnected = false;
+            rjd.enableLimit = true;
+            rjd.lowerAngle = lo[j];
+            rjd.upperAngle = hi[j];
+            zm.joints[j] = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+        }
+    }
+}
+
+void Terrain::DestroyHauntedPool() {
+    DestroyHauntedBridge();
+    for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+        ReleaseHauntedTree(t);
+    }
+    for (int z = 0; z < MAX_ZOMBIES; ++z) {
+        ReleaseHauntedZombie(z);
+    }
+    if (mWorld) {
+        if (mHauntedTreeAnchor) {
+            mWorld->DestroyBody(mHauntedTreeAnchor);
+            mHauntedTreeAnchor = NULL;
+        }
+        for (int i = 0; i < MAX_HAUNTED_PUMPKINS; ++i) {
+            if (mHauntedPumpkins[i].body) {
+                mWorld->DestroyBody(mHauntedPumpkins[i].body);
+                mHauntedPumpkins[i].body = NULL;
+            }
+            mHauntedPumpkins[i].active = false;
+            mHauntedPumpkins[i].smashed = false;
+        }
+    }
+    for (int i = 0; i < MAX_PUMPKIN_SHARDS; ++i) {
+        mPumpkinShards[i].active = false;
+    }
+    mTexHauntedAtlas.Free();
+    mTexSkeletonAtlas.Free();
+    mTexHauntedLightning.Free();
+    mTexHauntedLightningTarget.Free();
+    mTexHauntedLightningTarget2.Free();
+}
+
+void Terrain::EnsureHauntedCompsUpTo(float maxX) const {
+    if (mStageType != STAGE_HAUNTED) return;
+    while (mHauntedCompCount < MAX_HAUNTED_COMPS && mNextHauntedX <= maxX) {
+        int i = mHauntedCompCount;
+        int subtype = HauntedSubtypeForIndex(i);
+        float w = 7.0f;
+        if (subtype == 1) {
+            w = ((i % 5) <= 0) ? 10.0f : 20.0f; // 0x143132..0x143148
+        } else if (subtype == 2) {
+            w = (float)(30 + 5 * (i % 3));     // 0x14314f..0x143163: 30/35/40 m
+        }
+        float x0 = mNextHauntedX;
+        float x1 = x0 + w;
+        const float baseY = GetRawHeightAtX(x0 - mHauntedCumShift);
+        mHauntedComps[i].index = i;
+        mHauntedComps[i].subtype = subtype;
+        mHauntedComps[i].x0 = x0;
+        mHauntedComps[i].x1 = x1;
+        mHauntedComps[i].width = w;
+        mHauntedComps[i].y0 = baseY;
+        mHauntedComps[i].y1 = baseY;
+        mHauntedComps[i].cumShiftBefore = mHauntedCumShift;
+        mHauntedComps[i].zombiesSpawned = false;
+        mHauntedComps[i].treeBroken = false;
+        mHauntedComps[i].lightningState = 0;
+        mHauntedComps[i].lightningTimer = 0.0f;
+        mHauntedComps[i].lightningX = 0.0f;
+        mHauntedComps[i].lightningY = 0.0f;
+        mHauntedCumShift += w;
+        mHauntedCompCount++;
+        // Exact GameComponentProvider step for type=7 @ 0x6db0e..0x6db27 (40.0f gap)
+        mNextHauntedX = x1 + 40.0f;
+    }
+}
+
+void Terrain::BuildHauntedBridge(int compIdx) {
+    if (!mWorld || compIdx < 0 || compIdx >= mHauntedCompCount) return;
+    DestroyHauntedBridge();
+    const CachedHauntedComp& hc = mHauntedComps[compIdx];
+    if (hc.subtype != 2) return;
+
+    const float x0 = hc.x0;
+    const float y0 = hc.y0 - 0.15f; // Flush with left ground edge (no +1.5m protrusion)
+    const float x1 = hc.x1;
+    const float y1 = hc.y1 - 0.15f; // Flush with right ground edge (diagonal allowed when y0 != y1)
+    const float dx = x1 - x0;
+    const float dy = y1 - y0;
+    const float spanLen = sqrtf(dx * dx + dy * dy);
+    const float baseAng = atan2f(dy, dx);
+
+    // Budget cap: 10..12 dynamic planks (<= 13 Box2D bodies total including 1 static anchor)
+    int plankCount = 10 + (hc.index % 3);
+    if (plankCount > MAX_HAUNTED_BRIDGE_PLANKS) plankCount = MAX_HAUNTED_BRIDGE_PLANKS;
+    const float plankW = spanLen / (float)plankCount;
+    const float stepX = dx / (float)plankCount;
+    const float stepY = dy / (float)plankCount;
+
+    b2BodyDef abd;
+    abd.type = b2_staticBody;
+    abd.position.Set(0.0f, 0.0f);
+    mHauntedBridgeAnchor = mWorld->CreateBody(&abd);
+    if (!mHauntedBridgeAnchor) return;
+
+    b2PolygonShape shape;
+    shape.SetAsBox(plankW * 0.52f, 0.22f);
+
+    b2FixtureDef fd;
+    fd.shape = &shape;
+    fd.density = 1.0f;
+    fd.friction = 0.8f; // 0x805c9: 0.8f
+    fd.restitution = 0.0f;
+    fd.filter.categoryBits = CAT_TERRAIN;
+    fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+
+    b2Body* prevBody = mHauntedBridgeAnchor;
+    for (int i = 0; i < plankCount; ++i) {
+        b2BodyDef bd;
+        bd.type = b2_dynamicBody;
+        bd.position.Set(x0 + ((float)i + 0.5f) * stepX, y0 + ((float)i + 0.5f) * stepY);
+        bd.angle = baseAng;
+        bd.linearDamping = 2.0f;    // 0x80579: 2.0f
+        bd.angularDamping = 100.0f; // 0x80568: 100.0f (0x42c80000)
+        b2Body* plank = mWorld->CreateBody(&bd);
+        if (!plank) break;
+        fd.friction = (i == 0) ? 0.0f : 0.8f; // 0x805c4..0x805d0
+        plank->CreateFixture(&fd);
+        mHauntedBridgePlanks[i] = plank;
+        mHauntedBridgePrevPos[i] = plank->GetPosition();
+        mHauntedBridgePrevAng[i] = plank->GetAngle();
+
+        b2RevoluteJointDef rjd;
+        b2Vec2 anchorWorld(x0 + (float)i * stepX, y0 + (float)i * stepY);
+        rjd.Initialize(prevBody, plank, anchorWorld);
+        rjd.collideConnected = false;
+        mHauntedBridgeJoints[i] = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+        prevBody = plank;
+    }
+    if (plankCount > 0 && mHauntedBridgePlanks[plankCount - 1]) {
+        b2RevoluteJointDef rjd;
+        rjd.Initialize(mHauntedBridgePlanks[plankCount - 1], mHauntedBridgeAnchor, b2Vec2(x1, y1));
+        rjd.collideConnected = false;
+        mHauntedBridgeJoints[plankCount] = (b2RevoluteJoint*)mWorld->CreateJoint(&rjd);
+    }
+
+    mActiveHauntedBridgeIdx = compIdx;
+    mHauntedBridgeStartX = x0;
+    mHauntedBridgeEndX = x1;
+    mHauntedBridgeStartY = y0;
+    mHauntedBridgeEndY = y1;
+    mHauntedBridgePlankW = plankW;
+    mHauntedBridgePlankCount = plankCount;
+}
+
+void Terrain::UpdateHaunted(float dt, const b2Vec2& carPos, b2Body* carChassis) {
+    if (mStageType != STAGE_HAUNTED || !mWorld) return;
+    EnsureHauntedCompsUpTo(carPos.x + 120.0f);
+
+    // Decay screen flash & audio cooldowns
+    mHauntedFlashAlpha = 0.0f;
+    if (mPumpkinSplatCooldown > 0.0f) mPumpkinSplatCooldown = fmaxf(0.0f, mPumpkinSplatCooldown - dt);
+    if (mBoneCrackCooldown > 0.0f)    mBoneCrackCooldown    = fmaxf(0.0f, mBoneCrackCooldown - dt);
+
+    // 1. HauntedBridge sliding window (strictly <= 1 active bridge)
+    int bestBridge = -1;
+    float bestDist = 1e9f;
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 2) continue;
+        if (hc.x1 < carPos.x - 28.0f) continue;
+        if (hc.x0 > carPos.x + 68.0f) break;
+        float cx = 0.5f * (hc.x0 + hc.x1);
+        float d = fabsf(cx - carPos.x);
+        if (d < bestDist) {
+            bestDist = d;
+            bestBridge = i;
+        }
+    }
+    if (bestBridge != mActiveHauntedBridgeIdx) {
+        if (bestBridge >= 0) {
+            BuildHauntedBridge(bestBridge);
+        } else {
+            DestroyHauntedBridge();
+        }
+    }
+
+    // 2. Breakable Pumpkins pool (subtype 0 = House + Pumpkins @ 0x84170, 0x1374cd..0x13766c, <= 4 dynamic bodies)
+    for (int i = 0; i < MAX_HAUNTED_PUMPKINS; ++i) {
+        HauntedPumpkinSlot& pk = mHauntedPumpkins[i];
+        if (!pk.active) continue;
+        if (pk.x < carPos.x - 30.0f || pk.x > carPos.x + 75.0f) {
+            if (pk.body) {
+                mWorld->DestroyBody(pk.body);
+                pk.body = NULL;
+            }
+            pk.active = false;
+            continue;
+        }
+        if (pk.smashed || !pk.body) continue;
+        b2Vec2 ppos = pk.body->GetPosition();
+        pk.x = ppos.x;
+        pk.y = ppos.y;
+        // Smash STRICTLY on real Box2D contact with car chassis or wheel (NO |angVel| self-explosion on slopes!)
+        bool shouldSmash = false;
+        for (b2ContactEdge* ce = pk.body->GetContactList(); ce; ce = ce->next) {
+            if (!ce->contact || !ce->contact->IsTouching() || !ce->other) continue;
+            b2Fixture* of = (ce->contact->GetFixtureA()->GetBody() == ce->other)
+                ? ce->contact->GetFixtureA() : ce->contact->GetFixtureB();
+            if (of && (of->GetFilterData().categoryBits & (CAT_CHASSIS | CAT_WHEEL))) {
+                shouldSmash = true;
+                break;
+            }
+        }
+        if (shouldSmash) {
+            pk.smashed = true;
+            mWorld->DestroyBody(pk.body);
+            pk.body = NULL;
+            if (mPumpkinSplatCooldown <= 0.0f) {
+                float pitch = 0.80f + 0.01f * (float)(rand() % 20); // 0x13758f..0x13759e
+                AudioEngine::PlaySFXVolPitch(SFX_SPLAT, 0.35f, pitch); // 0x137575: vol=0.35f
+                mPumpkinSplatCooldown = 0.50f; // 0x137551: 0.50s cooldown (AUDIT_22 correction)
+            }
+            b2Vec2 cv = carChassis ? carChassis->GetLinearVelocity() : b2Vec2_zero;
+            SpawnPumpkinShards(ppos.x, ppos.y, cv.x, cv.y);
+#ifndef HCR_HEADLESS_SNAPSHOT
+            for (int k = 0; k < 8; ++k) {
+                float ang = (float)k * 0.785398f + (float)(rand() % 100) * 0.005f;
+                float spd = 2.4f + (float)(rand() % 45) * 0.10f;
+                ParticleSystem::SpawnParticle(
+                    ppos.x, ppos.y + 0.08f,
+                    cosf(ang) * spd + cv.x * 0.25f,
+                    fabsf(sinf(ang)) * spd + 1.8f,
+                    0.65f + (float)(rand() % 30) * 0.015f,
+                    0.32f, 0.10f,
+                    0xFFFF9830u,
+                    PARTICLE_DIRT, PTEX_PUMPKIN_DIRT, 1.0f, 0);
+            }
+#endif
+        }
+    }
+    // Update ground-colliding bouncing/rolling pumpkin shards (0 Box2D bodies, 0 heap allocs, 4.0s fadeout)
+    for (int i = 0; i < MAX_PUMPKIN_SHARDS; ++i) {
+        HauntedPumpkinShard& sh = mPumpkinShards[i];
+        if (!sh.active) continue;
+        sh.life -= dt;
+        if (sh.life <= 0.0f) {
+            sh.active = false;
+            continue;
+        }
+        sh.vy -= 9.8f * dt;
+        sh.x += sh.vx * dt;
+        sh.y += sh.vy * dt;
+        sh.angle += sh.angVel * dt;
+        const float shardR = (sh.partIdx == 4) ? 0.14f : 0.17f;
+        const float gy = GetHeightAtX(sh.x) + shardR;
+        if (sh.y < gy) {
+            sh.y = gy;
+            if (sh.vy < -0.55f) {
+                sh.vy = -sh.vy * 0.32f;
+                sh.vx *= 0.80f;
+                sh.angVel = -sh.vx / fmaxf(0.10f, shardR);
+            } else {
+                sh.vy = 0.0f;
+                sh.vx *= fmaxf(0.0f, 1.0f - 4.2f * dt);
+                sh.angVel = -sh.vx / fmaxf(0.10f, shardR);
+                if (fabsf(sh.vx) < 0.08f) {
+                    sh.vx = 0.0f;
+                    sh.angVel = 0.0f;
+                }
+            }
+        }
+    }
+    // Spawn up to 4 intact pumpkins flanking BOTH sides of nearby subtype 0 houses (0x842db..0x84550)
+    // Original shifts += 11.0f at edi==3 over the 7m house with 2.5m spacing.
+    static const float kPumpkinOffsets[4] = { -8.5f, -6.0f, 8.0f, 10.5f };
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 0) continue;
+        if (hc.x1 + 14.0f < carPos.x - 24.0f) continue;
+        if (hc.x0 - 14.0f > carPos.x + 70.0f) break;
+        const float jitter = (float)(hc.index % 5) * 0.15f;
+        for (int pIdx = 0; pIdx < 4; ++pIdx) {
+            bool alreadyHave = false;
+            for (int s = 0; s < MAX_HAUNTED_PUMPKINS; ++s) {
+                if (mHauntedPumpkins[s].active && mHauntedPumpkins[s].compIndex == i && mHauntedPumpkins[s].subIdx == pIdx) {
+                    alreadyHave = true;
+                    break;
+                }
+            }
+            if (alreadyHave) continue;
+            int freeSlot = -1;
+            for (int s = 0; s < MAX_HAUNTED_PUMPKINS; ++s) {
+                if (!mHauntedPumpkins[s].active) { freeSlot = s; break; }
+            }
+            if (freeSlot < 0) break;
+            HauntedPumpkinSlot& pk = mHauntedPumpkins[freeSlot];
+            pk.active = true;
+            pk.smashed = false;
+            pk.compIndex = i;
+            pk.subIdx = pIdx;
+            pk.radius = 0.48f; // flat box half-height (1.50 x 1.12 m sprite, original bbox 1.47x1.41 m, 128x96/80=1.60x1.20 m)
+            pk.x = hc.x0 + kPumpkinOffsets[pIdx] + jitter;
+            float gyCenter = GetHeightAtX(pk.x);
+            float slopeAng = atan2f(GetHeightAtX(pk.x + 0.45f) - GetHeightAtX(pk.x - 0.45f), 0.90f);
+            pk.y = gyCenter + pk.radius * 0.96f;
+            b2BodyDef bd;
+            bd.type = b2_dynamicBody;
+            bd.position.Set(pk.x, pk.y);
+            bd.angle = slopeAng;
+            bd.fixedRotation = true; // never roll/self-tip on slopes before car impact
+            bd.linearDamping = 1.2f;
+            bd.angularDamping = 1.0f;
+            b2Body* b = mWorld->CreateBody(&bd);
+            if (b) {
+                b2PolygonShape box;
+                box.SetAsBox(0.56f, pk.radius);
+                b2FixtureDef fd;
+                fd.shape = &box;
+                fd.density = 0.65f;
+                fd.friction = 0.95f;    // rock-solid on hills
+                fd.restitution = 0.0f;
+                fd.filter.categoryBits = CAT_OBSTACLE; // collides with PlayerCar maskBits 0x0091 (no PlayerCar.cpp edit)
+                fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_OBSTACLE;
+                b->CreateFixture(&fd);
+                pk.body = b;
+                pk.prevPos = b->GetPosition();
+                pk.prevAngle = b->GetAngle();
+            }
+        }
+    }
+
+    // 2b. Destructible HauntedTree pool (subtype 1 @ 0x812fc..0x81fd6, <= 2 trees x 2 bodies = <= 4 dynamic + 1 anchor)
+    for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+        HauntedTreeSlot& tr = mHauntedTrees[t];
+        if (!tr.active) continue;
+        if (tr.rootX < carPos.x - 28.0f || tr.rootX > carPos.x + 80.0f) {
+            ReleaseHauntedTree(t);
+            continue;
+        }
+        int liveBodies = 0;
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            HauntedTreePart& pt = tr.parts[p];
+            if (!pt.body) continue;
+            pt.worldPos = pt.body->GetPosition();
+            pt.angle = pt.body->GetAngle();
+            if (pt.broken) {
+                pt.fadeTimer -= dt;
+                if (pt.fadeTimer <= 0.0f) {
+                    if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
+                    if (pt.revJoint)  { mWorld->DestroyJoint(pt.revJoint);  pt.revJoint  = NULL; }
+                    mWorld->DestroyBody(pt.body);
+                    pt.body = NULL;
+                    continue;
+                }
+                if (!pt.ghosted && pt.fadeTimer < 3.0f) { // ghost after 1.0s on ground
+                    if (b2Fixture* f = pt.body->GetFixtureList()) {
+                        b2Filter flt;
+                        flt.categoryBits = 0;
+                        flt.maskBits = 0;
+                        flt.groupIndex = 0;
+                        f->SetFilterData(flt);
+                    }
+                    pt.ghosted = true;
+                }
+            } else if (pt.revJoint && fabsf(pt.revJoint->GetJointAngle()) > 0.06f) {
+                if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
+                if (pt.revJoint)  { mWorld->DestroyJoint(pt.revJoint);  pt.revJoint  = NULL; }
+                if (p == 0) {
+                    if (b2Fixture* f = pt.body->GetFixtureList()) {
+                        b2Filter flt = f->GetFilterData();
+                        flt.maskBits |= CAT_TERRAIN;
+                        f->SetFilterData(flt);
+                    }
+                }
+                pt.broken = true;
+                pt.fadeTimer = 4.0f;
+                if (tr.compIndex >= 0 && tr.compIndex < mHauntedCompCount) {
+                    mHauntedComps[tr.compIndex].treeBroken = true;
+                }
+                for (int k = p + 1; k < MAX_HAUNTED_TREE_PARTS; ++k) {
+                    if (tr.parts[k].body && !tr.parts[k].broken) {
+                        if (tr.parts[k].distJoint) { mWorld->DestroyJoint(tr.parts[k].distJoint); tr.parts[k].distJoint = NULL; }
+                        if (tr.parts[k].revJoint)  { mWorld->DestroyJoint(tr.parts[k].revJoint);  tr.parts[k].revJoint  = NULL; }
+                        tr.parts[k].broken = true;
+                        tr.parts[k].fadeTimer = 4.0f;
+                    }
+                }
+                AudioEngine::PlaySFX(SFX_WOOD_CRACK);
+            }
+            liveBodies++;
+        }
+        if (liveBodies == 0) {
+            ReleaseHauntedTree(t);
+        }
+    }
+    // Spawn 1 destructible tree per nearby subtype 1 graveyard (never respawn broken trees)
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 1 || hc.treeBroken) continue;
+        if (hc.x1 < carPos.x - 18.0f) continue;
+        if (hc.x0 > carPos.x + 68.0f) break;
+        bool alreadyHave = false;
+        for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+            if (mHauntedTrees[t].active && mHauntedTrees[t].compIndex == i) {
+                alreadyHave = true;
+                break;
+            }
+        }
+        if (!alreadyHave) {
+            float tx = hc.x0 + hc.width * 0.50f;
+            SpawnHauntedTree(i, tx, i);
+        }
+    }
+
+    // 2c. HauntedGraveyard Zombie full 6-body jointed ragdoll (1:1 libgame_x86.so @ 0x163e52..0x16508d)
+    for (int z = 0; z < MAX_ZOMBIES; ++z) {
+        HauntedZombieSlot& zm = mZombies[z];
+        if (!zm.active) continue;
+        b2Body* torso = zm.parts[0];
+        if (!torso) { ReleaseHauntedZombie(z); continue; }
+        b2Vec2 tpos = torso->GetPosition();
+        if (tpos.x < carPos.x - 40.0f || tpos.x > carPos.x + 120.0f) {
+            ReleaseHauntedZombie(z);
+            continue;
+        }
+        zm.age += dt;
+        // Detect real car contact on ANY bone -> stop upright walking controller so ragdoll reacts physically
+        if (!zm.disturbed) {
+            for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+                b2Body* b = zm.parts[p];
+                if (!b) continue;
+                for (b2ContactEdge* ce = b->GetContactList(); ce; ce = ce->next) {
+                    if (!ce->contact || !ce->contact->IsTouching() || !ce->other) continue;
+                    b2Fixture* of = (ce->contact->GetFixtureA()->GetBody() == ce->other)
+                        ? ce->contact->GetFixtureA() : ce->contact->GetFixtureB();
+                    if (of && (of->GetFilterData().categoryBits & (CAT_CHASSIS | CAT_WHEEL))) {
+                        zm.disturbed = true;
+                        for (int k = 0; k < ZOMBIE_PARTS; ++k) {
+                            if (zm.parts[k]) {
+                                zm.parts[k]->SetLinearDamping(0.18f);
+                                zm.parts[k]->SetAngularDamping(0.35f);
+                            }
+                        }
+                        break;
+                    }
+                }
+                if (zm.disturbed) break;
+            }
+        }
+        // Check joint stretch (1:1 0x163b5b, VA 0x345334: break ONLY the stretched joint when dist > 0.10 m)
+        int intactJoints = 0;
+        if (zm.age > 0.25f) {
+            for (int j = 0; j < ZOMBIE_JOINTS; ++j) {
+                if (!zm.joints[j]) continue;
+                b2Vec2 aA = zm.joints[j]->GetAnchorA();
+                b2Vec2 aB = zm.joints[j]->GetAnchorB();
+                if ((aA - aB).LengthSquared() > 0.10f * 0.10f) {
+                    mWorld->DestroyJoint(zm.joints[j]);
+                    zm.joints[j] = NULL;
+                    zm.jointBroken[j] = true;
+                    zm.disturbed = true;
+                    if (mBoneCrackCooldown <= 0.0f) {
+                        float pitch = 0.80f + 0.01f * (float)(rand() % 21); // 0x163b99..0x163bf3
+                        AudioEngine::PlaySFXVolPitch(SFX_BONE_CRACK, 1.0f, pitch);
+                        mBoneCrackCooldown = 0.08f;
+                    }
+                } else {
+                    intactJoints++;
+                }
+            }
+        } else {
+            for (int j = 0; j < ZOMBIE_JOINTS; ++j) {
+                if (zm.joints[j]) intactJoints++;
+            }
+        }
+        // Upright walking drive while intact & undisturbed: walk freely LEFT along terrain (no invisible wall!)
+        if (!zm.disturbed && intactJoints >= 4) {
+            zm.walkPhase += dt * 4.8f;
+            zm.dir = -1.0f;
+            float groundHere = GetHeightAtX(tpos.x);
+            zm.groundY = groundHere;
+            float targetY = groundHere + 1.82f + fabsf(sinf(zm.walkPhase)) * 0.05f;
+            b2Vec2 tv = torso->GetLinearVelocity();
+            float vx = tv.x + (-1.15f - tv.x) * clampf(dt * 6.0f, 0.0f, 1.0f);
+            float vy = (targetY - tpos.y) * 14.0f;
+            torso->SetLinearVelocity(b2Vec2(vx, vy));
+            torso->SetAngularVelocity(clampf(-torso->GetAngle() * 9.0f, -4.0f, 4.0f));
+            // Gentle walking swing on legs
+            if (zm.parts[2] && !zm.jointBroken[1]) {
+                float legTgt = sinf(zm.walkPhase) * 0.28f;
+                zm.parts[2]->SetAngularVelocity(clampf((legTgt - zm.parts[2]->GetAngle()) * 8.0f, -4.0f, 4.0f));
+            }
+            if (zm.parts[3] && !zm.jointBroken[2]) {
+                float legTgt = -sinf(zm.walkPhase) * 0.28f;
+                zm.parts[3]->SetAngularVelocity(clampf((legTgt - zm.parts[3]->GetAngle()) * 8.0f, -4.0f, 4.0f));
+            }
+            if (zm.parts[1] && !zm.jointBroken[0]) {
+                float headTgt = 0.08f * sinf(zm.walkPhase);
+                zm.parts[1]->SetAngularVelocity(clampf((headTgt - zm.parts[1]->GetAngle()) * 7.0f, -3.5f, 3.5f));
+            }
+            if (zm.parts[4] && !zm.jointBroken[3]) {
+                float armTgt = 0.08f * cosf(zm.walkPhase);
+                zm.parts[4]->SetAngularVelocity(clampf((armTgt - zm.parts[4]->GetAngle()) * 7.0f, -3.5f, 3.5f));
+            }
+            if (zm.parts[5] && !zm.jointBroken[4]) {
+                float armTgt = -0.07f * cosf(zm.walkPhase);
+                zm.parts[5]->SetAngularVelocity(clampf((armTgt - zm.parts[5]->GetAngle()) * 7.0f, -3.5f, 3.5f));
+            }
+        } else if (zm.disturbed) {
+            zm.fadeTimer -= dt;
+            if (zm.fadeTimer <= 0.0f) {
+                ReleaseHauntedZombie(z);
+                continue;
+            }
+        }
+    }
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 1 || hc.zombiesSpawned) continue;
+        float cx = 0.5f * (hc.x0 + hc.x1);
+        if (fabsf(cx - carPos.x) >= 28.0f) continue; // spawn closer so zombie enters screen actively walking toward car
+        // Only spawn if slot available (MAX_ZOMBIES = 1 keeps total Box2D bodies <= 46 / 55)
+        bool hasFree = false;
+        for (int s = 0; s < MAX_ZOMBIES; ++s) { if (!mZombies[s].active) { hasFree = true; break; } }
+        if (!hasFree) continue;
+        hc.zombiesSpawned = true;
+        float zx = clampf(cx - 2.5f, hc.x0 + 1.5f, hc.x1 - 1.5f);
+        SpawnHauntedZombie(i, zx, hc.y0, hc.x0 + 1.2f, hc.x1 - 1.2f);
+    }
+
+    // 3. HauntedGraveyard animated bats (subtype 1 @ 0x826ae..0x828e3) & one-shot lightning (0x82e7e, 0x8394c)
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype == 2) continue;
+        float cx = 0.5f * (hc.x0 + hc.x1);
+        float dist = fabsf(carPos.x - cx);
+        if (hc.subtype == 1 && dist < 42.0f && i > mHauntedBatCompIdx) {
+            mHauntedBatCompIdx = i;
+            float gy = hc.y0;
+            int numBats = 5 + (i % 6);
+            if (numBats > MAX_HAUNTED_BATS) numBats = MAX_HAUNTED_BATS;
+            for (int b = 0; b < MAX_HAUNTED_BATS; ++b) {
+                HauntedBat& bt = mHauntedBats[b];
+                if (b < numBats) {
+                    bt.active = true;
+                    bt.scattered = false;
+                    bt.compIndex = i;
+                    bt.x = cx - 4.0f + (float)(b * 13 % 9) * 1.1f;
+                    bt.y = gy + 3.8f + (float)(b % 4) * 0.85f;
+                    bt.vx = 0.0f;
+                    bt.vy = 0.0f;
+                    bt.animTime = (float)(b * 7 % 10) * 0.04f;
+                    bt.frameInterval = 0.05f + 0.002f * (float)(b % 10); // 0x8272f..0x82737
+                    bt.scale = 0.85f + 0.08f * (float)(b % 5);
+                } else {
+                    bt.active = false;
+                }
+            }
+        }
+        // Per-component one-shot lightning state machine
+        if (hc.subtype == 0 && (hc.index % 5) > 0) {
+            // House (Pumpkin @ 0x8394c..0x84005, 0x84571..0x845d3):
+            // Only index%5 > 0 (80% of houses); random target pumpkin X; random buildup 2.50..3.67s -> strike 0.30s -> fadeout 0.45s
+            static const float kHouseBoltOff[4] = { -8.5f, -6.0f, 8.0f, 10.5f };
+            if (hc.lightningState == 0 && dist < 40.0f) {
+                hc.lightningState = 1;
+                hc.lightningTimer = 2.50f + 0.13f * (float)((hc.index * 7 + 3) % 10);
+                int pick = (hc.index * 3 + 1) & 3;
+                float lx = hc.x0 + kHouseBoltOff[pick] + (float)(hc.index % 5) * 0.15f;
+                hc.lightningX = lx;
+                hc.lightningY = GetHeightAtX(lx);
+            } else if (hc.lightningState == 1) {
+                hc.lightningTimer -= dt;
+                if (hc.lightningTimer <= 0.0f) {
+                    hc.lightningState = 2;
+                    hc.lightningTimer = 0.30f; // 0x83bfc
+                    AudioEngine::PlaySFX(SFX_LIGHTNING);
+                    // Exact libgame_x86.so @ 0x83c7c..0x83c85: lightning strike smashes targeted pumpkin!
+                    for (int s = 0; s < MAX_HAUNTED_PUMPKINS; ++s) {
+                        HauntedPumpkinSlot& pk = mHauntedPumpkins[s];
+                        if (!pk.active || pk.smashed || !pk.body) continue;
+                        if (fabsf(pk.x - hc.lightningX) < 1.25f) {
+                            b2Vec2 ppos = pk.body->GetPosition();
+                            pk.smashed = true;
+                            mWorld->DestroyBody(pk.body);
+                            pk.body = NULL;
+                            SpawnPumpkinShards(ppos.x, ppos.y, 0.0f, 2.5f);
+                            break;
+                        }
+                    }
+                }
+            } else if (hc.lightningState == 2) {
+                hc.lightningTimer -= dt;
+                float fl = clampf(hc.lightningTimer / 0.30f, 0.0f, 1.0f) * 0.28f;
+                if (fl > mHauntedFlashAlpha) mHauntedFlashAlpha = fl;
+                if (hc.lightningTimer <= 0.0f) {
+                    hc.lightningState = 3;
+                    hc.lightningTimer = 0.45f;
+                }
+            } else if (hc.lightningState == 3) {
+                hc.lightningTimer -= dt;
+                if (hc.lightningTimer <= 0.0f) {
+                    hc.lightningState = 4;
+                    hc.lightningTimer = 0.0f;
+                }
+            }
+        } else if (hc.subtype == 1 && hc.width >= 15.0f && (hc.index & 1)) {
+            // Graveyard (0x817dc..0x81894, 0x82e7e..0x83076): odd 20m graveyards ONLY.
+            // Instant one-shot bolt (0.30s) on |carX - hc.x0| < 3.0f, NO black storm cloud, NO target sparks.
+            if (hc.lightningState == 0 && fabsf(carPos.x - hc.x0) < 3.0f) {
+                hc.lightningState = 2;
+                hc.lightningTimer = 0.30f; // 0x82edf: 0.30s
+                hc.lightningX = cx;
+                hc.lightningY = hc.y0;
+                AudioEngine::PlaySFX(SFX_LIGHTNING);
+                // Immediately shatter this graveyard's HauntedTree (0x82f2a..0x83010)
+                hc.treeBroken = true;
+                for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+                    HauntedTreeSlot& tr = mHauntedTrees[t];
+                    if (!tr.active || tr.compIndex != i) continue;
+                    hc.lightningX = tr.rootX;
+                    for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+                        HauntedTreePart& pt = tr.parts[p];
+                        if (!pt.body) continue;
+                        if (pt.distJoint) { mWorld->DestroyJoint(pt.distJoint); pt.distJoint = NULL; }
+                        if (pt.revJoint)  { mWorld->DestroyJoint(pt.revJoint);  pt.revJoint  = NULL; }
+                        if (p == 0) {
+                            if (b2Fixture* f = pt.body->GetFixtureList()) {
+                                b2Filter flt = f->GetFilterData();
+                                flt.maskBits |= CAT_TERRAIN;
+                                f->SetFilterData(flt);
+                            }
+                        }
+                        pt.broken = true;
+                        pt.fadeTimer = 4.0f;
+                        float rvx = ((float)(rand() % 100) - 50.0f) * 0.08f;
+                        b2Vec2 lv = pt.body->GetLinearVelocity();
+                        pt.body->SetLinearVelocity(b2Vec2(lv.x + rvx, lv.y + 4.5f));
+                        pt.body->SetAngularVelocity((p == 0) ? -2.2f : 3.4f);
+                    }
+                    AudioEngine::PlaySFX(SFX_WOOD_CRACK);
+                }
+            } else if (hc.lightningState == 2) {
+                hc.lightningTimer -= dt;
+                float fl = clampf(hc.lightningTimer / 0.30f, 0.0f, 1.0f) * 0.28f;
+                if (fl > mHauntedFlashAlpha) mHauntedFlashAlpha = fl;
+                if (hc.lightningTimer <= 0.0f) {
+                    hc.lightningState = 4;
+                    hc.lightningTimer = 0.0f;
+                }
+            }
+        }
+    }
+    // Update bat animation & scatter flight
+    for (int b = 0; b < MAX_HAUNTED_BATS; ++b) {
+        HauntedBat& bt = mHauntedBats[b];
+        if (!bt.active) continue;
+        bt.animTime += dt;
+        if (!bt.scattered && fabsf(carPos.x - bt.x) < 22.0f) {
+            bt.scattered = true;
+            bt.vx = ((b & 1) ? 1.0f : -0.6f) * (3.5f + (float)(b % 4) * 0.9f);
+            bt.vy = 4.2f + (float)(b % 3) * 1.1f;
+        }
+        if (bt.scattered) {
+            bt.x += bt.vx * dt;
+            bt.y += (bt.vy + sinf(bt.animTime * 9.0f + (float)b) * 1.8f) * dt;
+            if (bt.y > carPos.y + 24.0f || fabsf(bt.x - carPos.x) > 55.0f) {
+                bt.active = false;
+            }
+        } else {
+            bt.y += sinf(bt.animTime * 3.5f + (float)b) * 0.35f * dt;
+        }
+    }
+}
+
+void Terrain::RenderHauntedHouses(float minVisX, float maxVisX) {
+    if (mTexHauntedAtlas.GetWidth() <= 0) return;
+    // Subtype 0 (0x84170): haunted-house at x0 + 3.0f, y + 5.5f behind surface rim
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 0) continue;
+        if (hc.x1 + 14.0f < minVisX || hc.x0 - 14.0f > maxVisX) continue;
+        const float hx = hc.x0 + 3.0f;
+        const float hy = GetHeightAtX(hx);
+        const float houseW = 8.4f;
+        const float houseH = houseW * (290.0f / 256.0f);
+        DrawHauntedFrame(&mTexHauntedAtlas, HF_HOUSE, hx, hy + houseH * 0.44f, houseW, houseH);
+    }
+}
+
+void Terrain::RenderHauntedTreesAndTombstones(float minVisX, float maxVisX, float alpha) {
+    if (mTexHauntedAtlas.GetWidth() <= 0) return;
+
+    // 1. Subtype 1 tombstones (0x81662..0x817c1: 2 groups x 5 = 10 on 20m graveyard, 5 on 10m graveyard)
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 1) continue;
+        if (hc.x1 + 10.0f < minVisX || hc.x0 - 10.0f > maxVisX) continue;
+        const int numGroups = (hc.width >= 15.0f) ? 2 : 1;
+        const int totalTombs = numGroups * 5;
+        const float margin = 1.2f;
+        const float step = (totalTombs > 1) ? ((hc.width - margin * 2.0f) / (float)(totalTombs - 1)) : 0.0f;
+        for (int t = 0; t < totalTombs; ++t) {
+            float sx = hc.x0 + margin + (float)t * step;
+            float sy = hc.y0; // Strictly flat horizontal plateau
+            int tf = HF_TOMB1 + ((i + t) % 3);
+            const HauntedAtlasFrame& f = kHauntedFrames[tf];
+            float th = (tf == HF_TOMB3) ? 1.25f : 1.95f;
+            float tw = th * (f.w / f.h);
+            float ySink = (tf == HF_TOMB3) ? -0.5f : -0.15f; // 0x81729..0x81746: tomb3 lowered -0.5f
+            DrawHauntedFrame(&mTexHauntedAtlas, tf, sx, sy + th * 0.42f + ySink, tw, th);
+        }
+    }
+
+    // 2. Destructible dead trees (HauntedTree @ 0x812fc..0x81fd6, 2 physical bodies + visual branches)
+    for (int t = 0; t < MAX_HAUNTED_TREES; ++t) {
+        const HauntedTreeSlot& tr = mHauntedTrees[t];
+        if (!tr.active) continue;
+        if (tr.rootX + 6.0f < minVisX || tr.rootX - 6.0f > maxVisX) continue;
+        for (int p = 0; p < MAX_HAUNTED_TREE_PARTS; ++p) {
+            const HauntedTreePart& pt = tr.parts[p];
+            if (!pt.body) continue;
+            uint32_t tint = 0xFFFFFFFFu;
+            if (pt.broken && pt.fadeTimer < 2.0f) {
+                unsigned int a = (unsigned int)clampf((pt.fadeTimer / 2.0f) * 255.0f, 0.0f, 255.0f);
+                tint = (a << 24) | 0x00FFFFFFu;
+            }
+            b2Vec2 pos = (1.0f - alpha) * pt.prevPos + alpha * pt.body->GetPosition();
+            float ang = pt.prevAngle + alpha * (pt.body->GetAngle() - pt.prevAngle);
+            b2Rot rot(ang);
+            if (p == 0) {
+                b2Vec2 rootPos = pos + b2Mul(rot, b2Vec2(0.0f, -0.78f));
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_TREE_ROOT, rootPos.x, rootPos.y, 2.7f, 1.1f, ang, tint);
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_TREE0, pos.x, pos.y, 1.9f, 2.65f, ang, tint);
+            } else {
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_TREE2, pos.x, pos.y, 1.75f, 2.1f, ang, tint);
+                int bL = HF_TREE_BRANCH0 + (tr.treeOrd % 4);
+                int bR = HF_TREE_BRANCH0 + ((tr.treeOrd + 2) % 4);
+                b2Vec2 pL = pos + b2Mul(rot, b2Vec2(-0.95f, 0.45f));
+                b2Vec2 pR = pos + b2Mul(rot, b2Vec2( 0.90f, 0.65f));
+                DrawHauntedFrame(&mTexHauntedAtlas, bL, pL.x, pL.y, 2.25f, 1.65f, ang, tint);
+                DrawHauntedFrame(&mTexHauntedAtlas, bR, pR.x, pR.y, 2.10f, 1.55f, ang, tint);
+            }
+        }
+    }
+}
+
+void Terrain::RenderHauntedBridge(float minVisX, float maxVisX, float alpha) {
+    if (mTexHauntedAtlas.GetWidth() <= 0) return;
+
+    // Active physics bridge planks (0x80751: width * 1.2f); chasm mist moved to RenderHauntedBridgeMist (zOrder=10)
+    if (mActiveHauntedBridgeIdx < 0) return;
+    if (mHauntedBridgeEndX + 4.0f < minVisX || mHauntedBridgeStartX - 4.0f > maxVisX) return;
+    for (int i = 0; i < mHauntedBridgePlankCount; ++i) {
+        b2Body* p = mHauntedBridgePlanks[i];
+        if (!p) continue;
+        b2Vec2 pos = (1.0f - alpha) * mHauntedBridgePrevPos[i] + alpha * p->GetPosition();
+        float ang = mHauntedBridgePrevAng[i] + alpha * (p->GetAngle() - mHauntedBridgePrevAng[i]);
+        DrawHauntedFrame(&mTexHauntedAtlas, HF_BRIDGE, pos.x, pos.y - 0.15f, mHauntedBridgePlankW * 1.20f, 1.50f, ang);
+    }
+}
+
+void Terrain::RenderHauntedBridgeMist(float minVisX, float maxVisX, float camY, bool blackOnly) {
+    (void)camY;
+    if (mTexHauntedAtlas.GetWidth() <= 0) return;
+    // 1:1 AUDIT_23 / 0x808a0..0x809f4: ONLY textured HF_MIST (160x34, RGBA4444, bell-curve alpha 0..205,
+    // constant RGB 191,191,191). Pass 0 (blackOnly=false) renders green/white behind terrain slopes;
+    // Pass 1 (blackOnly=true, zOrder=10 @ 0x809e9) renders black mist over orange chasm walls & lower bones
+    // so black smoke does not vanish into the near-black sky background.
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype != 2) continue;
+        if (hc.x1 + 10.0f < minVisX || hc.x0 - 10.0f > maxVisX) continue;
+        const int colMode = hc.index % 4;
+        if (blackOnly ? (colMode != 0) : (colMode == 0)) continue;
+        unsigned int rgb = 0x00FFFFFFu; // 50%: white (untinted 191,191,191)
+        if (colMode == 0)      rgb = 0x00000000u; // 25%: black (0,0,0)
+        else if (colMode == 1) rgb = 0x00C8FFC8u; // 25%: pale green ABGR (200,255,200)
+        const float cx = 0.5f * (hc.x0 + hc.x1);
+        if (blackOnly) {
+            const float widths[2]  = { hc.width + 6.0f, hc.width + 10.0f };
+            const float heights[2] = { 9.0f,            13.5f };
+            const float cyOff[2]   = { -3.2f,           -7.6f };
+            const unsigned int alphas[2] = { 0xD8u, 0xF8u };
+            for (int layer = 0; layer < 2; ++layer) {
+                float drift = sinf(mAnimTime * (0.28f + 0.09f * (float)layer) + (float)(i * 3 + layer * 2)) * 1.4f;
+                unsigned int col = (alphas[layer] << 24) | rgb;
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_MIST, cx + drift, hc.y0 + cyOff[layer],
+                                 widths[layer], heights[layer], 0.0f, col);
+            }
+        } else {
+            const float widths[3]  = { hc.width + 6.0f, hc.width + 8.0f, hc.width + 10.0f };
+            const float heights[3] = { 10.0f,           12.5f,           15.0f };
+            const float cyOff[3]   = { -4.0f,           -7.5f,           -11.2f };
+            const unsigned int alphas[3] = { 0xE8u, 0xF4u, 0xFFu };
+            for (int layer = 0; layer < 3; ++layer) {
+                float drift = sinf(mAnimTime * (0.28f + 0.09f * (float)layer) + (float)(i * 3 + layer * 2)) * 1.4f;
+                unsigned int col = (alphas[layer] << 24) | rgb;
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_MIST, cx + drift, hc.y0 + cyOff[layer],
+                                 widths[layer], heights[layer], 0.0f, col);
+            }
+        }
+        Renderer2D::FlushBatch();
+    }
+}
+
+void Terrain::RenderHauntedZombies(float minVisX, float maxVisX, float alpha) {
+    if (mTexSkeletonAtlas.GetWidth() <= 0) return;
+    // Active 6-body jointed skeleton ragdoll (ppm = 89.0f, ~2.8-3.0m tall in walking pose, facing LEFT)
+    for (int z = 0; z < MAX_ZOMBIES; ++z) {
+        const HauntedZombieSlot& zm = mZombies[z];
+        if (!zm.active) continue;
+        unsigned int baseA = 255u;
+        if (zm.disturbed && zm.fadeTimer < 1.25f) {
+            baseA = (unsigned int)clampf((zm.fadeTimer / 1.25f) * 255.0f, 0.0f, 255.0f);
+        }
+        const unsigned int tint = (baseA << 24) | 0x00FFFFFFu;
+        const unsigned int backTint = (baseA << 24) | 0x00C8C8C8u;
+        const bool flipX = true; // Always face LEFT toward approaching car
+
+        b2Vec2 ipPos[ZOMBIE_PARTS];
+        float ipAng[ZOMBIE_PARTS];
+        bool ipOk[ZOMBIE_PARTS];
+        for (int p = 0; p < ZOMBIE_PARTS; ++p) {
+            b2Body* b = zm.parts[p];
+            if (b) {
+                ipPos[p] = (1.0f - alpha) * zm.prevPos[p] + alpha * b->GetPosition();
+                ipAng[p] = zm.prevAngle[p] + alpha * (b->GetAngle() - zm.prevAngle[p]);
+                ipOk[p] = true;
+            } else {
+                ipPos[p].SetZero();
+                ipAng[p] = 0.0f;
+                ipOk[p] = false;
+            }
+        }
+        // Visibility cull off torso
+        if (ipOk[0] && (ipPos[0].x + 5.0f < minVisX || ipPos[0].x - 5.0f > maxVisX)) continue;
+        // Back arm (part 5): NEGATIVE angle rotates bottom (elbow/fingers) LEFT! (AUDIT_22 Sec 2.1)
+        if (ipOk[5]) {
+            b2Rot rot(ipAng[5]);
+            b2Vec2 armP = ipPos[5] + b2Mul(rot, b2Vec2( 0.22f,  0.02f));
+            b2Vec2 hndP = ipPos[5] + b2Mul(rot, b2Vec2(-0.54f, -0.02f));
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_ARM,  armP.x, armP.y, 0.16f, 0.76f, ipAng[5] - 1.56f, backTint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_HAND, hndP.x, hndP.y, 0.29f, 1.10f, ipAng[5] - 1.64f, backTint, flipX);
+        }
+        // Back leg: thigh (SK_LEG1) + shin (SK_LEG2) + foot (SK_FOOT) joined smoothly down to groundY
+        if (ipOk[3]) {
+            b2Rot rot(ipAng[3]);
+            b2Vec2 thP = ipPos[3] + b2Mul(rot, b2Vec2( 0.00f,  0.26f));
+            b2Vec2 shP = ipPos[3] + b2Mul(rot, b2Vec2( 0.06f, -0.22f));
+            b2Vec2 ftP = ipPos[3] + b2Mul(rot, b2Vec2(-0.14f, -0.61f));
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_LEG1, thP.x, thP.y, 0.29f, 0.89f, ipAng[3], backTint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_LEG2, shP.x, shP.y, 0.25f, 0.92f, ipAng[3], backTint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_FOOT, ftP.x, ftP.y, 0.72f, 0.29f, ipAng[3], backTint, flipX);
+        }
+        // Torso (part 0): 0.65 x 1.44 m (58x128 / 89), original offY = -13px / 89 (~-0.11m) for clean neck seam
+        if (ipOk[0]) {
+            b2Rot rot(ipAng[0]);
+            b2Vec2 bodyDrawP = ipPos[0] + b2Mul(rot, b2Vec2(0.0f, -0.11f));
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_BODY, bodyDrawP.x, bodyDrawP.y, 0.65f, 1.44f, ipAng[0], tint, flipX);
+        }
+        // Front leg: thigh (SK_LEG1) + shin (SK_LEG2) + foot (SK_FOOT)
+        if (ipOk[2]) {
+            b2Rot rot(ipAng[2]);
+            b2Vec2 thP = ipPos[2] + b2Mul(rot, b2Vec2( 0.00f,  0.26f));
+            b2Vec2 shP = ipPos[2] + b2Mul(rot, b2Vec2( 0.06f, -0.22f));
+            b2Vec2 ftP = ipPos[2] + b2Mul(rot, b2Vec2(-0.14f, -0.61f));
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_LEG1, thP.x, thP.y, 0.29f, 0.89f, ipAng[2], tint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_LEG2, shP.x, shP.y, 0.25f, 0.92f, ipAng[2], tint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_FOOT, ftP.x, ftP.y, 0.72f, 0.29f, ipAng[2], tint, flipX);
+        }
+        // Skull head (part 1): 0.80 x 0.97 m (71x86 / 89)
+        if (ipOk[1]) {
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_HEAD, ipPos[1].x, ipPos[1].y, 0.80f, 0.97f, ipAng[1], tint, flipX);
+        }
+        // Front outstretched arm (part 4): NEGATIVE angle keeps shoulder RIGHT at torso and fingers pointing LEFT!
+        if (ipOk[4]) {
+            b2Rot rot(ipAng[4]);
+            b2Vec2 armP = ipPos[4] + b2Mul(rot, b2Vec2( 0.22f,  0.02f));
+            b2Vec2 hndP = ipPos[4] + b2Mul(rot, b2Vec2(-0.56f, -0.02f));
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_ARM,  armP.x, armP.y, 0.16f, 0.76f, ipAng[4] - 1.44f, tint, flipX);
+            DrawSkeletonFrame(&mTexSkeletonAtlas, SK_HAND, hndP.x, hndP.y, 0.29f, 1.10f, ipAng[4] - 1.54f, tint, flipX);
+        }
+    }
+}
+
+void Terrain::RenderHauntedPumpkins(float minVisX, float maxVisX, float alpha) {
+    if (mTexHauntedAtlas.GetWidth() <= 0) return;
+    // Intact whole pumpkins (1.50 x 1.12 m, matching original /80 px/m scale: 1.60x1.20 m, 5-part bbox 1.47x1.41 m)
+    for (int i = 0; i < MAX_HAUNTED_PUMPKINS; ++i) {
+        const HauntedPumpkinSlot& pk = mHauntedPumpkins[i];
+        if (!pk.active || pk.smashed || !pk.body) continue;
+        b2Vec2 pos = (1.0f - alpha) * pk.prevPos + alpha * pk.body->GetPosition();
+        if (pos.x + 2.5f < minVisX || pos.x - 2.5f > maxVisX) continue;
+        float ang = pk.prevAngle + alpha * (pk.body->GetAngle() - pk.prevAngle);
+        DrawHauntedFrame(&mTexHauntedAtlas, HF_PUMPKIN_WHOLE, pos.x, pos.y, 1.50f, 1.12f, ang);
+    }
+    // Bouncing/rolling shattered pieces (haunted-pumpkin1..5.png, 0 Box2D bodies, ~1/80 px/m, fade last 1.0s)
+    for (int i = 0; i < MAX_PUMPKIN_SHARDS; ++i) {
+        const HauntedPumpkinShard& sh = mPumpkinShards[i];
+        if (!sh.active) continue;
+        if (sh.x + 2.0f < minVisX || sh.x - 2.0f > maxVisX) continue;
+        unsigned int a = (unsigned int)(clampf(sh.life / 1.0f, 0.0f, 1.0f) * 255.0f);
+        int fid = HF_PUMPKIN1 + (sh.partIdx % 5);
+        const HauntedAtlasFrame& f = kHauntedFrames[fid];
+        float sw = f.w * 0.0120f;
+        float shH = f.h * 0.0120f;
+        DrawHauntedFrame(&mTexHauntedAtlas, fid, sh.x, sh.y, sw, shH, sh.angle, (a << 24) | 0x00FFFFFFu);
+    }
+}
+
+void Terrain::RenderHauntedBatsAndLightning(float minVisX, float maxVisX) {
+    // Subtle ground mist hugging flat houses & graveyards
+    if (mTexHauntedAtlas.GetWidth() > 0) {
+        for (int i = 0; i < mHauntedCompCount; ++i) {
+            const CachedHauntedComp& hc = mHauntedComps[i];
+            if (hc.subtype == 2) continue;
+            if (hc.x1 + 10.0f < minVisX || hc.x0 - 10.0f > maxVisX) continue;
+            float cx = 0.5f * (hc.x0 + hc.x1) + sinf(mAnimTime * 0.55f + (float)i) * 1.2f;
+            if (hc.subtype == 0) {
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_MIST, cx, hc.y0 + 0.55f, 12.5f, 2.3f, 0.0f, 0x70D8EED0u);
+            } else {
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_MIST, cx, hc.y0 + 0.48f, hc.width * 0.72f, 2.1f, 0.0f, 0x60D0E8C8u);
+            }
+        }
+
+        // 7-frame animated bat flock (bat0..6)
+        for (int b = 0; b < MAX_HAUNTED_BATS; ++b) {
+            const HauntedBat& bt = mHauntedBats[b];
+            if (!bt.active) continue;
+            if (bt.x + 2.0f < minVisX || bt.x - 2.0f > maxVisX) continue;
+            int frameIdx = ((int)(bt.animTime / bt.frameInterval)) % 7;
+            const HauntedAtlasFrame& f = kHauntedFrames[HF_BAT0 + frameIdx];
+            float bw = (f.w / 32.0f) * bt.scale;
+            float bh = (f.h / 32.0f) * bt.scale;
+            DrawHauntedFrame(&mTexHauntedAtlas, HF_BAT0 + frameIdx, bt.x, bt.y, bw, bh, 0.0f, 0xEEFFFFFFu);
+        }
+    }
+
+    // Per-component one-shot lightning bolts, targets & storm cloud (0x817dc, 0x82e7e, 0x8394c..0x84005, 0x846ba)
+    for (int i = 0; i < mHauntedCompCount; ++i) {
+        const CachedHauntedComp& hc = mHauntedComps[i];
+        if (hc.subtype == 2 || hc.lightningState == 0 || hc.lightningState == 4) continue;
+        if (hc.lightningX + 16.0f < minVisX || hc.lightningX - 16.0f > maxVisX) continue;
+        const float lx = hc.lightningX;
+        const float ly = hc.lightningY;
+        if (hc.subtype == 0) {
+            // House (Pumpkin @ 0x8394c..0x84005, 0x84796..0x84980):
+            // buildup (2.50..3.67s) shows target/target2 with exact aspect ratios -> hidden on strike (0.30s) -> cloud fadeout (0.45s)
+            float cloudA = 0.0f;
+            float targetP = 0.0f;
+            float boltA = 0.0f;
+            float rotAng = 0.0f;
+            if (hc.lightningState == 1) {
+                float dur = 2.50f + 0.13f * (float)((hc.index * 7 + 3) % 10);
+                targetP = clampf(1.0f - hc.lightningTimer / dur, 0.0f, 1.0f);
+                cloudA = targetP;
+                rotAng = hc.lightningTimer * 25.0f * 0.01745329f; // 0x83b53: 25 deg/s
+            } else if (hc.lightningState == 2) {
+                cloudA = 1.0f;
+                boltA = clampf(hc.lightningTimer / 0.30f, 0.0f, 1.0f);
+            } else if (hc.lightningState == 3) {
+                cloudA = clampf(hc.lightningTimer / 0.45f, 0.0f, 1.0f);
+            }
+            if (boltA > 0.01f && mTexHauntedLightning.GetWidth() > 0) {
+                unsigned int boltCol = ((unsigned int)(boltA * 255.0f) << 24) | 0x00FFFFFFu;
+                Renderer2D::DrawSprite(&mTexHauntedLightning, lx, ly + 4.3f, 7.0f, 9.0f, 0.0f, boltCol);
+            }
+            if (hc.lightningState == 1 && targetP > 0.02f) {
+                // Hidden immediately on strike (0x83c13, 0x83c29, 0x83c3f). Additive crisp sparks at exact texture aspects!
+                unsigned int glowCol = ((unsigned int)(clampf(targetP * 1.15f, 0.0f, 1.0f) * 200.0f) << 24) | 0x00FFFFFFu;
+                Renderer2D::SetAdditiveBlend(true);
+                if (mTexHauntedLightningTarget.GetWidth() > 0) {
+                    // 64x128 (1:2 tall vertical spark column, never squashed into a giant ball!)
+                    float tw = 0.85f + 0.45f * targetP;
+                    float th = tw * 2.0f;
+                    Renderer2D::DrawSprite(&mTexHauntedLightningTarget, lx - 0.20f, ly + 0.50f + th * 0.35f, tw, th, 0.0f, glowCol);
+                }
+                if (mTexHauntedLightningTarget2.GetWidth() > 0) {
+                    // Two counter-rotating 64x21 (3:1 thin horizontal ground arcs @ 0x84850..0x8497f)
+                    float hw = 1.90f + 0.70f * targetP;
+                    float hh = hw * (21.0f / 64.0f);
+                    Renderer2D::DrawSprite(&mTexHauntedLightningTarget2, lx - 0.20f, ly + 0.32f, hw, hh,  rotAng, glowCol);
+                    Renderer2D::DrawSprite(&mTexHauntedLightningTarget2, lx - 0.20f, ly + 0.32f, hw, hh, -rotAng, glowCol);
+                }
+                Renderer2D::SetAdditiveBlend(false);
+            }
+            if (cloudA > 0.01f && mTexHauntedAtlas.GetWidth() > 0) {
+                // Pure black storm cloud RGB(0,0,0), zOrder=6 (no artificial underside glow)
+                unsigned int cloudCol = ((unsigned int)(cloudA * 245.0f) << 24) | 0x00000000u;
+                DrawHauntedFrame(&mTexHauntedAtlas, HF_MIST, lx, ly + 7.8f, 22.0f, 4.6f, 0.0f, cloudCol);
+            }
+        } else if (hc.subtype == 1 && hc.lightningState == 2) {
+            // Graveyard (0x817dc..0x81894, 0x82e7e): bolt ONLY (0.30s), NO black storm cloud, NO target sparks
+            float boltA = clampf(hc.lightningTimer / 0.30f, 0.0f, 1.0f);
+            if (boltA > 0.01f && mTexHauntedLightning.GetWidth() > 0) {
+                unsigned int boltCol = ((unsigned int)(boltA * 255.0f) << 24) | 0x00FFFFFFu;
+                Renderer2D::DrawSprite(&mTexHauntedLightning, lx, ly + 4.8f, 7.0f, 9.6f, 0.0f, boltCol);
+            }
+        }
+    }
+}
+
+// ============================================================================
+// StageNorthpole (stage #20, id 0x1a, type = 8) 1:1 implementation
+// References: libgame_x86.so @ 0x143198, 0x1433cc, 0x14351a, 0xbaade,
+//             0xbaf92..0xbb79a, 0xbbedc..0xbc47f, 0x137204, 0x15a2d0
+// ============================================================================
+
+static inline int NorthpoleSubtypeForIndex(int i) {
+    int r = i % 14;
+    if (r == 0 || r == 4 || r == 7 || r == 10) return 0; // Workshop (17m)
+    if (r == 2 || r == 5 || r == 9 || r == 13) return 1; // Sign (10/20m)
+    return 2;                                            // Village (76/100/124m)
+}
+
+int Terrain::ConsumeSantaBonusCoins() {
+    int v = mPendingSantaBonusCoins;
+    mPendingSantaBonusCoins = 0;
+    return v;
+}
+
+int Terrain::ConsumeLoopBonusCoins() {
+    int v = mPendingLoopBonusCoins;
+    mPendingLoopBonusCoins = 0;
+    return v;
+}
+
+void Terrain::InitNorthpolePool() {
+    mNpCompCount = 0;
+    mNextNpX = 45.0f;
+    mNpCumShift = 0.0f;
+    mNpCumYShift = 0.0f;
+    mPendingSantaBonusCoins = 0;
+    for (int i = 0; i < MAX_NP_BUILDINGS; ++i) {
+        mNpBuildings[i].compIdx = -1;
+        mNpBuildings[i].localIdx = -1;
+        mNpBuildings[i].body = NULL;
+    }
+    for (int i = 0; i < MAX_NORTHPOLE_PRESENTS; ++i) {
+        mNpPresents[i].active = false;
+        mNpPresents[i].compIdx = -1;
+        mNpPresents[i].body = NULL;
+        mNpPresents[i].ttl = 0.0f;
+    }
+    if (mStageType == STAGE_NORTHPOLE) {
+        EnsureNorthpoleCompsUpTo(320.0f);
+    }
+}
+
+void Terrain::DestroyNorthpolePool() {
+    if (mWorld) {
+        for (int i = 0; i < MAX_NP_BUILDINGS; ++i) {
+            if (mNpBuildings[i].body) {
+                mWorld->DestroyBody(mNpBuildings[i].body);
+                mNpBuildings[i].body = NULL;
+            }
+            mNpBuildings[i].compIdx = -1;
+        }
+        for (int i = 0; i < MAX_NORTHPOLE_PRESENTS; ++i) {
+            if (mNpPresents[i].body) {
+                mWorld->DestroyBody(mNpPresents[i].body);
+                mNpPresents[i].body = NULL;
+            }
+            mNpPresents[i].active = false;
+        }
+    }
+    mTexWorkshopIn.Free();
+    mTexWorkshopOut.Free();
+    mTexSignNorthpole.Free();
+    mTexPackageRed.Free();
+    mTexPackageGreen.Free();
+    if (mStageType == STAGE_NORTHPOLE) {
+        mTexBldgBody[0].Free();
+        mTexBldgEdge[0].Free();
+        mTexBldgRoof[0].Free();
+        mTexBldgRoofEdge[0].Free();
+        mTexBldgBody[1].Free();
+        mTexBldgEdge[1].Free();
+        mTexBldgRoof[1].Free();
+        mTexBldgRoofEdge[1].Free();
+        mTexBldgRamp.Free();
+        mTexBldgChimney.Free();
+    }
+}
+
+void Terrain::EnsureNorthpoleCompsUpTo(float maxX) const {
+    if (mStageType != STAGE_NORTHPOLE) return;
+    while (mNpCompCount < MAX_NORTHPOLE_COMPS && mNextNpX <= maxX) {
+        int i = mNpCompCount;
+        int subtype = NorthpoleSubtypeForIndex(i);
+        float w = 17.0f;
+        int bCount = 0;
+        if (subtype == 1) {
+            w = ((i % 4) == 0) ? 10.0f : 20.0f;
+        } else if (subtype == 2) {
+            w = 76.0f + 24.0f * (float)(i % 3); // 76 / 100 / 124 m
+            bCount = (int)((w - 10.0f) / 24.0f); // exact 0xbb428: 2 / 3 / 4 buildings spaced 24m apart
+        }
+        float x0 = mNextNpX;
+        float x1 = x0 + w;
+        float y0 = GetRawHeightAtX(x0 - mNpCumShift) + mNpCumYShift;
+        CachedNorthpoleComp& nc = mNpComps[i];
+        nc.index = i;
+        nc.subtype = subtype;
+        nc.x0 = x0;
+        nc.x1 = x1;
+        nc.width = w;
+        nc.y0 = y0;
+        nc.y1 = (subtype == 2) ? (y0 - 10.0f) : y0;
+        nc.cumShiftBefore = mNpCumShift;
+        nc.cumYShiftBefore = mNpCumYShift;
+        nc.presentsSpawned = false;
+        nc.bldgCount = bCount;
+        nc.santaTriggered = 0;
+        if (subtype == 0 || subtype == 2) {
+            mNpCumShift += w;
+        }
+        if (subtype == 2) {
+            mNpCumYShift -= 10.0f; // Exact Village::vt[0x138] @ 0xbad20 permanent drop -> exit jump onto lower snow
+        }
+        mNpCompCount++;
+        // Exact vt[0x180] @ 0x14351a: after subtype 2 -> 45.0f, else 90.0f
+        mNextNpX = x1 + ((subtype == 2) ? 45.0f : 90.0f);
+    }
+}
+
+bool Terrain::GetNorthpoleTopSurfaceY(float x, float itemHalfW, float& outTopY) const {
+    if (mStageType != STAGE_NORTHPOLE) return false;
+    EnsureNorthpoleCompsUpTo(x + 60.0f);
+    const float qL = x - itemHalfW;
+    const float qR = x + itemHalfW;
+    for (int i = 0; i < mNpCompCount; ++i) {
+        const CachedNorthpoleComp& nc = mNpComps[i];
+        if (nc.subtype != 2) continue;
+        if (qR < nc.x0 || qL > nc.x1) continue;
+        float best = -1e9f;
+        bool hit = false;
+        // 1. Exact entrance ramp 7.25 x 3.51 m trapezoid centered at (nc.x0 + 2.8, nc.y0 - 0.2)
+        // Shifted 1.4m left so flat top [4.205..6.525] meets left roof edge bx0 (5.5) with 1.025m overlap
+        const float rcx = nc.x0 + 2.8f;
+        const float rcy = nc.y0 - 0.2f;
+        const float rx0 = rcx - 3.525f;
+        const float rxSlopeEnd = rcx + 1.405f;
+        const float rx1 = rcx + 3.725f;
+        const float ryBot = rcy - 1.755f;
+        const float ryTop = rcy + 1.754f;
+        if (qR >= rx0 && qL <= rx1) {
+            float sx0 = fmaxf(qL, rx0);
+            float sx1 = fminf(qR, rx1);
+            if (sx1 >= rxSlopeEnd) {
+                if (ryTop > best) { best = ryTop; hit = true; }
+            } else {
+                float t = (sx1 - rx0) / (rxSlopeEnd - rx0);
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                float ry = ryBot + t * (ryTop - ryBot);
+                if (ry > best) { best = ry; hit = true; }
+            }
+            (void)sx0;
+        }
+        // 2. Village buildings, leaned BridgeWoodBlock planks, and static chimneys
+        const float bldgBaseY = nc.y0 - 16.2f;
+        const float roofBaseY = nc.y0 - 1.2f;
+        const float roofTopY = roofBaseY + 2.35f; // ~nc.y0 + 1.15f
+        const float chY = bldgBaseY + 17.5f;      // = nc.y0 + 1.30f
+        const float plankHalfThickY = 0.16f / cosf(atan2f(1.45f, 2.55f));
+        for (int b = 0; b < nc.bldgCount; ++b) {
+            const float bx0 = nc.x0 + 5.5f + (float)b * 24.0f; // Exact 0xbb41a: rampX + 1.3 = nc.x0 + 5.5f
+            const float bx1 = bx0 + 23.0f;
+            if (qR >= bx0 - 0.5f && qL <= bx1 + 0.5f) {
+                if (roofTopY > best) { best = roofTopY; hit = true; }
+            }
+            // Leaned BridgeWoodBlock ramp onto chimney: (chX - 3.50, chY - 0.48) -> (chX - 0.95, chY + 0.97)
+            const float chX = bx0 + 11.0f;
+            const float px0 = chX - 3.50f;
+            const float px1 = chX - 0.95f;
+            if (qR >= px0 && qL <= px1) {
+                float sx = fminf(qR, px1);
+                float t = (sx - px0) / (px1 - px0);
+                if (t < 0.0f) t = 0.0f;
+                if (t > 1.0f) t = 1.0f;
+                float py = (chY - 0.48f) + t * 1.45f + plankHalfThickY;
+                if (py > best) { best = py; hit = true; }
+            }
+            // Static chimney box [chX - 1.0, chX + 1.0], top at chY + 0.75
+            if (qR >= chX - 1.0f && qL <= chX + 1.0f) {
+                float chTop = chY + 0.75f;
+                if (chTop > best) { best = chTop; hit = true; }
+            }
+        }
+        if (hit) {
+            outTopY = best;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Terrain::UpdateNorthpole(float dt, const b2Vec2& carPos, b2Body* carChassis) {
+    if (mStageType != STAGE_NORTHPOLE || !mWorld) return;
+    EnsureNorthpoleCompsUpTo(carPos.x + 120.0f);
+    const float winL = carPos.x - 36.0f;
+    const float winR = carPos.x + 64.0f;
+
+    // 1. Evict distant village building static bodies
+    for (int s = 0; s < MAX_NP_BUILDINGS; ++s) {
+        NorthpoleBuildingSlot& bs = mNpBuildings[s];
+        if (bs.compIdx < 0) continue;
+        if (bs.x1 < winL || bs.x0 > winR) {
+            if (bs.body) mWorld->DestroyBody(bs.body);
+            bs.body = NULL;
+            bs.compIdx = -1;
+            bs.localIdx = -1;
+        }
+    }
+
+    // 2. Evict / tick dynamic workshop presents (0x137204: 0.7x0.7m, CAT_OBSTACLE)
+    // Do NOT evict ahead of car (winR) or immediately when workshop leaves screen; allow full delivery run!
+    for (int i = 0; i < MAX_NORTHPOLE_PRESENTS; ++i) {
+        NorthpolePresentSlot& pr = mNpPresents[i];
+        if (!pr.active) continue;
+        pr.ttl -= dt;
+        b2Vec2 p = pr.body ? pr.body->GetPosition() : b2Vec2_zero;
+        if (!pr.body || pr.ttl <= 0.0f || p.x < carPos.x - 50.0f) {
+            if (pr.body) mWorld->DestroyBody(pr.body);
+            pr.body = NULL;
+            pr.active = false;
+        }
+    }
+
+    // 3. Spawn nearby subtype 0 workshop presents (4 boxes per workshop @ 0xbc1aa..0xbc2e1)
+    for (int i = 0; i < mNpCompCount; ++i) {
+        CachedNorthpoleComp& nc = mNpComps[i];
+        if (nc.x1 < winL) continue;
+        if (nc.x0 > winR) break;
+
+        if (nc.subtype == 0 && !nc.presentsSpawned) {
+            nc.presentsSpawned = true;
+            for (int k = 0; k < 4; ++k) {
+                int slot = -1;
+                for (int s = 0; s < MAX_NORTHPOLE_PRESENTS; ++s) {
+                    if (!mNpPresents[s].active) { slot = s; break; }
+                }
+                if (slot < 0) break;
+                // Exact 0xbc1aa..0xbc2e1: VERTICAL COLUMN of 4 presents at single X in workshop window
+                float px = nc.x0 + 3.6f;
+                float py = nc.y0 + 0.36f + 0.71f * (float)k;
+                b2BodyDef bd;
+                bd.type = b2_dynamicBody;
+                bd.position.Set(px, py);
+                b2Body* body = mWorld->CreateBody(&bd);
+                b2PolygonShape box;
+                box.SetAsBox(0.35f, 0.35f);
+                b2FixtureDef fd;
+                fd.shape = &box;
+                fd.density = 0.75f;
+                fd.friction = 0.3f;
+                fd.restitution = 0.25f;
+                fd.filter.categoryBits = CAT_OBSTACLE; // Guaranteed car collision (PlayerCar mask 0x0091)
+                fd.filter.maskBits = CAT_TERRAIN | CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_OBSTACLE;
+                body->CreateFixture(&fd);
+                NorthpolePresentSlot& pr = mNpPresents[slot];
+                pr.active = true;
+                pr.compIdx = i;
+                pr.green = ((i + k) & 1) == 0;
+                pr.size = 0.70f;
+                pr.ttl = 45.0f; // Generous TTL so presents survive the drive from workshop to village chimneys
+                pr.body = body;
+                pr.prevPos = bd.position;
+                pr.prevAngle = 0.0f;
+            }
+        } else if (nc.subtype == 2) {
+            for (int b = 0; b < nc.bldgCount; ++b) {
+                float bx0 = nc.x0 + 5.5f + (float)b * 24.0f; // Exact 0xbb41a: rampX + 1.3 = nc.x0 + 5.5f
+                float bx1 = bx0 + 23.0f;
+                if (bx1 < winL || bx0 > winR) continue;
+                bool exists = false;
+                for (int s = 0; s < MAX_NP_BUILDINGS; ++s) {
+                    if (mNpBuildings[s].compIdx == i && mNpBuildings[s].localIdx == b) { exists = true; break; }
+                }
+                if (exists) continue;
+                int freeSlot = -1;
+                for (int s = 0; s < MAX_NP_BUILDINGS; ++s) {
+                    if (mNpBuildings[s].compIdx < 0) { freeSlot = s; break; }
+                }
+                if (freeSlot < 0) break;
+
+                float bldgBaseY = nc.y0 - 16.2f;       // Exact 0xbb428..0xbb4a1: walls buried beneath snow
+                float roofBaseY = nc.y0 - 1.2f;
+                float roofY = roofBaseY + 2.35f;       // ~nc.y0 + 1.15f (only roof protrudes above snow)
+                float bCenterX = 0.5f * (bx0 + bx1);
+                float bCenterY = roofY - 7.5f;         // 24.0 x 15.0m seamless collider (no 1m wheel notch)
+                float chX = bx0 + 11.0f;               // Exact 0xbb023 / 0xbb56e / 0xbb6a1
+                float chY = bldgBaseY + 17.5f;         // = nc.y0 + 1.30f
+
+                b2BodyDef bd;
+                bd.type = b2_staticBody;
+                bd.position.Set(bCenterX, bCenterY);
+                b2Body* body = mWorld->CreateBody(&bd);
+
+                b2PolygonShape box;
+                box.SetAsBox(12.0f, 7.5f); // 24.0m step-wide seamless roof collision between adjacent houses
+                b2FixtureDef fd;
+                fd.shape = &box;
+                fd.friction = 0.5f;
+                fd.restitution = 0.0f;
+                fd.filter.categoryBits = CAT_TERRAIN;
+                fd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                body->CreateFixture(&fd);
+
+                // Chimney static fixture directly on building body (0 extra bodies)
+                b2PolygonShape chBox;
+                chBox.SetAsBox(1.0f, 0.75f, b2Vec2(chX - bCenterX, chY - bCenterY), 0.0f);
+                b2FixtureDef cfd;
+                cfd.shape = &chBox;
+                cfd.friction = 0.5f;
+                cfd.restitution = 0.0f;
+                cfd.filter.categoryBits = CAT_TERRAIN;
+                cfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                body->CreateFixture(&cfd);
+
+                // Leaned BridgeWoodBlock ramp onto chimney (0 extra bodies)
+                {
+                    float rx0 = chX - 3.50f, ry0 = chY - 0.48f;
+                    float rx1 = chX - 0.95f, ry1 = chY + 0.97f;
+                    float rdx = rx1 - rx0, rdy = ry1 - ry0;
+                    float rlen = sqrtf(rdx * rdx + rdy * rdy);
+                    float rang = atan2f(rdy, rdx);
+                    b2PolygonShape rpbox;
+                    rpbox.SetAsBox(rlen * 0.5f, 0.16f, b2Vec2(0.5f * (rx0 + rx1) - bCenterX, 0.5f * (ry0 + ry1) - bCenterY), rang);
+                    b2FixtureDef rpfd;
+                    rpfd.shape = &rpbox;
+                    rpfd.friction = 0.5f;
+                    rpfd.restitution = 0.0f;
+                    rpfd.filter.categoryBits = CAT_TERRAIN;
+                    rpfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                    body->CreateFixture(&rpfd);
+                }
+
+                // Exact entrance ramp 7.25 x 3.51 m trapezoid @ 0xbb0c4..0xbb414 (shifted 1.4m left to align with bx0=5.5)
+                if (b == 0) {
+                    float rcx = nc.x0 + 2.8f;
+                    float rcy = nc.y0 - 0.2f;
+                    b2Vec2 verts[4];
+                    verts[0].Set(rcx - 3.525f - bCenterX, rcy - 1.755f - bCenterY);
+                    verts[1].Set(rcx + 3.725f - bCenterX, rcy - 1.755f - bCenterY);
+                    verts[2].Set(rcx + 3.725f - bCenterX, rcy + 1.754f - bCenterY);
+                    verts[3].Set(rcx + 1.405f - bCenterX, rcy + 1.754f - bCenterY);
+                    b2PolygonShape trap;
+                    trap.Set(verts, 4);
+                    b2FixtureDef rfd;
+                    rfd.shape = &trap;
+                    rfd.friction = 0.5f;
+                    rfd.restitution = 0.0f;
+                    rfd.filter.categoryBits = CAT_TERRAIN;
+                    rfd.filter.maskBits = CAT_CHASSIS | CAT_WHEEL | CAT_DRIVER | CAT_TORSO | CAT_DEBRIS | CAT_OBSTACLE;
+                    body->CreateFixture(&rfd);
+                }
+
+                NorthpoleBuildingSlot& bs = mNpBuildings[freeSlot];
+                bs.compIdx = i;
+                bs.localIdx = b;
+                bs.body = body;
+                bs.x0 = bx0;
+                bs.x1 = bx1;
+                bs.roofY = roofY;
+                bs.roofBaseY = roofBaseY;
+                bs.chimneyX = chX;
+                bs.chimneyY = chY;
+                bs.style = ((i + b) & 1);
+            }
+        }
+    }
+
+    // 4. Continuous chimney smoke behind village chimneys + one-shot Santa bonus trigger (0x15a2d0..0x15a33c)
+#ifndef HCR_HEADLESS_SNAPSHOT
+    mChimneySmokeAccum += dt;
+    if (mChimneySmokeAccum > 0.134f) mChimneySmokeAccum = 0.067f;
+    bool emitSmoke = false;
+    if (mChimneySmokeAccum >= 0.067f) {
+        mChimneySmokeAccum -= 0.067f;
+        emitSmoke = true;
+    }
+#endif
+    (void)carChassis;
+    for (int s = 0; s < MAX_NP_BUILDINGS; ++s) {
+        const NorthpoleBuildingSlot& bs = mNpBuildings[s];
+        if (bs.compIdx < 0) continue;
+#ifndef HCR_HEADLESS_SNAPSHOT
+        if (emitSmoke) {
+            float r0 = fmodf(mAnimTime * 5.3f + (float)s * 0.43f, 1.0f);
+            float r1 = fmodf(mAnimTime * 3.3f + (float)s * 0.71f, 1.0f);
+            float r2 = fmodf(mAnimTime * 2.1f + (float)s * 0.37f, 1.0f);
+            uint32_t smokeCol = ((((int)(mAnimTime * 15.0f) + s) & 1) == 0) ? 0xD8383838u : 0xD0585858u;
+            ParticleSystem::SpawnParticle(bs.chimneyX + (r0 - 0.5f) * 0.40f, bs.chimneyY + 0.50f,
+                                          -0.35f + (r1 - 0.5f) * 0.9f, 2.0f + r2 * 0.7f,
+                                          1.25f, 0.95f, 4.8f, smokeCol, PARTICLE_EXHAUST, PTEX_SMOKE, -0.357f, 1);
+        }
+#endif
+        // Exact Obj_159d42 @ 0x159d42..0x15a37c: ONLY active presents entering responsive 2.4x2.4m box at chimney mouth
+        CachedNorthpoleComp& nc = mNpComps[bs.compIdx];
+        uint8_t bit = (uint8_t)(1u << (bs.localIdx & 7));
+        for (int p = 0; p < MAX_NORTHPOLE_PRESENTS; ++p) {
+            NorthpolePresentSlot& pr = mNpPresents[p];
+            if (!pr.active || !pr.body) continue;
+            b2Vec2 pPos = pr.body->GetPosition();
+            if (fabsf(pPos.x - bs.chimneyX) <= 1.2f && fabsf(pPos.y - (bs.chimneyY + 0.75f)) <= 1.2f) {
+                mWorld->DestroyBody(pr.body);
+                pr.body = NULL;
+                pr.active = false;
+#ifndef HCR_HEADLESS_SNAPSHOT
+                for (int k = 0; k < 22; ++k) {
+                    float spread = ((float)k / 21.0f - 0.5f) * 2.1f;
+                    float ang = 1.5707963f + spread; // Upward fountain from chimney
+                    float spd = 4.5f + 4.5f * fmodf((float)k * 0.37f, 1.0f);
+                    unsigned int sc = (k & 1) ? 0xFF33DDFFu : 0xFFFFFFFFu; // Bright gold & white stars
+                    ParticleSystem::SpawnParticle(bs.chimneyX, bs.chimneyY + 0.85f,
+                                                  cosf(ang) * spd, sinf(ang) * spd + 2.0f,
+                                                  1.0f, 0.85f, 0.45f, sc, PARTICLE_EXHAUST, PTEX_WEATHER_SNOW, 0.2f, 0);
+                }
+#endif
+                if (!(nc.santaTriggered & bit)) {
+                    nc.santaTriggered |= bit;
+                    mPendingSantaBonusCoins += 1000;
+                    AudioEngine::PlaySFXVolPitch(SFX_HOHOHOU, 0.8f, 1.0f);
+                }
+            }
+        }
+    }
+}
+
+void Terrain::RenderNorthpoleBack(float minVisX, float maxVisX, float camY, float alpha) {
+    (void)camY;
+    (void)alpha;
+    if (mStageType != STAGE_NORTHPOLE) return;
+
+    // Drawn BEFORE Pass 1/2 snow (zOrder = -1 @ 0xbac0d, 0xbb405):
+    // Workshop interior glow, subtype 1 NORTH POLE sign, and subtype 2 village entrance ramp
+    for (int i = 0; i < mNpCompCount; ++i) {
+        const CachedNorthpoleComp& nc = mNpComps[i];
+        if (nc.x1 + 12.0f < minVisX || nc.x0 - 12.0f > maxVisX) continue;
+        if (nc.subtype == 0 && mTexWorkshopIn.GetWidth() > 0) {
+            Renderer2D::DrawSprite(&mTexWorkshopIn, nc.x0 + 4.0f, nc.y0 + 3.35f, 8.96f, 8.96f, 0.0f);
+        } else if (nc.subtype == 1 && mTexSignNorthpole.GetWidth() > 0) {
+            float sx = nc.x0 + 3.0f;
+            float sy = GetHeightAtX(sx);
+            Renderer2D::DrawSprite(&mTexSignNorthpole, sx, sy + 2.89f, 3.68f, 6.28f, 0.0f);
+        } else if (nc.subtype == 2 && mTexBldgRamp.GetWidth() > 0) {
+            // Exact 0xbb405: zOrder = -1 BEHIND snow cliff & left house roof (shifted 1.4m left to nc.x0 + 2.8)
+            Renderer2D::DrawSprite(&mTexBldgRamp, nc.x0 + 2.8f, nc.y0 - 0.2f, 7.25f, 3.51f, 0.0f);
+        }
+    }
+    Renderer2D::FlushBatch();
+}
+
+void Terrain::RenderNorthpoleBuildings(float minVisX, float maxVisX, float camY) {
+    if (mStageType != STAGE_NORTHPOLE) return;
+    float safeZoom = (Renderer2D::GetCameraZoom() > 0.05f) ? Renderer2D::GetCameraZoom() : 0.05f;
+    float halfVisH = (PSP_SCREEN_HEIGHT * 0.5f) / (PTM_RATIO * safeZoom);
+    float visMinY = camY - halfVisH - 2.0f;
+    float visMaxY = camY + halfVisH + 2.0f;
+
+    // Village buildings drawn AFTER Pass 1/2 snow so brick walls/windows show cleanly below roofs
+    for (int s = 0; s < MAX_NP_BUILDINGS; ++s) {
+        const NorthpoleBuildingSlot& bs = mNpBuildings[s];
+        if (bs.compIdx < 0) continue;
+        if (bs.x1 + 4.0f < minVisX || bs.x0 - 12.0f > maxVisX) continue;
+        int st = (bs.style == 0) ? 0 : 1;
+        // Pass 1: chimney behind roof front lip
+        if (mTexBldgChimney.GetWidth() > 0) {
+            Renderer2D::DrawSprite(&mTexBldgChimney, bs.chimneyX, bs.chimneyY, 2.56f, 2.56f, 0.0f);
+        }
+        // Body
+        float wallTop = bs.roofBaseY;
+        float botY = fminf(bs.roofBaseY - 16.0f, camY - halfVisH - 2.0f);
+        if (mTexBldgBody[st].GetWidth() > 0) {
+            const float bayW = 15.0f;
+            const float tileH = (st == 0) ? 30.0f : 15.0f;
+            const float maxU = mTexBldgBody[st].GetMaxU();
+            const float maxV = mTexBldgBody[st].GetMaxV();
+            for (float yTop = wallTop; yTop > botY + 0.01f; yTop -= tileH) {
+                float yBot = yTop - tileH;
+                if (yBot > visMaxY || yTop < visMinY) continue;
+                for (float x = bs.x0; x < bs.x1; x += bayW) {
+                    float xEnd = (x + bayW > bs.x1) ? bs.x1 : (x + bayW);
+                    float u1 = maxU * ((xEnd - x) / bayW);
+                    Renderer2D::DrawQuad(&mTexBldgBody[st], x, yTop, xEnd, yBot, 0.0f, 0.0f, u1, maxV, 0xFFFFFFFF);
+                }
+            }
+        }
+        if (mTexBldgEdge[st].GetWidth() > 0) {
+            const float maxU = mTexBldgEdge[st].GetMaxU() * (30.0f / 32.0f);
+            const float maxV = mTexBldgEdge[st].GetMaxV();
+            for (float yTop = wallTop; yTop > botY + 0.01f; yTop -= 30.0f) {
+                float yBot = yTop - 30.0f;
+                if (yBot > visMaxY || yTop < visMinY) continue;
+                Renderer2D::DrawQuad(&mTexBldgEdge[st], bs.x0 - 0.60f, yTop, bs.x0 + 0.02f, yBot, 0.0f, 0.0f, maxU, maxV, 0xFFFFFFFF);
+                Renderer2D::DrawQuad(&mTexBldgEdge[st], bs.x1 - 0.02f, yTop, bs.x1 + 0.60f, yBot, maxU, 0.0f, 0.0f, maxV, 0xFFFFFFFF);
+            }
+        }
+        if (mTexBldgRoof[st].GetWidth() > 0) {
+            const float roofTileW = 10.24f;
+            const float maxU = mTexBldgRoof[st].GetMaxU();
+            const float maxV = mTexBldgRoof[st].GetMaxV();
+            const float rTop = bs.roofBaseY + 2.33f;
+            const float rBot = bs.roofBaseY - 0.23f;
+            for (float x = bs.x0; x < bs.x1; x += roofTileW) {
+                float xEnd = (x + roofTileW > bs.x1) ? bs.x1 : (x + roofTileW);
+                float u1 = maxU * ((xEnd - x) / roofTileW);
+                Renderer2D::DrawQuad(&mTexBldgRoof[st], x, rTop, xEnd, rBot, 0.0f, 0.0f, u1, maxV, 0xFFFFFFFF);
+            }
+        }
+        if (mTexBldgRoofEdge[st].GetWidth() > 0) {
+            const float maxU = mTexBldgRoofEdge[st].GetMaxU();
+            const float maxV = mTexBldgRoofEdge[st].GetMaxV();
+            const float rTop = bs.roofBaseY + 2.33f;
+            const float rBot = bs.roofBaseY - 0.23f;
+            Renderer2D::DrawQuad(&mTexBldgRoofEdge[st], bs.x0 - 2.55f, rTop, bs.x0 + 0.01f, rBot, 0.0f, 0.0f, maxU, maxV, 0xFFFFFFFF);
+            Renderer2D::DrawQuad(&mTexBldgRoofEdge[st], bs.x1 - 0.01f, rTop, bs.x1 + 2.55f, rBot, maxU, 0.0f, 0.0f, maxV, 0xFFFFFFFF);
+        }
+        if (mTexBridge.GetWidth() > 0) {
+            float rx0 = bs.chimneyX - 3.50f, ry0 = bs.chimneyY - 0.48f;
+            float rx1 = bs.chimneyX - 0.95f, ry1 = bs.chimneyY + 0.97f;
+            Renderer2D::DrawSprite(&mTexBridge, 0.5f * (rx0 + rx1), 0.5f * (ry0 + ry1), 3.004f, 0.32f, atan2f(ry1 - ry0, rx1 - rx0));
+        }
+    }
+}
+
+void Terrain::RenderForeground(float cameraX, float cameraY, float alpha) {
+    (void)cameraY;
+    (void)alpha;
+    if (mStageType != STAGE_NORTHPOLE || mTexWorkshopOut.GetWidth() <= 0) return;
+    float safeZoom = (Renderer2D::GetCameraZoom() > 0.05f) ? Renderer2D::GetCameraZoom() : 0.05f;
+    float halfW = (PSP_SCREEN_WIDTH * 0.5f) / (PTM_RATIO * safeZoom);
+    float minVisX = cameraX - halfW - 10.0f;
+    float maxVisX = cameraX + halfW + 10.0f;
+    for (int i = 0; i < mNpCompCount; ++i) {
+        const CachedNorthpoleComp& nc = mNpComps[i];
+        if (nc.subtype != 0) continue;
+        if (nc.x1 + 10.0f < minVisX || nc.x0 - 10.0f > maxVisX) continue;
+        // Front facade arch (10.24x10.24m) drawn AFTER car, lowered 0.85m so snow corners seat firmly in snow
+        Renderer2D::DrawSprite(&mTexWorkshopOut, nc.x0 + 4.0f, nc.y0 + 3.88f, 10.24f, 10.24f, 0.0f);
+    }
+    Renderer2D::FlushBatch();
 }

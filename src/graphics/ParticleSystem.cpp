@@ -46,11 +46,24 @@ void ParticleSystem::Shutdown() {
     sInitialized = false;
 }
 
+void ParticleSystem::LoadPumpkinTexture() {
+    if (sTextures[PTEX_PUMPKIN_DIRT].GetWidth() == 0) {
+        if (!sTextures[PTEX_PUMPKIN_DIRT].LoadPNG("assets/dirt-pumpkin.png")) {
+            sTextures[PTEX_PUMPKIN_DIRT].LoadPNG("assets/smoke.png");
+        }
+    }
+}
+
+void ParticleSystem::FreePumpkinTexture() {
+    sTextures[PTEX_PUMPKIN_DIRT].Free();
+}
+
 void ParticleSystem::Reset() {
     for (int i = 0; i < MAX_PARTICLES; ++i) {
         sParticles[i].active = false;
         sParticles[i].life = 0.0f;
         sParticles[i].texSlot = PTEX_SMOKE;
+        sParticles[i].layer = 0;
         sParticles[i].gravityScale = 1.0f;
     }
     sNextSlot = 0;
@@ -59,7 +72,8 @@ void ParticleSystem::Reset() {
 
 void ParticleSystem::SpawnParticle(float x, float y, float vx, float vy, float life,
                                   float startSize, float endSize, uint32_t color,
-                                  ParticleType type, int texSlot, float gravityScale) {
+                                  ParticleType type, int texSlot, float gravityScale,
+                                  uint8_t layer) {
     if (life <= 0.0f) return;
 
     // Zero-alloc fixed capacity ring buffer / find inactive slot
@@ -90,6 +104,7 @@ void ParticleSystem::SpawnParticle(float x, float y, float vx, float vy, float l
     p.active = true;
     p.type = type;
     p.texSlot = (uint8_t)texSlot;
+    p.layer = layer;
     p.gravityScale = gScale;
     p.x = x;
     p.y = y;
@@ -131,13 +146,21 @@ void ParticleSystem::Update(float dt, float worldGravityY) {
 }
 
 void ParticleSystem::Render() {
+    RenderLayer(0);
+}
+
+void ParticleSystem::RenderBehindTerrain() {
+    RenderLayer(1);
+}
+
+void ParticleSystem::RenderLayer(uint8_t layer) {
     // Render grouped by texture slot so same-texture particles batch cleanly
     for (int slot = 0; slot < PTEX_COUNT; ++slot) {
         Texture* tex = &sTextures[slot];
         if (tex->GetWidth() <= 0) tex = &sTextures[PTEX_SMOKE];
         for (int i = 0; i < MAX_PARTICLES; ++i) {
             const Particle& p = sParticles[i];
-            if (!p.active || (int)p.texSlot != slot) continue;
+            if (!p.active || p.layer != layer || (int)p.texSlot != slot) continue;
 
             float t = 1.0f - (p.life / p.maxLife);
             if (t < 0.0f) t = 0.0f;
@@ -321,7 +344,7 @@ void ParticleSystem::EmitDieselExhaust(float x, float y, float chassisVx, float 
     }
 }
 
-void ParticleSystem::EmitDieselSmoke1300(float x, float y, float chassisVx, float chassisVy, float throttle, float boost, float boostRateScale, bool engineOn, float dt) {
+void ParticleSystem::EmitDieselSmoke1300(float x, float y, float chassisVx, float chassisVy, float throttle, float boost, float boostRateScale, bool engineOn, float dt, uint8_t layer) {
     // Exact 1:1 libgame_x86.so dieselsmoke.plist emitter (tractor 0x12d7ef, truck 0x135ee4, dragster 0xdafc6, hippievan 0xed72a)
     static float sDiesel1300Accum = 0.0f;
     if (!engineOn || dt <= 0.0f) {
@@ -350,7 +373,7 @@ void ParticleSystem::EmitDieselSmoke1300(float x, float y, float chassisVx, floa
         sDiesel1300Accum -= 1.0f;
         float vx = 0.35f * chassisVx - 0.65f * s + RandFloat(-0.8f, 0.8f);
         float vy = 0.35f * chassisVy + 0.85f * s + RandFloat(-0.6f, 0.9f);
-        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f);
+        SpawnParticle(x, y, vx, vy, 0.70f, 0.75f, finishSize, col, PARTICLE_EXHAUST, PTEX_SMOKE, 0.0f, layer);
         int lastIdx = (sNextSlot + MAX_PARTICLES - 1) % MAX_PARTICLES;
         sParticles[lastIdx].isDiesel = true;
     }

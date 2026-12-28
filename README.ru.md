@@ -26,17 +26,23 @@
 | :--- | :--- |
 | **Целевые платформы** | PSP-1000/2000/3000/Street/Go (MIPS R4000, 24 МБ user RAM, 2 МБ VRAM) + PC (Windows и Linux / SDL2 / OpenGL) |
 | **Производительность и память** | **60 FPS** на PSP-1000, **0 аллокаций в куче и 0 обращений к диску в игровом цикле** (`test_psp_budgets`), `<= 55` активных тел Box2D |
-| **Рендеринг и аудио** | Батчинг-рендерер `sceGu` 2D, свиззлированные POT-текстуры `.tex` (`RGBA8888` / `RGBA5551`), lock-free SPSC потоковый WAV-микшер (22050 Гц моно) |
-| **Сохранения и инструменты** | Атомарные бинарные сохранения (`HCRS` с CRC32), чанковый стриминг рельефа, headless PNG-генератор снимков (`render_snapshots`), **20 unit-тестов без ассетов в CI + 2 локальных интеграционных теста (всего 22)** |
+| **Рендеринг и аудио** | Батчинг-рендерер `sceGu` 2D, свиззлированные POT-текстуры `.tex` (`RGBA8888` / `RGBA4444` / `RGBA5551`), матовый консольный UI (`480×272`), lock-free SPSC потоковый WAV-микшер (22050 Гц моно) |
+| **Сохранения и инструменты** | Атомарные бинарные сохранения (`HCRS v2` с CRC32 и миграцией `v1 -> v2`), чанковый рельеф и пакеты `.stg`, headless PNG-генератор снимков (`render_snapshots`), **5 parity-тестов без ассетов в CI + 1 локальный asset-тест (всего 6)** |
 
 ---
 
-## 2. Контент (10 машин × 10 трасс)
+## 2. Контент (20 машин × 20 трасс)
 
-- **10 машин (`config/vehicles.cfg`):**
-  `Jeep` (Hill Climber), `Motocross Bike`, `Monster Truck`, `Race Car`, `Tractor`, `Hippie Van`, `Quad Bike`, `Tourist Bus`, `Onewheeler`, `Screw Finger` — с многотельными рэгдоллами водителя и пассажиров (`DriverRig`), выверенной геометрией подвески и центра масс, индивидуальным расходом топлива и 4 слотами тюнинга (`Engine`, `Suspension`, `Tires`, а также `4WD` / `Fuel` / `Air Ctrl` / `Downforce` / `Stability` / `Boost`).
-- **10 трасс (`config/stages.cfg`):**
-  `Countryside`, `Desert`, `Arctic`, `Moon`, `Highway`, `Cave`, `Mars`, `Forest`, `Mountain`, `Mudpool` — детерминированные генераторы рельефа на `double`, висячие мосты, потолки пещер (`Cave`, `Mars`), вязкая грязь (`Mudpool`), физические деревья (`Forest`), прогрессивная расстановка канистр (`Highway`) и пониженная гравитация Луны/Марса.
+- **20 машин (`config/vehicles.cfg`):**
+  `Hill Climber` (Jeep), `Motocross Bike`, `Monster Truck`, `Race Car`, `Tractor`, `Hippie Van`, `Quad Bike`, `Tourist Bus`, `One Wheeler`, `Finger Screw`, `Police Car`, `Ambulance`, `Electric Car`, `Super Diesel 4x4`, `Rally Car`, `Dune Buggy`, `Truck`, `Minibike`, `Bigfinger`, `Dragster` — с многотельными рэгдоллами водителя и пассажиров (`DriverRig`), каркасами безопасности, выверенной геометрией подвески и центра масс, индивидуальным расходом топлива, двухслойным звуком и 4 слотами тюнинга.
+- **20 трасс (`config/stages.cfg`):**
+  `Countryside`, `Desert`, `Arctic`, `Moon`, `Highway`, `Cave`, `Mars`, `Forest`, `Mountain`, `Mudpool`, `Xmas`, `Alien Planet`, `Arctic Cave`, `Volcano`, `Beach`, `Rollercoaster`, `Night`, `Rooftops`, `Haunted`, `Northpole` — детерминированные генераторы рельефа на `double`, висячие мосты, потолки пещер и сосульки, горизонтальные ванны `Mud`/`Lava`/`Water`, разрушаемые деревья и снеговики, мёртвые петли (`Rollercoaster`), налобный фонарь (`Night`), крыши с дымоходами (`Rooftops`), зомби/молнии/плащ вампира (`Haunted`), сани и подарки (`Northpole`) и скомпилированные пакеты `.stg`.
+
+### Что нового в `v2.0.0`
+- **Система бонусов и уровней трасс 1:1:** прогрессивные дистанционные пороги (`Stage Level`, цель `%dm / %dm` в HUD, катящаяся выплата монет), а также трюковые и событийные бонусы (`AIR TIME`, `BIG AIR TIME`, `INSANE AIR TIME`, `FLIP`, `BACK FLIP`, `NECK FLIP`, `LOOP`, `WHEELIE`, `PRESENT DELIVERED!`).
+- **Матовый консольный UI (`480×272`):** обновлённый гараж (`STAGE` / `VEHICLE` / `TUNE`) с суперсэмплированными иконками `4×`, чистый HUD, меню паузы с переключателем **`HUD PEDALS`** и экран итогов `DRIVER DOWN` / `OUT OF FUEL`.
+- **Формат сохранений `HCRS v2`:** автоматическая миграция `v1 -> v2` с сохранением рекордов, прогресса уровней по каждой карте и флага отображения педалей HUD.
+- **Костюм вампира и бесшовный плащ (`Haunted`):** 1:1 8-узловая модель плаща с единой непрерывной сеткой `TRIANGLE_STRIP` и 8-битной альфой `RGBA8888`.
 
 ---
 
@@ -87,10 +93,10 @@ sudo apt-get update && sudo apt-get install -y build-essential cmake libsdl2-dev
 cmake -B build-pc -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build-pc -j2
 
-# Прогон 20 unit-тестов без ассетов (режим CI)
+# Прогон 5 parity-тестов без ассетов (режим CI)
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build-pc -LE assets --output-on-failure -j2
 
-# Прогон всех 22 тестов локально (требует сконвертированную папку assets/ из раздела 5)
+# Прогон всех 6 parity-тестов локально (5 без ассетов + 1 asset-тест; требует assets/ из раздела 5)
 ctest --test-dir build-pc --output-on-failure -j2
 
 # Запуск игры
@@ -118,11 +124,14 @@ ctest --test-dir build-pc-win -C Release -LE assets --output-on-failure -j 2
 PROCEDURAL_XMB=1 MAKEFLAGS=-j2 ./tools/build_psp.sh
 ```
 
+> [!NOTE]
+> Публичные релизные сборки `EBOOT.PBP` на GitHub строятся через CI с флагом `PROCEDURAL_XMB=1` и вшивают чистые clean-room процедурные `ICON0.PNG` / `PIC1.PNG` без оригинальной графики.
+
 ---
 
 ## 5. Подготовка ассетов (BYO-APK)
 
-В репозитории и публичных релизах **нет и не будет** оригинальных текстур, звуков или бинарников Fingersoft. Ресурсы извлекаются пользователем локально из собственной легально полученной Android-установки *Hill Climb Racing* **v1.30.0** (например, через Google Play; требуются `Pillow` и `ffmpeg` или `oggdec`):
+В репозитории и публичных релизах **нет и не будет** оригинальных текстур, звуков или бинарников Fingersoft. Ресурсы извлекаются пользователем локально из собственной легально полученной Android-установки *Hill Climb Racing* **v1.30.0** (требуются `Pillow` и `ffmpeg` или `oggdec`; рекламные и web-файлы из APK пропускаются автоматически):
 
 ```bash
 python3 tools/convert_assets.py --apk <путь_к_вашему_hcr_1.30.0.apk> --out assets
@@ -170,7 +179,9 @@ ms0:/PSP/GAME/HCR/
 - [Патчи сторонних библиотек (Box2D)](docs/VENDOR_PATCHES.md)
 - [История изменений](CHANGELOG.md)
 - [Правила участия (Contributing)](CONTRIBUTING.md)
+- [Кодекс поведения](CODE_OF_CONDUCT.md)
 - [Политика безопасности](SECURITY.md)
+- [Уведомления о сторонних библиотеках](THIRD_PARTY_NOTICES.md)
 
 ---
 

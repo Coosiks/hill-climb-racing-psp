@@ -44,11 +44,16 @@ __pycache__/
 *.pyc
 
 # Audit dumps, disassembly & visual snapshots (do not commit)
+_workspace/
 audit_dump/
 snapshots/
 docs/visual_snapshots/
 *.disasm
 *.dump
+
+# OS metadata
+Thumbs.db
+.DS_Store
 
 # Local agent instructions (keep untracked)
 AGENTS.md
